@@ -149,9 +149,59 @@ pub fn latest_crash_report(game_dir: &Path) -> Option<String> {
     fresh.then(|| std::fs::read_to_string(newest.1).ok()).flatten()
 }
 
+/// Сколько последних символов лога уходит в отчёт
+pub const REPORT_LOG_CHARS: usize = 60_000;
+
+/// Убрать из лога личное: путь к папке пользователя Windows и токены из командной строки
+pub fn sanitize_log(text: &str, home: Option<&str>) -> String {
+    let mut out = text.to_string();
+    if let Some(home) = home.filter(|h| h.len() > 3) {
+        out = out.replace(home, "~");
+        out = out.replace(&home.replace('\\', "/"), "~");
+    }
+    let mut clean = String::with_capacity(out.len());
+    let mut hide_next = false;
+    for (i, word) in out.split(' ').enumerate() {
+        if i > 0 {
+            clean.push(' ');
+        }
+        let lower = word.to_ascii_lowercase();
+        if hide_next {
+            clean.push_str("***");
+            hide_next = false;
+        } else {
+            clean.push_str(word);
+            hide_next = ["accesstoken", "--uuid", "--xuid", "clientid"].iter().any(|k| lower.contains(k));
+        }
+    }
+    clean
+}
+
+/// Последние `max` символов (по границе символа)
+pub fn tail_chars(text: &str, max: usize) -> &str {
+    let count = text.chars().count();
+    if count <= max {
+        return text;
+    }
+    let start = text.char_indices().nth(count - max).map(|(i, _)| i).unwrap_or(0);
+    &text[start..]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitize_hides_personal_bits() {
+        let log = r"Loading C:\Users\Ivan\AppData\Roaming\.hytpotchi\x --accessToken eyJabc --uuid 1234 --version 1.20";
+        let s = sanitize_log(log, Some(r"C:\Users\Ivan"));
+        assert!(!s.contains("Ivan"), "{s}");
+        assert!(!s.contains("eyJabc"), "{s}");
+        assert!(!s.contains("1234"), "{s}");
+        assert!(s.contains("--version 1.20"), "{s}");
+        assert_eq!(tail_chars("абвгд", 2), "гд");
+        assert_eq!(tail_chars("аб", 5), "аб");
+    }
 
     #[test]
     fn detects_common_crashes() {

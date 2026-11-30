@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type {
+  ActiveSale,
   Account,
   DeviceCode,
   GameExitWithHint,
@@ -204,7 +205,7 @@ export const api = {
   capeSet: (accountId: string, capeId: string | null) => call<SkinProfile>('cape_set', { accountId, capeId }),
   hytpotchiCapeUpload: (accountId: string) => call<SkinProfile | null>('hytpotchi_cape_upload', { accountId }),
   hytpotchiCapeRemove: (accountId: string) => call<SkinProfile>('hytpotchi_cape_remove', { accountId }),
-  cosmeticsCatalog: () => call<{ version: number; shop?: boolean; items: CosmeticDef[] }>('cosmetics_catalog'),
+  cosmeticsCatalog: () => call<{ version: number; shop?: boolean; items: CosmeticDef[]; sales?: ActiveSale[] }>('cosmetics_catalog'),
   cosmeticsMesh: (path: string) => call<{ mesh: CosmeticMesh; textures: string[] }>('cosmetics_mesh', { path }),
   cosmeticsGet: (accountId: string) => call<CosmeticsState>('cosmetics_get', { accountId }),
   cosmeticsSet: (accountId: string, items: string[]) => call<CosmeticsState>('cosmetics_set', { accountId, items }),
@@ -215,6 +216,16 @@ export const api = {
   /** Админка косметики: без nick — проверка доступа (ошибка, если не админ) */
   cosmeticsAdmin: (accountId: string, nick?: string, grant: string[] = [], revoke: string[] = []) =>
     call<{ admin?: boolean; nick?: string; owned?: string[] }>('cosmetics_admin', { accountId, nick: nick ?? null, grant, revoke }),
+  /** Вкладка «Админ»: действие на сервере (me, admins, stats, crashes, player, sales…) */
+  adminCall: <T = Record<string, unknown>>(accountId: string, action: string, body: Record<string, unknown> = {}) =>
+    call<T>('admin_call', { accountId, action, body }),
+  /** Отправить отчёт о вылете; вернёт номер отчёта */
+  crashSend: (instanceId: string, accountId: string | null, exitCode: number | null, comment: string) =>
+    call<string>('crash_send', { instanceId, accountId, exitCode, comment }),
+  /** «Написать админу»: status — админы в сети и переписка; send — сообщение (crashId — приложенный вылет) */
+  supportCall: <T = Record<string, unknown>>(accountId: string, action: 'status' | 'send', body: Record<string, unknown> = {}) =>
+    call<T>('support_call', { accountId, action, body }),
+  announcement: () => call<{ announcement: { text: string; at: number } | null }>('announcement_get'),
   sharedSkinsGet: () => call<SharedSkins>('shared_skins_get'),
   sharedSkinsSet: (enabled: boolean, server: string | null) => call<SharedSkins>('shared_skins_set', { enabled, server }),
   skinPublish: (accountId: string) => call<SharedStatus>('skin_publish', { accountId }),

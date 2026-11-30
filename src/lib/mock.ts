@@ -446,8 +446,27 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'instance_set_cover':
     case 'instance_clear_cover':
       return r(instances.find((i) => i.id === args.id) ?? null)
-    case 'cosmetics_catalog':
-      return r({ ...cosmeticsDemo, shop: true })
+    case 'cosmetics_catalog': {
+      // Демо-акция: −20% на пару предметов
+      const saleItems = ['crown', 'santa_hat', 'halo']
+      const items = cosmeticsDemo.items.map((c) =>
+        saleItems.includes(c.id) && c.price > 0 ? { ...c, price: Math.round(c.price * 0.8), basePrice: c.price } : c,
+      )
+      const sale = { id: 'newyear', name: 'Новый год', discount: 20, items: saleItems, until: Date.now() + 5 * 86_400_000, bundle: 'bundle_newyear' }
+      return r({ ...cosmeticsDemo, items, shop: true, sales: [sale], sale })
+    }
+    case 'announcement_get':
+      return r({ announcement: { text: 'Демо: сегодня в 20:00 обновление сервера Hytpotchi', at: 1 } })
+    case 'crash_send':
+      return r('demo' + Date.now().toString(36))
+    case 'support_call': {
+      if (args.action === 'send') {
+        demoSupport.push({ from: 'player', by: 'Hytpotchi', text: String((args.body as { text?: string }).text ?? ''), at: Date.now(), crashId: null })
+      }
+      return r({ adminsOnline: 2, thread: demoSupport.length ? { userId: 'u1', nick: 'Hytpotchi', messages: demoSupport, updated: Date.now(), unreadAdmin: 0, unreadPlayer: 0 } : null })
+    }
+    case 'admin_call':
+      return r(demoAdmin(String(args.action), (args.body ?? {}) as Record<string, unknown>))
     case 'cosmetics_mesh': {
       // Демо: файлы моделей берём прямо из server/skins/assets (их отдаёт dev-сервер Vite)
       const path = String(args.path)
@@ -492,9 +511,9 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       return r({ username: acc?.username ?? 'Игрок', uuid: acc?.uuid ?? '', skin: acc?.offlineSkin ?? null, variant: 'classic', capes: [] })
     }
     case 'features_status':
-      return r({ version: '0.1.0', microsoft: false, skinServer: sharedServer !== null, discord: false, updater: false })
+      return r({ version: '0.1.0', microsoft: false, skinServer: sharedServer !== null, discord: false, updater: true })
     case 'update_check':
-      return r({ supported: false, currentVersion: '0.1.0', version: null, notes: null })
+      return r({ supported: true, currentVersion: '1.6.0', version: '1.7.0', notes: null })
     case 'shared_skins_get':
       return r({ enabled: sharedEnabled, customServer: sharedServer, server: sharedServer })
     case 'shared_skins_set': {
@@ -640,5 +659,78 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     }
     default:
       throw new Error(`Демо-режим: команда ${cmd} недоступна`)
+  }
+}
+
+// ---------- Демо админки и поддержки ----------
+
+const demoSupport: { from: 'player' | 'admin'; by: string; text: string; at: number; crashId: string | null }[] = []
+const day = (i: number) => new Date(Date.now() - (29 - i) * 86_400_000).toISOString().slice(0, 10)
+const demoPeriod = (k: number) => ({
+  sales: { count: 3 * k, sum: 237 * k, top: [{ name: 'crown', n: 2 * k }, { name: 'angel_wings', n: k }] },
+  crashes: { count: 2 * k, top: [{ name: 'Не хватило памяти', n: k }, { name: 'Несовместимые моды', n: k }] },
+  joins: { direct: 2 * k, punch: 5 * k, relay: 3 * k, cloudflare: k, failed: 0 },
+  registrations: 4 * k,
+})
+let demoCustomSales: Record<string, unknown>[] = []
+function demoAdmin(action: string, body: Record<string, unknown>) {
+  switch (action) {
+    case 'me':
+      return { admin: true, owner: true, nick: 'Hytpotchi', unread: 1 }
+    case 'stats':
+      return {
+        players: { total: 128, week: 17, day: 41, online: 6 },
+        day: demoPeriod(1),
+        week: demoPeriod(7),
+        month: demoPeriod(30),
+        chart: Array.from({ length: 30 }, (_, i) => ({ day: day(i), sales: (i * 37) % 400, crashes: i % 4, registrations: i % 5 })),
+      }
+    case 'support':
+      return { threads: [{ userId: 'u2', nick: 'Steve', updated: Date.now() - 600_000, unreadAdmin: 1, unreadPlayer: 0, last: 'Игра вылетает при входе в мир' }] }
+    case 'support/thread':
+    case 'support/reply':
+      return {
+        thread: {
+          userId: 'u2',
+          nick: 'Steve',
+          updated: Date.now(),
+          unreadAdmin: 0,
+          unreadPlayer: 0,
+          messages: [
+            { from: 'player', by: 'Steve', text: 'Игра вылетает при входе в мир', at: Date.now() - 600_000, crashId: 'demo1' },
+            ...(action === 'support/reply' ? [{ from: 'admin', by: 'Hytpotchi', text: String(body.text), at: Date.now(), crashId: null }] : []),
+          ],
+        },
+      }
+    case 'crashes':
+      if (body.id) return { crash: { id: 'demo1', cause: 'Не хватило памяти', log: 'java.lang.OutOfMemoryError: Java heap space (демо-лог)' } }
+      return {
+        crashes: [
+          { id: 'demo1', at: Date.now() - 600_000, nick: 'Steve', launcher: '1.6.0', instance: 'Выживание', game: '1.20.1', loader: 'fabric 0.16.9', os: 'windows x86_64', cause: 'Не хватило памяти', exitCode: 1, comment: '' },
+        ],
+      }
+    case 'admins':
+      return { owners: ['hytpotchi'], admins: ['helper'] }
+    case 'player':
+      return { registered: true, nick: String(body.nick), created: Date.now() - 30 * 86_400_000, lastSeen: Date.now() - 3600_000, online: false, friends: 3, owned: ['crown'], payments: [{ id: 'b73840e4-f765', item: 'crown', sum: 79, status: 'succeeded', created: new Date().toISOString() }] }
+    case 'announce':
+      return { announcement: body.text ? { text: body.text, at: Date.now() } : null }
+    case 'sales/save':
+      demoCustomSales = [...demoCustomSales.filter((x) => x.id !== (body.sale as { id?: string }).id), { ...(body.sale as object), id: 'c' + Date.now().toString(36), by: 'Hytpotchi', active: true }]
+      return demoSales()
+    case 'sales/delete':
+      demoCustomSales = demoCustomSales.filter((x) => x.id !== body.id)
+      return demoSales()
+    default:
+      return demoSales()
+  }
+}
+function demoSales() {
+  return {
+    holidays: [
+      { id: 'newyear', name: 'Новый год', discount: 20, items: ['santa_hat', 'crown', 'halo', 'angel_wings'], from: [12, 20], to: [1, 10], disabled: false, active: false },
+      { id: 'halloween', name: 'Хеллоуин', discount: 15, items: ['horns', 'demon_wings', 'dragon_tail'], from: [10, 25], to: [11, 3], disabled: false, active: false },
+    ],
+    custom: demoCustomSales,
   }
 }

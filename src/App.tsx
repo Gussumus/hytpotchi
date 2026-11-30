@@ -16,6 +16,9 @@ import { Settings } from './screens/Settings'
 import { Skins } from './screens/Skins'
 import { Cosmetics } from './screens/Cosmetics'
 import { Friends } from './screens/Friends'
+import { Admin } from './screens/Admin'
+import { Support } from './components/Support'
+import { UpdateBar } from './components/UpdateBar'
 
 export default function App() {
   const screen = useStore((s) => s.screen)
@@ -30,6 +33,7 @@ export default function App() {
     <div className="app">
       <AppBackground />
       <Titlebar />
+      <UpdateBar />
       <div className="body">
         <Sidebar />
         <main className="main">
@@ -41,6 +45,7 @@ export default function App() {
           {screen === 'cosmetics' && <Cosmetics />}
           {screen === 'accounts' && <Accounts />}
           {screen === 'settings' && <Settings />}
+          {screen === 'admin' && <Admin />}
         </main>
       </div>
       {modal?.type === 'create' && <CreateInstance />}
@@ -48,6 +53,7 @@ export default function App() {
       {modal?.type === 'login' && <LoginModal />}
       <PackProgress />
       <Toasts />
+      <Support />
     </div>
   )
 }

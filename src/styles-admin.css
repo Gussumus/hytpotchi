@@ -1,0 +1,329 @@
+/* Вкладка «Админ», акции в магазине, отчёт о вылете, объявление, поддержка */
+
+.admin-screen .chips {
+  margin-bottom: 14px;
+}
+.admin-toolbar {
+  margin-bottom: 12px;
+}
+.admin-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 10px 0;
+}
+.admin-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.admin-tile strong {
+  font-size: 20px;
+  font-weight: 700;
+}
+.admin-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 90px;
+  margin-top: 10px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--surface);
+}
+.admin-chart span {
+  flex: 1;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: var(--accent, #3ddc84);
+  opacity: 0.8;
+}
+.admin-chart span:hover {
+  opacity: 1;
+}
+.admin-top {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.admin-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.admin-bar {
+  display: grid;
+  grid-template-columns: 190px 1fr 40px;
+  align-items: center;
+  gap: 10px;
+}
+.admin-bar strong {
+  text-align: right;
+}
+.admin-bar-track {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.admin-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent, #3ddc84);
+}
+.admin-bar-fill.bad {
+  background: var(--danger);
+}
+.admin-sale {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--surface-2);
+}
+.admin-sale:first-of-type {
+  border-top: 0;
+}
+.admin-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.admin-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.admin-form-wide {
+  grid-column: 1 / -1;
+}
+.admin-crash {
+  border-top: 1px solid var(--surface-2);
+}
+.admin-crash-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.admin-log {
+  max-height: 360px;
+  overflow: auto;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.35);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.admin-textarea,
+.crash-report textarea,
+.support textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--surface-3);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+/* Магазин: акции */
+.sale-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(255, 170, 60, 0.18), rgba(255, 90, 120, 0.12));
+  border: 1px solid rgba(255, 170, 60, 0.3);
+}
+.sale-banner > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.old-price {
+  opacity: 0.55;
+  margin-right: 2px;
+}
+
+/* Отчёт о вылете */
+.crash-report {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+  max-width: 560px;
+}
+.crash-report.sent {
+  display: block;
+}
+
+/* Объявление и плашка обновления */
+.announcement,
+.update-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(80, 150, 255, 0.14);
+  border: 1px solid rgba(80, 150, 255, 0.3);
+}
+.announcement span {
+  flex: 1;
+}
+.update-bar {
+  margin: 0;
+  border-radius: 0;
+  border-width: 0 0 1px;
+  background: linear-gradient(90deg, rgba(61, 220, 132, 0.22), rgba(61, 220, 132, 0.08));
+  border-color: rgba(61, 220, 132, 0.35);
+}
+.update-bar .spacer {
+  flex: 1;
+}
+
+/* Поддержка: кнопка и окно справа снизу */
+.support-fab {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--surface-3);
+  background: var(--bg-2);
+  color: var(--text);
+  cursor: pointer;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
+}
+.support-fab .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.support-fab .dot.on {
+  background: #3ddc84;
+}
+.support-fab .nav-badge {
+  position: static;
+}
+.support {
+  position: fixed;
+  right: 18px;
+  bottom: 66px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 360px;
+  max-height: min(560px, calc(100vh - 120px));
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--surface-3);
+  background: var(--bg-2);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+}
+.support-thread {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 80px;
+}
+.support-msg {
+  max-width: 85%;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.support-msg.mine {
+  align-self: flex-end;
+  background: rgba(61, 220, 132, 0.18);
+}
+.support-msg .small {
+  display: block;
+  margin-top: 3px;
+}
+.support-attach {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.admin-inbox {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 12px;
+  min-height: 360px;
+}
+.admin-inbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  max-height: 520px;
+}
+.admin-inbox-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.admin-inbox-list button.on {
+  background: var(--surface-3);
+}
+.admin-inbox-list button.unread strong::after {
+  content: ' •';
+  color: #3ddc84;
+}
+.admin-inbox-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chip .nav-badge {
+  position: static;
+  display: inline-flex;
+  margin-left: 6px;
+  vertical-align: middle;
+}

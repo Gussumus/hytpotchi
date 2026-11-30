@@ -13,6 +13,7 @@
  * Плащ (тот же владелец ника): PUT/DELETE /api/capes/{ник}   (PNG 64×32, 128×64, 256×128 или 512×256)
  * Косметика (мод Hytpotchi Cosmetics): GET /api/cosmetics/catalog, GET|PUT /api/cosmetics/{ник} (см. cosmetics.ts)
  * Магазин (см. shop.ts): POST /api/shop/buy (лаунчер), POST /api/shop/order (сайт, по нику), вебхук /api/shop/lava
+ * Акции (см. sales.ts) — цены в каталоге уже со скидкой. Админка, отчёты о вылетах, объявление — admin-routes.ts
  * Скины и плащи на ванилле без модов — API Yggdrasil для authlib-injector: /yggdrasil/* (см. yggdrasil.ts)
  * Туннель «играть вместе без модов» — Durable Object TunnelRelay на каждый мир (см. tunnel.ts):
  *   GET  /api/tunnel/{hostId}/control|data|join   (WebSocket)
@@ -26,6 +27,8 @@ export { FriendsHub } from './hub.ts'
 export { TunnelRelay } from './tunnel.ts'
 import { handleYggdrasil, rememberUuid, type YggHub } from './yggdrasil.ts'
 import { CATALOG, CATALOG_VERSION, cleanSelection } from './cosmetics.ts'
+import { adminRole, currentSales, handleAdmin } from './admin-routes.ts'
+import { catalogWithSales } from './sales.ts'
 import { ShopError, createPayment, handleNotification, owned, paymentRecord, returnPage, setOwned, settle, shopEnabled } from './shop.ts'
 
 interface DONamespace {
@@ -142,26 +145,9 @@ function yggHub(env: Env): YggHub {
 }
 
 /** Кто может менять скин ника: владелец аккаунта, никто (ник занят) или старый ключ (ник свободен) */
-/** Ник аккаунта Hytpotchi, чей токен в запросе, — или null */
-async function accountNick(request: Request, env: Env): Promise<string | null> {
-  if (!env.FRIENDS) return null
-  const who = await hubOf(env).fetch(
-    new Request('https://hub/internal/whoami', {
-      method: 'POST',
-      headers: { authorization: request.headers.get('authorization') ?? '' },
-    }),
-  )
-  if (!who.ok) return null
-  const { user } = (await who.json()) as { user: { nick: string } }
-  return user.nick
-}
-
-/** Админ ли владелец токена (ADMIN_NICKS) */
+/** Админ ли владелец токена: владельцы из ADMIN_NICKS и админы, добавленные в лаунчере */
 async function isAdmin(request: Request, env: Env): Promise<boolean> {
-  const admins = (env.ADMIN_NICKS ?? '').split(',').map((n) => n.trim().toLowerCase()).filter(Boolean)
-  if (!admins.length) return false
-  const nick = await accountNick(request, env)
-  return !!nick && admins.includes(nick.toLowerCase())
+  return !!(await adminRole(request, env))
 }
 
 async function nickAccess(request: Request, env: Env, nick: string): Promise<'owner' | 'taken' | 'free'> {
@@ -218,6 +204,9 @@ export default {
         'public, max-age=60',
       )
     }
+
+    const adminRes = await handleAdmin(request, env, path)
+    if (adminRes) return adminRes
 
     if (path.startsWith('/api/friends/') || path.startsWith('/api/account/')) {
       if (!env.FRIENDS) return error('Аккаунты на этом сервере не включены — обновите его (wrangler deploy)', 501)
@@ -300,7 +289,8 @@ export default {
     // Косметика: каталог и что надето у игрока (менять — только владелец ника)
     if (path === '/api/cosmetics/catalog' && request.method === 'OPTIONS') return cors(new Response(null, { status: 204 }))
     if (path === '/api/cosmetics/catalog' && request.method === 'GET') {
-      return cors(json({ version: CATALOG_VERSION, shop: shopEnabled(env), items: CATALOG }, 200, 'public, max-age=300'))
+      const { items, sales, sale } = catalogWithSales(await currentSales(env))
+      return cors(json({ version: CATALOG_VERSION, shop: shopEnabled(env), items, sales, sale }, 200, 'public, max-age=60'))
     }
     const cosMatch = /^\/api\/cosmetics\/([^/]+)$/.exec(path)
     if (cosMatch) {
@@ -356,7 +346,7 @@ export default {
         return error('Покупать может только владелец ника — войдите в аккаунт Hytpotchi', 403)
       }
       try {
-        return json(await createPayment(env, nick, item, url.origin))
+        return json(await createPayment(env, nick, item, url.origin, await currentSales(env)))
       } catch (e) {
         if (e instanceof ShopError) return error(e.message, e.status)
         throw e
@@ -374,7 +364,7 @@ export default {
         return cors(error('Такого игрока нет в Hytpotchi. Проверьте ник или зарегистрируйтесь в лаунчере', 404))
       }
       try {
-        return cors(json(await createPayment(env, nick, item, url.origin)))
+        return cors(json(await createPayment(env, nick, item, url.origin, await currentSales(env))))
       } catch (e) {
         if (e instanceof ShopError) return cors(error(e.message, e.status))
         throw e

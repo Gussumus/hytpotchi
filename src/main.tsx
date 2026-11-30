@@ -7,6 +7,7 @@ import './styles-motion.css'
 import './styles-appearance.css'
 import './styles-friends.css'
 import './styles-shop.css'
+import './styles-admin.css'
 import App from './App.tsx'
 import { applyAppearance, loadAppearance } from './lib/appearance'
 

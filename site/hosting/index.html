@@ -47,6 +47,7 @@ a{color:inherit;text-decoration:none}.wrap{width:min(1160px,calc(100% - 44px));m
 .cosmetic-card{position:relative;min-height:170px;overflow:hidden;border:1px solid var(--line);border-radius:17px;padding:16px;background:radial-gradient(circle at 50% 25%,rgba(116,214,154,.13),transparent 65%),linear-gradient(145deg,#1b2a21,#111914)}
 .cosmetic-art{height:82px;display:grid;place-items:center;font-size:48px;filter:drop-shadow(0 10px 16px #0007)}
 .cosmetic-card b{font-size:13px}.cosmetic-card small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+.site-sale{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 16px;padding:14px 16px;border-radius:14px;background:linear-gradient(135deg,rgba(255,170,60,.16),rgba(255,90,120,.1));border:1px solid rgba(255,170,60,.3)}.site-sale div{flex:1;min-width:220px}.site-sale b{display:block;font-size:15px}.site-sale small{color:#c9b9a6}.site-sale .button{cursor:pointer;font:inherit;font-weight:800}.old-price{opacity:.55;margin-right:3px}
 .buy-box{margin-top:12px;padding-top:12px;border-top:1px solid rgba(182,243,201,.12);text-align:left;font-size:12px}.buy-box[hidden]{display:none}.buy-box label{display:block;color:var(--muted);font-size:11px;margin-bottom:6px}.buy-box input{width:100%;box-sizing:border-box;background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:10px;color:var(--text);font:inherit;padding:10px 12px;outline:none}.buy-box input:focus{border-color:rgba(116,214,154,.55)}.buy-box .button{width:100%;justify-content:center;margin-top:9px;cursor:pointer;font:inherit;font-weight:800}.buy-box .button[disabled]{opacity:.55;cursor:wait;transform:none}.buy-msg{min-height:16px;margin-top:8px;font-size:11px;color:#9fb3a6}.buy-msg.err{color:#ff9b8f}.buy-terms{margin-top:6px;font-size:10px;color:#7e9185}.buy-terms a{color:#b8d9c2;text-decoration:underline}
 .cosmetic-price{position:absolute;right:12px;top:12px;color:#baf2c9;font-size:10px;font-weight:800;background:#6acb8b18;border:1px solid #6acb8b30;border-radius:20px;padding:5px 8px}
 @media(max-width:800px){.preview-shell{grid-template-columns:145px 1fr}.preview-side{padding:16px 9px}.preview-main{padding:19px 16px}.cosmetic-lab{grid-template-columns:240px minmax(0,1fr);gap:14px}.cosmetic-avatar{height:260px}.cosmetic-showcase{grid-template-columns:repeat(2,1fr)}}
@@ -175,6 +176,7 @@ a{color:inherit;text-decoration:none}.wrap{width:min(1160px,calc(100% - 44px));m
       </form>
     </aside>
     <div>
+      <div id="site-sales"></div>
       <div class="cosmetic-showcase" id="cosmetic-showcase" aria-live="polite"></div>
     </div>
   </div>
@@ -565,14 +567,21 @@ let cosmeticByName=new Map();
 // Магазин: цены и заказ — на сервере Hytpotchi; оплата — на странице LAVA
 const SHOP_SERVER='https://hytpotchi-skins.akiom31.workers.dev';
 let shopOpen=false;
+let liveSales=[];
 async function loadServerPrices(){
  try{
   const r=await fetch(SHOP_SERVER+'/api/cosmetics/catalog');
   if(!r.ok)return;
   const live=await r.json();
   shopOpen=!!live.shop;
-  const prices=new Map((live.items||[]).map(x=>[x.id,x.price]));
-  for(const item of cosmeticCatalog.items)if(prices.has(item.id))item.price=prices.get(item.id);
+  liveSales=Array.isArray(live.sales)?live.sales:[];
+  const byId=new Map((live.items||[]).map(x=>[x.id,x]));
+  for(const item of cosmeticCatalog.items){
+   const l=byId.get(item.id);
+   if(!l)continue;
+   item.price=l.price;
+   if(l.basePrice)item.basePrice=l.basePrice;else delete item.basePrice;
+  }
  }catch(e){console.warn('Hytpotchi: цены с сервера не загрузились',e)}
 }
 const buyBox=document.getElementById('buy-box');
@@ -587,7 +596,32 @@ function showBuy(item){
  if(!buyItem){buyBox.hidden=true;return}
  buyBox.hidden=false;
  buyButton.disabled=!shopOpen;
- buyButton.textContent=shopOpen?'Купить за '+buyItem.price+' ₽':'Скоро в продаже';
+ buyButton.textContent=!shopOpen?'Скоро в продаже':buyItem.bundle?'Купить набор — до '+buyItem.price+' ₽':'Купить за '+buyItem.price+' ₽';
+ if(buyItem.bundle){buyMsg.textContent='В набор войдёт всё из акции, чего у вас ещё нет, — цена может быть меньше.'}
+}
+function renderSales(){
+ const box=document.getElementById('site-sales');
+ if(!box)return;
+ box.textContent='';
+ for(const sale of liveSales){
+  const names=sale.items.map(id=>cosmeticById.get(id)?.name||id);
+  const sum=sale.items.reduce((a,id)=>a+(cosmeticById.get(id)?.price||0),0);
+  const until=new Date(sale.until-1).toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
+  const el=document.createElement('div');el.className='site-sale';
+  const text=document.createElement('div');
+  const title=document.createElement('b');title.textContent=sale.name+' · −'+sale.discount+'%';
+  const sub=document.createElement('small');sub.textContent='до '+until+' · '+names.join(', ');
+  text.append(title,sub);
+  const btn=document.createElement('button');btn.type='button';btn.className='button';btn.textContent='Набор за '+sum+' ₽';
+  btn.disabled=!shopOpen;
+  btn.addEventListener('click',()=>{
+   document.querySelectorAll('.cosmetic-card').forEach(c=>c.classList.remove('selected'));
+   showBuy({id:sale.bundle,price:sum,name:'Набор «'+sale.name+'»',bundle:true});
+   if(equippedLabel)equippedLabel.textContent='Набор «'+sale.name+'»';
+   document.querySelector('.cosmetic-preview')?.scrollIntoView({behavior:'smooth',block:'center'});
+  });
+  el.append(text,btn);box.appendChild(el);
+ }
 }
 buyBox.addEventListener('submit',async e=>{
  e.preventDefault();
@@ -626,7 +660,10 @@ for(const item of orderedItems){
  const price=item.price;
  const card=document.createElement('article');
  card.className='cosmetic-card';card.dataset.cosmetic=item.id;card.tabIndex=0;card.setAttribute('role','button');
- const priceEl=document.createElement('span');priceEl.className='cosmetic-price';priceEl.textContent=price===0?'Бесплатно':price+' ₽';
+ const priceEl=document.createElement('span');priceEl.className='cosmetic-price';
+ if(price===0)priceEl.textContent='Бесплатно';
+ else if(item.basePrice&&item.basePrice>price){const old=document.createElement('s');old.className='old-price';old.textContent=String(item.basePrice);priceEl.append(old,price+' ₽')}
+ else priceEl.textContent=price+' ₽';
  const art=document.createElement('div');art.className='cosmetic-art';art.textContent=cardIcons[item.id]||'✨';
  const name=document.createElement('b');name.textContent=item.name;
  const desc=document.createElement('small');desc.textContent=descriptions[item.id]||slotLabels[item.slot]||'Украшение для персонажа';
@@ -639,6 +676,7 @@ for(const item of orderedItems){
  });
  card.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose()}});
  }
+ renderSales();
 } catch(error) {
  console.error('Hytpotchi catalog error:',error);
 }

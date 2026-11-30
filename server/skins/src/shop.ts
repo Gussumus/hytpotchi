@@ -18,22 +18,37 @@
  *   npx wrangler secret put LAVA_SECRET_KEY       секретный ключ — подпись наших запросов
  *   npx wrangler secret put LAVA_ADDITIONAL_KEY   дополнительный ключ — проверка подписи вебхуков
  *
- * KV: own:<ник> — купленные предметы, pay:<orderId> — наш счёт (ник, предмет, сумма, статус).
+ * KV: own:<ник> — купленные предметы, pay:<orderId> — наш счёт (ник, предметы, сумма, статус),
+ *     pays:<ник> — номера счетов игрока (для админки), последние 50.
+ *
+ * Цена — с учётом акций (sales.ts). Покупка bundle_<акция> — набор: все предметы акции,
+ * которых у игрока ещё нет, одним счётом.
  */
 import { CATALOG } from './cosmetics.ts'
+import { BUNDLE_PREFIX, bundleFor, salePrice, type ActiveSale } from './sales.ts'
+
+/** Durable Object хаба — для статистики продаж (необязателен) */
+interface HubNamespace {
+  idFromName(name: string): unknown
+  get(id: unknown): { fetch(req: Request): Promise<Response> }
+}
 
 export interface ShopEnv {
   SKINS: KVNamespace
   LAVA_SHOP_ID?: string
   LAVA_SECRET_KEY?: string
   LAVA_ADDITIONAL_KEY?: string
+  FRIENDS?: HubNamespace
 }
 
 export const LAVA_API = 'https://api.lava.ru/business'
 
-interface Payment {
+export interface Payment {
   nick: string
+  /** Предмет или набор (bundle_<акция>) */
   item: string
+  /** Что выдать после оплаты (для старых записей — только item) */
+  items?: string[]
   /** Сумма в рублях */
   sum: number
   /** id счёта в LAVA */
@@ -70,9 +85,26 @@ export class ShopError extends Error {
 
 export const shopEnabled = (env: ShopEnv) => !!(env.LAVA_SHOP_ID && env.LAVA_SECRET_KEY)
 
-/** Цена предмета в рублях (0 — бесплатный), undefined — такого нет */
-export function priceOf(id: string): number | undefined {
-  return CATALOG.find((c) => c.id === id)?.price
+/** Цена предмета в рублях с учётом акций (0 — бесплатный), undefined — такого нет */
+export function priceOf(id: string, sales: ActiveSale[] = []): number | undefined {
+  return salePrice(id, sales)
+}
+
+/** Записать продажу в статистику хаба. Ошибки не мешают выдаче */
+async function recordSale(env: ShopEnv, items: string[], sum: number) {
+  if (!env.FRIENDS) return
+  try {
+    await env.FRIENDS.get(env.FRIENDS.idFromName('hub')).fetch(
+      new Request('https://hub/internal/admin/sale', { method: 'POST', body: JSON.stringify({ items, sum }) }),
+    )
+  } catch (e) {
+    console.error('Статистика продаж', e)
+  }
+}
+
+/** Номера счетов игрока, новые первыми */
+export async function paymentsOf(env: ShopEnv, nick: string): Promise<string[]> {
+  return JSON.parse((await env.SKINS.get(`pays:${nick.toLowerCase()}`)) ?? '[]') as string[]
 }
 
 /** Купленные игроком предметы */
@@ -86,10 +118,11 @@ export async function setOwned(env: ShopEnv, nick: string, list: string[]): Prom
   await env.SKINS.put(`own:${nick.toLowerCase()}`, JSON.stringify(list))
 }
 
-async function grant(env: ShopEnv, nick: string, item: string): Promise<string[]> {
+async function grant(env: ShopEnv, nick: string, items: string[]): Promise<string[]> {
   const list = await owned(env, nick)
-  if (!list.includes(item)) {
-    list.push(item)
+  const add = items.filter((id) => !list.includes(id))
+  if (add.length) {
+    list.push(...add)
     await env.SKINS.put(`own:${nick.toLowerCase()}`, JSON.stringify(list))
   }
   return list
@@ -131,18 +164,35 @@ async function lava<T>(env: ShopEnv, method: string, params: Record<string, unkn
   return json.data
 }
 
-/** Создать счёт за предмет. Возвращает страницу оплаты LAVA */
-export async function createPayment(env: ShopEnv, nick: string, item: string, origin: string) {
+/** Создать счёт за предмет или набор акции. Возвращает страницу оплаты LAVA */
+export async function createPayment(env: ShopEnv, nick: string, item: string, origin: string, sales: ActiveSale[] = []) {
   if (!shopEnabled(env)) throw new ShopError('Магазин пока не работает', 503)
-  const price = priceOf(item)
-  if (price === undefined) throw new ShopError('Такого предмета нет', 404)
-  if (price <= 0) throw new ShopError('Этот предмет бесплатный', 400)
-  if ((await owned(env, nick)).includes(item)) throw new ShopError('Этот предмет уже куплен', 409)
-  const name = CATALOG.find((c) => c.id === item)!.name
+  const have = await owned(env, nick)
+  let items: string[]
+  let price: number
+  let name: string
+  if (item.startsWith(BUNDLE_PREFIX)) {
+    const bundle = bundleFor(item.slice(BUNDLE_PREFIX.length), have, sales)
+    if (!bundle) throw new ShopError('Эта акция уже закончилась', 404)
+    if (bundle.items.length === 0) throw new ShopError('Все предметы этого набора уже куплены', 409)
+    items = bundle.items
+    price = bundle.price
+    name = `набор «${bundle.name}»`
+  } else {
+    const p = priceOf(item, sales)
+    if (p === undefined) throw new ShopError('Такого предмета нет', 404)
+    if (p <= 0) throw new ShopError('Этот предмет бесплатный', 400)
+    if (have.includes(item)) throw new ShopError('Этот предмет уже куплен', 409)
+    items = [item]
+    price = p
+    name = `«${CATALOG.find((c) => c.id === item)!.name}»`
+  }
   const orderId = crypto.randomUUID()
-  const record: Payment = { nick: nick.toLowerCase(), item, sum: price, status: 'pending', created: new Date().toISOString() }
+  const record: Payment = { nick: nick.toLowerCase(), item, items, sum: price, status: 'pending', created: new Date().toISOString() }
   // Запись — до счёта: вебхук может прийти раньше, чем мы получим ответ
   await env.SKINS.put(`pay:${orderId}`, JSON.stringify(record))
+  const pays = await paymentsOf(env, nick)
+  await env.SKINS.put(`pays:${nick.toLowerCase()}`, JSON.stringify([orderId, ...pays].slice(0, 50)))
   const invoice = await lava<LavaInvoice>(env, 'invoice/create', {
     sum: price,
     orderId,
@@ -150,7 +200,7 @@ export async function createPayment(env: ShopEnv, nick: string, item: string, or
     hookUrl: `${origin}/api/shop/lava`,
     successUrl: `${origin}/shop/return`,
     failUrl: `${origin}/shop/return?fail=1`,
-    comment: `Косметика Hytpotchi «${name}» для ${nick}`.slice(0, 128),
+    comment: `Косметика Hytpotchi ${name} для ${nick}`.slice(0, 128),
     customFields: JSON.stringify({ nick: record.nick, item }),
   })
   if (!invoice.url) throw new ShopError('Платёжный сервис не дал ссылку на оплату', 502)
@@ -179,8 +229,10 @@ export async function settle(env: ShopEnv, id: string): Promise<Payment['status'
   if (inv.status === 'fail' || inv.status === 'expired' || inv.status === 'refund') {
     record.status = 'canceled'
   } else if (inv.status === 'success' && Number(inv.amount) === record.sum) {
-    await grant(env, record.nick, record.item)
+    const items = record.items ?? [record.item]
+    await grant(env, record.nick, items)
     record.status = 'succeeded'
+    await recordSale(env, items, record.sum)
   } else {
     return record.status
   }

@@ -429,6 +429,7 @@ impl FriendsService {
         ));
         let friend_id = friend_id.to_string();
         let punch = Self::punch_source(&http, &token, &friend_id);
+        let token_for_report = token.clone();
         let tickets: tunnel::TicketSource = Arc::new(move || {
             let (http, token, friend_id, first_ticket) = (http.clone(), token.clone(), friend_id.clone(), first_ticket.clone());
             Box::pin(async move {
@@ -441,7 +442,19 @@ impl FriendsService {
                 tunnel::JoinPass::from_reply(&r)
             })
         });
-        self.tunnels.start_guest(&server, &host_id, tickets, Some(punch)).await
+        let report = Self::path_report(&app.state::<HttpClient>(), &token_for_report);
+        self.tunnels.start_guest(&server, &host_id, tickets, Some(punch), Some(report)).await
+    }
+
+    /// Сообщить серверу, каким путём вошли в мир друга (для статистики; ошибки не важны)
+    fn path_report(http: &HttpClient, token: &str) -> tunnel::PathReport {
+        let (http, token) = (http.clone(), token.to_string());
+        Arc::new(move |path| {
+            let (http, token) = (http.clone(), token.clone());
+            tokio::spawn(async move {
+                let _ = hytpotchi::post(&http, "/api/stats/join", Some(&token), json!({ "path": path })).await;
+            });
+        })
     }
 
     /// Как установить прямое соединение с другом (пробитие NAT через хаб)
@@ -517,6 +530,7 @@ impl FriendsService {
         }
         let friend_id = friend_id.to_string();
         let punch = Self::punch_source(&http, &token, &friend_id);
+        let token_for_report = token.clone();
         let tickets: tunnel::TicketSource = Arc::new(move || {
             let (http, token, friend_id) = (http.clone(), token.clone(), friend_id.clone());
             Box::pin(async move {
@@ -524,7 +538,8 @@ impl FriendsService {
                 tunnel::JoinPass::from_reply(&r)
             })
         });
-        let addr = self.tunnels.start_guest(&server, &host_id, tickets, Some(punch)).await?;
+        let report = Self::path_report(&app.state::<HttpClient>(), &token_for_report);
+        let addr = self.tunnels.start_guest(&server, &host_id, tickets, Some(punch), Some(report)).await?;
         Ok((host_id, addr))
     }
 

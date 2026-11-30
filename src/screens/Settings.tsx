@@ -23,7 +23,6 @@ export function Settings() {
   const [installing, setInstalling] = useState<number | null>(null)
   const [discordReady, setDiscordReady] = useState(false)
   const features = useStore((s) => s.features)
-  const installUpdate = useStore((s) => s.installUpdate)
   const [checking, setChecking] = useState(false)
 
   async function checkUpdates() {
@@ -31,7 +30,7 @@ export function Settings() {
     try {
       const u = await api.updateCheck()
       if (u.version) {
-        toast('info', `Доступна версия ${u.version}`, { label: 'Обновить', run: installUpdate })
+        useStore.setState({ update: { version: u.version } })
       } else {
         toast('success', `У вас последняя версия (${u.currentVersion})`)
       }

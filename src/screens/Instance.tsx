@@ -5,6 +5,7 @@ import { formatMemory, formatPlaytime, formatSize, guessJava, loaderName, timeAg
 import type { Instance as InstanceT, LocalContent, Screenshot, WorldInfo } from '../lib/types'
 import { InstanceArt } from '../components/InstanceArt'
 import { PlayButton } from '../components/PlayButton'
+import { CrashReport } from '../components/CrashReport'
 import { Console } from '../components/Console'
 import { InstalledList } from './Content'
 import { ServersTab, UpdatesPanel } from '../components/InstanceExtras'
@@ -67,6 +68,7 @@ function Hero({ inst }: { inst: InstanceT }) {
         ) : (
           error && <div className="hero-error">{error}</div>
         )}
+        <CrashReport instanceId={inst.id} />
         <div className="hero-actions">
           <PlayButton inst={inst} />
           <button className="glass-btn" onClick={() => setModal({ type: 'edit', id: inst.id })} title="Настройки сборки">

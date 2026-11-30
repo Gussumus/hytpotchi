@@ -1,0 +1,364 @@
+/**
+ * Данные админки в хранилище хаба (Durable Object): админы, объявление для всех лаунчеров,
+ * отчёты о вылетах и дневные счётчики для статистики (продажи, вылеты, вход в миры друзей).
+ *
+ * Ключи:
+ *   admins            — ники админов, которых добавили из лаунчера (владельцы — ADMIN_NICKS)
+ *   announce          — {text, by, at} | undefined
+ *   crash:<id>        — отчёт о вылете; crash:index — id последних отчётов, новые в начале
+ *   ds:<ГГГГ-ММ-ДД>   — счётчики за день по Москве
+ */
+import type { StorageLike } from './hub.ts'
+import { EMPTY_SALES, HOLIDAYS, MAX_CUSTOM_SALES, type SalesConfig } from './sales.ts'
+
+export const MAX_ADMINS = 20
+export const MAX_ANNOUNCE = 300
+/** Сколько отчётов о вылетах хранить */
+export const MAX_CRASHES = 300
+/** Хвост лога в отчёте, символов */
+export const MAX_CRASH_LOG = 60_000
+/** Отчётов с одного адреса в час */
+export const CRASH_PER_HOUR = 10
+
+export type JoinPath = 'direct' | 'punch' | 'relay' | 'cloudflare' | 'failed'
+export const JOIN_PATHS: JoinPath[] = ['direct', 'punch', 'relay', 'cloudflare', 'failed']
+
+export interface DayStats {
+  sales: { count: number; sum: number; items: Record<string, number> }
+  crashes: { count: number; causes: Record<string, number> }
+  joins: Record<JoinPath, number>
+  registrations: number
+}
+
+export interface CrashReport {
+  id: string
+  at: number
+  nick: string | null
+  launcher: string
+  instance: string
+  game: string
+  loader: string
+  java: string
+  os: string
+  /** Причина от анализатора крашей лаунчера */
+  cause: string
+  exitCode: number | null
+  comment: string
+  log: string
+}
+
+/** Сообщений в переписке, переписок всего, сообщений игрока в час, длина сообщения */
+export const MAX_THREAD = 100
+export const MAX_THREADS = 500
+export const SUPPORT_PER_HOUR = 20
+export const MAX_MESSAGE = 2000
+
+export interface SupportMessage {
+  from: 'player' | 'admin'
+  by: string
+  text: string
+  at: number
+  /** Приложенный отчёт о вылете */
+  crashId: string | null
+}
+
+export interface SupportThread {
+  userId: string
+  nick: string
+  messages: SupportMessage[]
+  updated: number
+  unreadAdmin: number
+  unreadPlayer: number
+}
+
+export interface Announcement {
+  text: string
+  by: string
+  at: number
+}
+
+const MSK = 3 * 3600_000
+
+export function dayKey(ts: number): string {
+  return new Date(ts + MSK).toISOString().slice(0, 10)
+}
+
+function emptyDay(): DayStats {
+  return {
+    sales: { count: 0, sum: 0, items: {} },
+    crashes: { count: 0, causes: {} },
+    joins: { direct: 0, punch: 0, relay: 0, cloudflare: 0, failed: 0 },
+    registrations: 0,
+  }
+}
+
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : '')
+
+export function cleanNickList(list: unknown): string[] {
+  if (!Array.isArray(list)) return []
+  const out: string[] = []
+  for (const n of list) {
+    if (typeof n !== 'string') continue
+    const nick = n.trim().toLowerCase()
+    if (/^[a-z0-9_]{3,16}$/.test(nick) && !out.includes(nick)) out.push(nick)
+  }
+  return out.slice(0, MAX_ADMINS)
+}
+
+export class AdminStore {
+  private storage: StorageLike
+  private now: () => number
+  /** Сколько отчётов прислал адрес за текущий час — только в памяти */
+  private crashRate = new Map<string, { hour: number; n: number }>()
+  /** Сколько сообщений в поддержку написал игрок за текущий час */
+  private supportRate = new Map<string, { hour: number; n: number }>()
+
+  constructor(storage: StorageLike, now: () => number = Date.now) {
+    this.storage = storage
+    this.now = now
+  }
+
+  // ---------- Админы ----------
+
+  async admins(): Promise<string[]> {
+    return (await this.storage.get<string[]>('admins')) ?? []
+  }
+
+  async setAdmins(list: string[]): Promise<string[]> {
+    const clean = cleanNickList(list)
+    await this.storage.put('admins', clean)
+    return clean
+  }
+
+  // ---------- Поддержка: переписка игрока с админами ----------
+
+  async thread(userId: string): Promise<SupportThread | null> {
+    return (await this.storage.get<SupportThread>(`sup:${userId}`)) ?? null
+  }
+
+  /** Сообщение игрока. null — слишком часто */
+  async playerMessage(userId: string, nick: string, text: string, crashId: string | null): Promise<SupportThread | null> {
+    const hour = Math.floor(this.now() / 3600_000)
+    const rate = this.supportRate.get(userId)
+    if (rate && rate.hour === hour && rate.n >= SUPPORT_PER_HOUR) return null
+    this.supportRate.set(userId, { hour, n: rate && rate.hour === hour ? rate.n + 1 : 1 })
+    if (this.supportRate.size > 10_000) this.supportRate.clear()
+    const t = (await this.thread(userId)) ?? { userId, nick, messages: [], updated: 0, unreadAdmin: 0, unreadPlayer: 0 }
+    t.nick = nick
+    t.messages = [...t.messages, { from: 'player' as const, by: nick, text, at: this.now(), crashId }].slice(-MAX_THREAD)
+    t.updated = this.now()
+    t.unreadAdmin++
+    await this.saveThread(t)
+    return t
+  }
+
+  async adminReply(userId: string, by: string, text: string): Promise<SupportThread | null> {
+    const t = await this.thread(userId)
+    if (!t) return null
+    t.messages = [...t.messages, { from: 'admin' as const, by, text, at: this.now(), crashId: null }].slice(-MAX_THREAD)
+    t.updated = this.now()
+    t.unreadAdmin = 0
+    t.unreadPlayer++
+    await this.saveThread(t)
+    return t
+  }
+
+  async markRead(userId: string, side: 'admin' | 'player'): Promise<SupportThread | null> {
+    const t = await this.thread(userId)
+    if (!t) return null
+    if (side === 'admin' ? t.unreadAdmin : t.unreadPlayer) {
+      if (side === 'admin') t.unreadAdmin = 0
+      else t.unreadPlayer = 0
+      await this.storage.put(`sup:${userId}`, t)
+    }
+    return t
+  }
+
+  /** Переписки для админов, свежие первыми (без сообщений) */
+  async threads(): Promise<(Omit<SupportThread, 'messages'> & { last: string })[]> {
+    const index = (await this.storage.get<string[]>('sup:index')) ?? []
+    const out = []
+    for (const id of index) {
+      const t = await this.thread(id)
+      if (t) {
+        const { messages, ...rest } = t
+        out.push({ ...rest, last: messages.at(-1)?.text.slice(0, 80) ?? '' })
+      }
+    }
+    return out
+  }
+
+  private async saveThread(t: SupportThread) {
+    await this.storage.put(`sup:${t.userId}`, t)
+    const index = [t.userId, ...((await this.storage.get<string[]>('sup:index')) ?? []).filter((id) => id !== t.userId)]
+    for (const old of index.splice(MAX_THREADS)) await this.storage.delete(`sup:${old}`)
+    await this.storage.put('sup:index', index)
+  }
+
+  // ---------- Акции ----------
+
+  async salesConfig(): Promise<SalesConfig> {
+    return { ...EMPTY_SALES, ...(await this.storage.get<SalesConfig>('sales')) }
+  }
+
+  async setSalesConfig(config: SalesConfig): Promise<SalesConfig> {
+    const now = this.now()
+    const clean: SalesConfig = {
+      // Закончившиеся акции не храним
+      custom: config.custom.filter((s) => s.to > now).slice(-MAX_CUSTOM_SALES),
+      disabled: [...new Set(config.disabled.filter((id) => HOLIDAYS.some((h) => h.id === id)))],
+    }
+    await this.storage.put('sales', clean)
+    return clean
+  }
+
+  // ---------- Объявление ----------
+
+  async announcement(): Promise<Announcement | null> {
+    return (await this.storage.get<Announcement>('announce')) ?? null
+  }
+
+  async setAnnouncement(text: string, by: string): Promise<Announcement | null> {
+    const clean = text.replace(/\s+/g, ' ').trim().slice(0, MAX_ANNOUNCE)
+    if (!clean) {
+      await this.storage.delete('announce')
+      return null
+    }
+    const a = { text: clean, by, at: this.now() }
+    await this.storage.put('announce', a)
+    return a
+  }
+
+  // ---------- Счётчики ----------
+
+  private async bumpDay(update: (d: DayStats) => void) {
+    const key = `ds:${dayKey(this.now())}`
+    const d = { ...emptyDay(), ...(await this.storage.get<DayStats>(key)) }
+    update(d)
+    await this.storage.put(key, d)
+  }
+
+  async sale(items: string[], sum: number) {
+    await this.bumpDay((d) => {
+      d.sales.count++
+      d.sales.sum += sum
+      for (const id of items) d.sales.items[id] = (d.sales.items[id] ?? 0) + 1
+    })
+  }
+
+  async join(path: JoinPath) {
+    if (!JOIN_PATHS.includes(path)) return
+    await this.bumpDay((d) => {
+      d.joins[path] = (d.joins[path] ?? 0) + 1
+    })
+  }
+
+  async registration() {
+    await this.bumpDay((d) => {
+      d.registrations++
+    })
+  }
+
+  /** Счётчики за последние days дней, старые первыми */
+  async days(days: number): Promise<{ day: string; stats: DayStats }[]> {
+    const out = []
+    for (let i = days - 1; i >= 0; i--) {
+      const day = dayKey(this.now() - i * 86_400_000)
+      out.push({ day, stats: { ...emptyDay(), ...(await this.storage.get<DayStats>(`ds:${day}`)) } })
+    }
+    return out
+  }
+
+  // ---------- Вылеты ----------
+
+  /** Принять отчёт. null — слишком часто с этого адреса */
+  async addCrash(raw: Record<string, unknown>, nick: string | null, ip: string): Promise<string | null> {
+    const hour = Math.floor(this.now() / 3600_000)
+    const rate = this.crashRate.get(ip)
+    if (rate && rate.hour === hour && rate.n >= CRASH_PER_HOUR) return null
+    this.crashRate.set(ip, { hour, n: rate && rate.hour === hour ? rate.n + 1 : 1 })
+    if (this.crashRate.size > 10_000) this.crashRate.clear()
+
+    const id = `${this.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+    const exit = Number(raw.exitCode)
+    const report: CrashReport = {
+      id,
+      at: this.now(),
+      nick,
+      launcher: str(raw.launcher, 32),
+      instance: str(raw.instance, 80),
+      game: str(raw.game, 32),
+      loader: str(raw.loader, 48),
+      java: str(raw.java, 48),
+      os: str(raw.os, 80),
+      cause: str(raw.cause, 300) || 'Неизвестная причина',
+      exitCode: Number.isFinite(exit) ? exit : null,
+      comment: str(raw.comment, 1000),
+      log: typeof raw.log === 'string' ? raw.log.slice(-MAX_CRASH_LOG) : '',
+    }
+    await this.storage.put(`crash:${id}`, report)
+    const index = [id, ...((await this.storage.get<string[]>('crash:index')) ?? [])]
+    for (const old of index.splice(MAX_CRASHES)) await this.storage.delete(`crash:${old}`)
+    await this.storage.put('crash:index', index)
+    const cause = report.cause.slice(0, 80)
+    await this.bumpDay((d) => {
+      d.crashes.count++
+      d.crashes.causes[cause] = (d.crashes.causes[cause] ?? 0) + 1
+    })
+    return id
+  }
+
+  /** Последние отчёты без логов */
+  async crashes(limit = 50): Promise<Omit<CrashReport, 'log'>[]> {
+    const index = ((await this.storage.get<string[]>('crash:index')) ?? []).slice(0, Math.min(limit, MAX_CRASHES))
+    const out = []
+    for (const id of index) {
+      const r = await this.storage.get<CrashReport>(`crash:${id}`)
+      if (r) {
+        const { log: _log, ...rest } = r
+        out.push(rest)
+      }
+    }
+    return out
+  }
+
+  async crash(id: string): Promise<CrashReport | null> {
+    if (!/^[0-9a-z]{6,24}$/.test(id)) return null
+    return (await this.storage.get<CrashReport>(`crash:${id}`)) ?? null
+  }
+}
+
+/** Свести дневные счётчики в итоги за 1, 7 и 30 дней */
+export function summarize(days: { day: string; stats: DayStats }[]) {
+  const last = (n: number) => days.slice(-n).map((d) => d.stats)
+  const total = (list: DayStats[]) => {
+    const items: Record<string, number> = {}
+    const causes: Record<string, number> = {}
+    const joins = { direct: 0, punch: 0, relay: 0, cloudflare: 0, failed: 0 } as Record<JoinPath, number>
+    let count = 0
+    let sum = 0
+    let crashes = 0
+    let registrations = 0
+    for (const d of list) {
+      count += d.sales.count
+      sum += d.sales.sum
+      for (const [k, v] of Object.entries(d.sales.items)) items[k] = (items[k] ?? 0) + v
+      crashes += d.crashes.count
+      for (const [k, v] of Object.entries(d.crashes.causes)) causes[k] = (causes[k] ?? 0) + v
+      for (const p of JOIN_PATHS) joins[p] += d.joins[p] ?? 0
+      registrations += d.registrations
+    }
+    const top = (r: Record<string, number>) =>
+      Object.entries(r)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10)
+        .map(([name, n]) => ({ name, n }))
+    return { sales: { count, sum, top: top(items) }, crashes: { count: crashes, top: top(causes) }, joins, registrations }
+  }
+  return {
+    day: total(last(1)),
+    week: total(last(7)),
+    month: total(last(30)),
+    chart: days.map((d) => ({ day: d.day, sales: d.stats.sales.sum, crashes: d.stats.crashes.count, registrations: d.stats.registrations })),
+  }
+}

@@ -48,6 +48,7 @@ export const SCREEN_LABELS: Record<Screen, string> = {
   cosmetics: 'Косметика',
   accounts: 'Аккаунты',
   settings: 'Настройки',
+  admin: 'Админ',
 }
 
 export interface Preset {

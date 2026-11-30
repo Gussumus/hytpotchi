@@ -35,6 +35,8 @@
 
 import { signRelay } from './relaytoken.ts'
 import { cleanFingerprints, lookupFingerprints, type CfMatch } from './curseforge.ts'
+import { AdminStore, MAX_MESSAGE, type JoinPath } from './admin.ts'
+import type { SalesConfig } from './sales.ts'
 
 export interface StorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>
@@ -275,6 +277,8 @@ export class Hub {
   private via: RelayVia | null
   /** Поиск модов на CurseForge (ключ API на сервере); null — не настроен */
   private curseforge: ((fingerprints: number[]) => Promise<CfMatch[]>) | null
+  /** Админка: админы, объявление, вылеты, статистика */
+  admin: AdminStore
 
   constructor(
     storage: StorageLike,
@@ -288,6 +292,121 @@ export class Hub {
     this.now = now
     this.via = via
     this.curseforge = curseforge
+    this.admin = new AdminStore(storage, now)
+  }
+
+  /** Игроки для статистики: всего, новые за неделю, были за сутки, в сети сейчас */
+  private async playerStats() {
+    const list = (this.storage as { list?: (o: { prefix: string }) => Promise<Map<string, unknown>> }).list
+    const now = this.now()
+    let total: number | null = null
+    let week: number | null = null
+    let day: number | null = null
+    if (list) {
+      const accounts = await list.call(this.storage, { prefix: 'acc:' })
+      total = accounts.size
+      week = [...accounts.values()].filter((u) => now - ((u as User).created ?? 0) < 7 * 86_400_000).length
+      const seen = await list.call(this.storage, { prefix: 'p:' })
+      day = [...seen.values()].filter((p) => now - ((p as Presence).lastSeen ?? 0) < 86_400_000).length
+    }
+    const online = [...this.presence.values()].filter((p) => now - p.lastSeen < ONLINE_MS).length
+    return { total, week, day, online }
+  }
+
+  /** Карточка игрока для админки */
+  private async playerInfo(nick: string) {
+    const user = await this.userByNick(nick)
+    if (!user) return { registered: false }
+    const p = await this.presenceOf(user.id)
+    return {
+      registered: true,
+      nick: user.nick,
+      created: user.created,
+      lastSeen: p?.lastSeen ?? null,
+      online: !!p && this.now() - p.lastSeen < ONLINE_MS,
+      friends: (await this.list<string>(`f:${user.id}`)).length,
+    }
+  }
+
+  /** Внутренние запросы воркера для админки: /internal/admin/<действие> */
+  private async adminOp(op: string, body: Record<string, unknown>, ip: string, token: string | null) {
+    switch (op) {
+      case 'admins':
+        return { admins: await this.admin.admins() }
+      case 'admins/set':
+        return { admins: await this.admin.setAdmins(Array.isArray(body.admins) ? body.admins : []) }
+      case 'support/status': {
+        // Игрок: сколько админов в сети и его переписка (прочитанная)
+        const { user: me } = await this.auth(token)
+        let online = 0
+        for (const nick of Array.isArray(body.admins) ? body.admins.map(String) : []) {
+          const u = await this.userByNick(nick).catch(() => undefined)
+          const p = u ? await this.presenceOf(u.id) : null
+          if (p && p.status !== 'invisible' && this.now() - p.lastSeen < ONLINE_MS) online++
+        }
+        return { adminsOnline: online, thread: await this.admin.markRead(me.id, 'player') }
+      }
+      case 'support/send': {
+        const { user: me } = await this.auth(token)
+        const text = String(body.text ?? '').trim().slice(0, MAX_MESSAGE)
+        if (!text) throw new HttpError(400, 'Напишите сообщение')
+        const crashId = typeof body.crashId === 'string' && /^[0-9a-z]{6,24}$/.test(body.crashId) ? body.crashId : null
+        const thread = await this.admin.playerMessage(me.id, me.nick, text, crashId)
+        if (!thread) throw new HttpError(429, 'Слишком много сообщений — подождите немного')
+        return { thread }
+      }
+      case 'support/threads':
+        return { threads: await this.admin.threads() }
+      case 'support/thread': {
+        const thread = await this.admin.markRead(String(body.userId ?? ''), 'admin')
+        if (!thread) throw new HttpError(404, 'Переписка не найдена')
+        return { thread }
+      }
+      case 'support/reply': {
+        const text = String(body.text ?? '').trim().slice(0, MAX_MESSAGE)
+        if (!text) throw new HttpError(400, 'Напишите ответ')
+        const thread = await this.admin.adminReply(String(body.userId ?? ''), String(body.by ?? ''), text)
+        if (!thread) throw new HttpError(404, 'Переписка не найдена')
+        return { thread }
+      }
+      case 'sales':
+        return { config: await this.admin.salesConfig() }
+      case 'sales/set':
+        return { config: await this.admin.setSalesConfig(body.config as SalesConfig) }
+      case 'announce':
+        return { announcement: await this.admin.announcement() }
+      case 'announce/set':
+        return { announcement: await this.admin.setAnnouncement(String(body.text ?? ''), String(body.by ?? '')) }
+      case 'sale':
+        await this.admin.sale(Array.isArray(body.items) ? body.items.map(String) : [], Number(body.sum) || 0)
+        return { ok: true }
+      case 'join': {
+        // Путь входа в мир друга — сообщает лаунчер гостя (только вошедшие игроки)
+        await this.auth(token)
+        await this.admin.join(String(body.path) as JoinPath)
+        return { ok: true }
+      }
+      case 'crash/add': {
+        let nick: string | null = null
+        if (token) nick = (await this.whoami(token).catch(() => null))?.user?.nick ?? null
+        const id = await this.admin.addCrash(body, nick, ip)
+        if (!id) throw new HttpError(429, 'Слишком много отчётов — попробуйте через час')
+        return { id }
+      }
+      case 'crash/list':
+        return { crashes: await this.admin.crashes(Number(body.limit) || 50) }
+      case 'crash/get': {
+        const crash = await this.admin.crash(String(body.id ?? ''))
+        if (!crash) throw new HttpError(404, 'Отчёт не найден')
+        return { crash }
+      }
+      case 'stats':
+        return { players: await this.playerStats(), days: await this.admin.days(30) }
+      case 'player':
+        return await this.playerInfo(cleanNick(body.nick))
+      default:
+        throw new HttpError(404, 'Нет такого действия')
+    }
   }
 
   /** Моды хозяина на CurseForge по fingerprint — чтобы друзья качали их с CDN CurseForge */
@@ -370,6 +489,7 @@ export class Hub {
     if (await this.storage.get(`nick:${nick.toLowerCase()}`)) throw new HttpError(409, 'Этот ник уже занят')
     await this.storage.put(`nick:${nick.toLowerCase()}`, id)
     await this.storage.put(`acc:${id}`, user)
+    await this.admin.registration()
     return { token: await this.newSession(id), recovery, user: this.publicUser(user) }
   }
 
@@ -784,7 +904,7 @@ export class Hub {
       if (request.method !== 'POST') throw new HttpError(405, 'Только POST')
       const text = await request.text()
       // Опись сборки бывает большой; остальные запросы — маленькие
-      const limit = path === '/api/friends/pack' ? MAX_PACK : path === '/api/friends/cf/fingerprints' ? 64 * 1024 : MAX_BODY
+      const limit = path === '/api/friends/pack' ? MAX_PACK : path === '/internal/admin/crash/add' ? 128 * 1024 : path === '/api/friends/cf/fingerprints' ? 64 * 1024 : MAX_BODY
       if (text.length > limit) throw new HttpError(413, 'Слишком большой запрос')
       let body: Record<string, unknown> = {}
       if (text) {
@@ -797,6 +917,8 @@ export class Hub {
       const authHeader = request.headers.get('authorization') ?? ''
       const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null
       const ip = request.headers.get('cf-connecting-ip') ?? 'local'
+
+      if (path.startsWith('/internal/admin/')) return json(await this.adminOp(path.slice('/internal/admin/'.length), body, ip, token))
 
       switch (path) {
         case '/api/account/register':

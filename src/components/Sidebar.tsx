@@ -2,7 +2,7 @@ import { activeAccount, useStore, type Screen } from '../store'
 import { loaderName } from '../lib/format'
 import { Avatar } from './Avatar'
 import { InstanceArt } from './InstanceArt'
-import { IconCompass, IconCrown, IconHome, IconPlus, IconSettings, IconShirt, IconUser, IconUsers } from './Icons'
+import { IconCompass, IconCrown, IconHome, IconPlus, IconSettings, IconShield, IconShirt, IconUser, IconUsers } from './Icons'
 import type { Instance } from '../lib/types'
 
 const NAV: { id: Screen; label: string; icon: typeof IconHome }[] = [
@@ -13,6 +13,7 @@ const NAV: { id: Screen; label: string; icon: typeof IconHome }[] = [
   { id: 'cosmetics', label: 'Косметика', icon: IconCrown },
   { id: 'accounts', label: 'Аккаунты', icon: IconUser },
   { id: 'settings', label: 'Настройки', icon: IconSettings },
+  { id: 'admin', label: 'Админ', icon: IconShield },
 ]
 
 export function Sidebar() {
@@ -27,16 +28,19 @@ export function Sidebar() {
   const snapshot = useStore((s) => s.friends?.snapshot)
   const friendsBadge = (snapshot?.requests.length ?? 0) + (snapshot?.invites.length ?? 0)
   const onlineFriends = snapshot?.friends.filter((f) => f.online).length ?? 0
+  const isAdmin = useStore((s) => !!s.admin)
+  const adminUnread = useStore((s) => s.admin?.unread ?? 0)
 
   return (
     <aside className="sidebar">
       <nav className="nav">
-        {NAV.map(({ id, label, icon: Icon }) => (
+        {NAV.filter((n) => n.id !== 'admin' || isAdmin).map(({ id, label, icon: Icon }) => (
           <button key={id} className={`nav-item ${screen === id ? 'on' : ''}`} onClick={() => setScreen(id)}>
             <Icon size={18} />
             <span>{label}</span>
             {id === 'friends' && friendsBadge > 0 && <span className="nav-badge">{friendsBadge}</span>}
             {id === 'friends' && friendsBadge === 0 && onlineFriends > 0 && <span className="nav-online">{onlineFriends}</span>}
+            {id === 'admin' && adminUnread > 0 && <span className="nav-badge">{adminUnread}</span>}
           </button>
         ))}
       </nav>

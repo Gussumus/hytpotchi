@@ -110,8 +110,10 @@ export interface CosmeticDef {
   slot: string
   /** Место на теле: два предмета с одним местом вместе не надеть (новый снимает старый) */
   spot?: string
-  /** Цена в рублях, 0 — бесплатно */
+  /** Цена в рублях (уже со скидкой акции), 0 — бесплатно */
   price: number
+  /** Цена без скидки — есть, только когда предмет в акции */
+  basePrice?: number
   /** Модель из кубов (ей же пользуются старые версии мода) */
   parts: CosmeticPart[]
   /** 3D-модель: если есть, рисуется вместо parts */
@@ -429,4 +431,16 @@ export interface HytpotchiAuth {
   account: Account
   /** Код восстановления — показывается один раз */
   recovery: string | null
+}
+
+/** Акция, которая идёт сейчас: предметы дешевле, их можно купить набором (bundle) */
+export interface ActiveSale {
+  id: string
+  name: string
+  discount: number
+  items: string[]
+  /** Конец акции, мс */
+  until: number
+  /** id покупки набора: bundle_<акция> */
+  bundle: string
 }

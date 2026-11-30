@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { activeAccount, useStore } from '../store'
 import { api, openExternal } from '../lib/ipc'
-import type { CosmeticDef, SkinProfile } from '../lib/types'
+import type { ActiveSale, CosmeticDef, SkinProfile } from '../lib/types'
 import { SkinViewer3D } from '../components/SkinViewer3D'
 import { IconCheck, IconCrown, IconExternal, IconRefresh } from '../components/Icons'
-import { CosmeticsAdmin } from '../components/CosmeticsAdmin'
 
 /** Фильтры витрины: по месту на персонаже и «моё» */
 const FILTERS = [
@@ -16,7 +15,7 @@ const FILTERS = [
   { id: 'tail', label: 'Хвосты' },
   { id: 'mine', label: 'Моё' },
 ] as const
-type Filter = (typeof FILTERS)[number]['id'] | 'admin'
+type Filter = (typeof FILTERS)[number]['id']
 
 /** Сколько ждать оплату, опрашивая сервер. Если игрок заплатит позже, предмет выдаст вебхук LAVA */
 const PAY_WAIT_MS = 15 * 60_000
@@ -36,6 +35,7 @@ export function Cosmetics() {
 
   const [catalog, setCatalog] = useState<CosmeticDef[]>([])
   const [shopOpen, setShopOpen] = useState(false)
+  const [sales, setSales] = useState<ActiveSale[]>([])
   const [worn, setWorn] = useState<string[]>([])
   const [owned, setOwned] = useState<string[]>([])
   const [profile, setProfile] = useState<SkinProfile | null>(null)
@@ -45,8 +45,6 @@ export function Cosmetics() {
   /** Платёж, который ждём: id и предмет */
   const [paying, setPaying] = useState<{ id: string; item: string; url: string; since: number } | null>(null)
   const [busy, setBusy] = useState(false)
-  /** Вкладка «Админ» — только если сервер признал аккаунт админом (ADMIN_NICKS) */
-  const [isAdmin, setIsAdmin] = useState(false)
 
   // Надетое: что хотим (уже на экране) и что последним подтвердил сервер.
   // Запросы на сервер идут строго по одному — иначе ответ старого запроса мог прийти последним
@@ -66,14 +64,8 @@ export function Cosmetics() {
     setOwned([])
     setError(null)
     setPaying(null)
-    setIsAdmin(false)
-    setFilter((f) => (f === 'admin' ? 'all' : f))
     if (!accountId) return
     let alive = true
-    api
-      .cosmeticsAdmin(accountId)
-      .then((r) => alive && setIsAdmin(!!r.admin))
-      .catch(() => alive && setIsAdmin(false))
     api
       .skinProfile(accountId)
       .then((p) => alive && setProfile(p))
@@ -83,6 +75,7 @@ export function Cosmetics() {
         if (!alive) return
         setCatalog(cat.items)
         setShopOpen(!!cat.shop)
+        setSales(cat.sales ?? [])
         confirmedRef.current = state.items
         // Пока грузились, игрок уже что-то надел/снял — его выбор важнее
         if (!syncingRef.current) setWornBoth(state.items)
@@ -179,6 +172,21 @@ export function Cosmetics() {
     }
   }
 
+  /** Купить набор акции: всё, чего ещё нет, одним платежом */
+  async function buyBundle(sale: ActiveSale) {
+    if (!account) return
+    setBusy(true)
+    try {
+      const { paymentId, url } = await api.shopBuy(account.id, sale.bundle)
+      setPaying({ id: paymentId, item: sale.bundle, url, since: Date.now() })
+      toast('info', 'Открыли оплату в браузере — после оплаты предмет появится здесь сам')
+    } catch (e) {
+      toast('error', (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   // Ждём оплату: спрашиваем сервер, пока платёж не завершится (или пока не надоест)
   const payingRef = useRef(paying)
   payingRef.current = paying
@@ -190,9 +198,14 @@ export function Cosmetics() {
       setOwned(r.owned ?? [])
       if (r.status === 'succeeded') {
         setPaying(null)
-        const name = catalog.find((c) => c.id === p.item)?.name ?? 'Предмет'
-        toast('success', `${name} — теперь ваш навсегда`)
-        wear(p.item, true)
+        const bundle = sales.find((s) => s.bundle === p.item)
+        if (bundle) {
+          toast('success', `Набор «${bundle.name}» — теперь ваш навсегда`)
+        } else {
+          const name = catalog.find((c) => c.id === p.item)?.name ?? 'Предмет'
+          toast('success', `${name} — теперь ваш навсегда`)
+          wear(p.item, true)
+        }
       } else if (r.status === 'canceled') {
         setPaying(null)
         toast('error', 'Оплата отменена')
@@ -203,7 +216,7 @@ export function Cosmetics() {
       // Сеть моргнула — спросим ещё раз
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- wear читает свежее состояние сам
-  }, [account, catalog, toast])
+  }, [account, catalog, sales, toast])
 
   useEffect(() => {
     if (!paying) return
@@ -266,7 +279,7 @@ export function Cosmetics() {
               <div className="shop-detail-head">
                 <h2>{current.name}</h2>
                 <span className={`shop-price ${owns ? 'owned' : ''}`}>
-                  {current.price === 0 ? 'Бесплатно' : owned.includes(current.id) ? 'Куплено' : `${current.price} ₽`}
+                  <Price c={current} owned={owned.includes(current.id)} />
                 </span>
               </div>
               {owns ? (
@@ -318,21 +331,35 @@ export function Cosmetics() {
                 {f.label}
               </button>
             ))}
-            {isAdmin && (
-              <button
-                role="tab"
-                aria-selected={filter === 'admin'}
-                className={`chip ${filter === 'admin' ? 'on' : ''}`}
-                onClick={() => setFilter('admin')}
-              >
-                Админ
-              </button>
-            )}
           </div>
-          {filter === 'admin' && isAdmin ? (
-            <CosmeticsAdmin accountId={account.id} catalog={catalog} />
-          ) : (
-          <>
+          {sales.map((sale) => {
+            const left = sale.items.filter((id) => !owned.includes(id))
+            const sum = left.reduce((acc, id) => acc + (catalog.find((c) => c.id === id)?.price ?? 0), 0)
+            const waiting = paying?.item === sale.bundle
+            return (
+              <div key={sale.id} className="sale-banner">
+                <div>
+                  <strong>
+                    {sale.name} · −{sale.discount}%
+                  </strong>
+                  <span className="muted small">
+                    до {new Date(sale.until - 1).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })} ·{' '}
+                    {sale.items.map((id) => catalog.find((c) => c.id === id)?.name ?? id).join(', ')}
+                  </span>
+                </div>
+                <span className="spacer" />
+                {left.length === 0 ? (
+                  <span className="muted small">Всё куплено</span>
+                ) : waiting ? (
+                  <span className="muted small">Ждём оплату…</span>
+                ) : (
+                  <button className="btn primary sm" disabled={busy || !shopOpen || paying !== null} onClick={() => buyBundle(sale)}>
+                    Набор ({left.length}) за {sum} ₽
+                  </button>
+                )}
+              </div>
+            )
+          })}
           {error && <div className="shared-status error">{error}</div>}
           {!error && shown.length === 0 && (
             <p className="muted small">{filter === 'mine' ? 'Тут появится купленное и надетое' : 'Пусто'}</p>
@@ -356,7 +383,7 @@ export function Cosmetics() {
                   </span>
                   <span className="shop-card-name">{c.name}</span>
                   <span className={`shop-card-price ${has(c) ? 'owned' : ''}`}>
-                    {c.price === 0 ? 'Бесплатно' : owned.includes(c.id) ? 'Куплено' : `${c.price} ₽`}
+                    <Price c={c} owned={owned.includes(c.id)} />
                   </span>
                   {on && (
                     <span className="shop-worn" title="Надето">
@@ -367,10 +394,22 @@ export function Cosmetics() {
               )
             })}
           </div>
-          </>
-          )}
         </section>
       </div>
     </div>
   )
+}
+
+/** Цена: бесплатно / куплено / со скидкой (старая зачёркнута) / обычная */
+function Price({ c, owned }: { c: CosmeticDef; owned: boolean }) {
+  if (c.price === 0) return <>Бесплатно</>
+  if (owned) return <>Куплено</>
+  if (c.basePrice && c.basePrice > c.price) {
+    return (
+      <>
+        <s className="old-price">{c.basePrice}</s> {c.price} ₽
+      </>
+    )
+  }
+  return <>{c.price} ₽</>
 }

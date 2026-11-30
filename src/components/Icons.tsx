@@ -26,6 +26,7 @@ import {
   Server,
   Settings,
   Shirt,
+  ShieldCheck,
   Crown,
   SlidersHorizontal,
   Square,
@@ -88,6 +89,7 @@ export const IconArchive = icon(Archive)
 export const IconPackage = icon(Package)
 export const IconUpload = icon(Upload)
 export const IconAlert = icon(TriangleAlert)
+export const IconShield = icon(ShieldCheck)
 export const IconArrowRight = icon(ArrowRight)
 export const IconShirt = icon(Shirt)
 export const IconCrown = icon(Crown)

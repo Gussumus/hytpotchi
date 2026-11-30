@@ -56,6 +56,22 @@ impl JoinPass {
     }
 }
 
+/// Сообщить, каким путём гость вошёл в мир друга: direct, punch, relay, cloudflare или failed.
+/// Вызывается один раз за вход — для статистики сервера.
+pub type PathReport = Arc<dyn Fn(&'static str) + Send + Sync>;
+
+/// Обёртка: сообщить только о первом соединении
+fn report_once(report: Option<PathReport>) -> PathReport {
+    let done = Arc::new(AtomicBool::new(false));
+    Arc::new(move |path| {
+        if !done.swap(true, Ordering::Relaxed) {
+            if let Some(r) = &report {
+                r(path);
+            }
+        }
+    })
+}
+
 /// Откуда берётся свежий пропуск для очередного соединения гостя
 pub type TicketSource = Arc<dyn Fn() -> futures::future::BoxFuture<'static, Result<JoinPass>> + Send + Sync>;
 
@@ -210,11 +226,13 @@ async fn guest_connection(
     pass: JoinPass,
     skip_direct: &AtomicBool,
     skip_via: &AtomicBool,
+    report: &PathReport,
 ) {
     if let Some(addr) = pass.direct.filter(|_| !skip_direct.load(Ordering::Relaxed)) {
         match tokio::time::timeout(DIRECT_TIMEOUT, TcpStream::connect(addr)).await {
             Ok(Ok(mut remote)) => {
                 log::info!("Туннель гостя: в мир друга напрямую ({addr})");
+                report("direct");
                 let mut tcp = tcp;
                 let _ = tcp.set_nodelay(true);
                 let _ = remote.set_nodelay(true);
@@ -230,6 +248,7 @@ async fn guest_connection(
         match connect(&ws_url(relay, host_id, "join"), ticket).await {
             Ok(ws) => {
                 log::info!("Туннель гостя: через релей Hytpotchi");
+                report("relay");
                 pipe(ws, tcp).await;
                 return;
             }
@@ -240,8 +259,14 @@ async fn guest_connection(
         }
     }
     match connect(&ws_url(server, host_id, "join"), &pass.ticket).await {
-        Ok(ws) => pipe(ws, tcp).await,
-        Err(e) => log::warn!("Туннель гостя: {e:#}"),
+        Ok(ws) => {
+            report("cloudflare");
+            pipe(ws, tcp).await
+        }
+        Err(e) => {
+            report("failed");
+            log::warn!("Туннель гостя: {e:#}")
+        }
     }
 }
 
@@ -268,7 +293,7 @@ pub async fn side_stream(server: &str, host_id: &str, pass: JoinPass, punch: Opt
         }
         let pass = JoinPass { direct: None, ..pass };
         let (skip_direct, skip_via) = (AtomicBool::new(true), AtomicBool::new(false));
-        guest_connection(local, &server, &host_id, pass, &skip_direct, &skip_via).await;
+        guest_connection(local, &server, &host_id, pass, &skip_direct, &skip_via, &report_once(None)).await;
     });
     let _ = client.set_nodelay(true);
     Ok(client)
@@ -377,7 +402,9 @@ impl Tunnels {
         host_id: &str,
         tickets: TicketSource,
         punch: Option<PunchSource>,
+        report: Option<PathReport>,
     ) -> Result<String> {
+        let report = report_once(report);
         if let Some(g) = self.guests.lock().get(host_id) {
             if !g.task.is_finished() {
                 return Ok(format!("127.0.0.1:{}", g.port));
@@ -396,11 +423,15 @@ impl Tunnels {
                 let (server, host_id, tickets) = (server.clone(), host_id_owned.clone(), tickets.clone());
                 let (skip_direct, skip_via) = (skip_direct.clone(), skip_via.clone());
                 let (punch, punch_state) = (punch.clone(), punch_state.clone());
+                let report = report.clone();
                 tokio::spawn(async move {
                     // Прямое соединение лаунчеров: если есть или удалось установить — игра идёт по нему
                     let tcp = match punch {
                         Some(punch) => match punched(&punch, &punch_state).await {
-                            Some(session) => match session.carry(tcp).await {
+                            Some(session) => match {
+                                report("punch");
+                                session.carry(tcp).await
+                            } {
                                 Ok(()) => return,
                                 Err(e) => {
                                     log::warn!("Прямое соединение оборвалось: {e:#}");
@@ -419,7 +450,7 @@ impl Tunnels {
                             return;
                         }
                     };
-                    guest_connection(tcp, &server, &host_id, pass, &skip_direct, &skip_via).await;
+                    guest_connection(tcp, &server, &host_id, pass, &skip_direct, &skip_via, &report).await;
                 });
             }
         });
@@ -582,24 +613,35 @@ mod route_tests {
             via: Some((format!("ws://127.0.0.1:{relay}"), "relay-pass".into())),
         };
 
+        // Путь для статистики сообщается один раз за вход
+        let paths = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let reporter = |paths: &Arc<Mutex<Vec<&'static str>>>| -> PathReport {
+            let paths = paths.clone();
+            Arc::new(move |p| paths.lock().push(p))
+        };
+
         let direct_ok = Tunnels::new();
         let p = pass(world);
         let addr = direct_ok
-            .start_guest("ws://127.0.0.1:1", &"a".repeat(24), Arc::new(move || Box::pin(std::future::ready(Ok(p.clone())))), None)
+            .start_guest("ws://127.0.0.1:1", &"a".repeat(24), Arc::new(move || Box::pin(std::future::ready(Ok(p.clone())))), None, Some(reporter(&paths)))
             .await
             .unwrap();
         roundtrip(&addr).await;
+        roundtrip(&addr).await;
         assert_eq!(hits.load(Ordering::Relaxed), 0);
+        assert_eq!(*paths.lock(), vec!["direct"]);
 
+        paths.lock().clear();
         let direct_dead = Tunnels::new();
         let p = pass(dead);
         let addr = direct_dead
-            .start_guest("ws://127.0.0.1:1", &"b".repeat(24), Arc::new(move || Box::pin(std::future::ready(Ok(p.clone())))), None)
+            .start_guest("ws://127.0.0.1:1", &"b".repeat(24), Arc::new(move || Box::pin(std::future::ready(Ok(p.clone())))), None, Some(reporter(&paths)))
             .await
             .unwrap();
         roundtrip(&addr).await;
         roundtrip(&addr).await;
         assert_eq!(hits.load(Ordering::Relaxed), 2);
+        assert_eq!(*paths.lock(), vec!["relay"]);
     }
 }
 
@@ -668,7 +710,7 @@ mod live_tests {
             })
         });
         let guest_side = Tunnels::new();
-        let addr = guest_side.start_guest(S, relay["hostId"].as_str().unwrap(), tickets, None).await.unwrap();
+        let addr = guest_side.start_guest(S, relay["hostId"].as_str().unwrap(), tickets, None, None).await.unwrap();
 
         // «Игра» гостя подключается к локальному адресу
         let mut game = TcpStream::connect(addr.as_str()).await.unwrap();

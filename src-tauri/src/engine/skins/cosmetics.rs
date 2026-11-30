@@ -148,6 +148,11 @@ pub async fn catalog(http: &HttpClient, server: &str) -> Result<Value> {
     get_json(http, &format!("{server}/api/cosmetics/catalog")).await
 }
 
+/// Объявление админов для всех лаунчеров: {announcement: {text, at} | null}
+pub async fn announcement(http: &HttpClient, server: &str) -> Result<Value> {
+    get_json(http, &format!("{server}/api/announcement")).await
+}
+
 /// Путь к 3D-модели из каталога: cosmetics/<id>/<файл>.json — ничего, кроме файлов косметики
 fn valid_mesh_path(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
@@ -298,6 +303,63 @@ pub async fn admin(
         }
     };
     authed(http, vault, account, |c| c.post(format!("{server}/api/admin/cosmetics")).json(&body)).await
+}
+
+/// Вкладка «Админ»: POST /api/admin/<действие>. Действия — латиница и «/» (например sales/save)
+pub async fn admin_call(
+    http: &HttpClient,
+    vault: &SecretsVault,
+    server: &str,
+    account: &Account,
+    action: &str,
+    body: Value,
+) -> Result<Value> {
+    if action.is_empty() || action.len() > 32 || !action.bytes().all(|b| b.is_ascii_lowercase() || b == b'/') {
+        bail!("Неизвестное действие админки");
+    }
+    authed(http, vault, account, |c| c.post(format!("{server}/api/admin/{action}")).json(&body)).await
+}
+
+/// «Написать админу»: POST /api/support/<status|send>
+pub async fn support_call(
+    http: &HttpClient,
+    vault: &SecretsVault,
+    server: &str,
+    account: &Account,
+    action: &str,
+    body: Value,
+) -> Result<Value> {
+    if !matches!(action, "status" | "send") {
+        bail!("Неизвестное действие поддержки");
+    }
+    authed(http, vault, account, |c| c.post(format!("{server}/api/support/{action}")).json(&body)).await
+}
+
+/// Отправить отчёт о вылете. С аккаунтом Hytpotchi — от его имени, иначе анонимно
+pub async fn send_crash(
+    http: &HttpClient,
+    vault: &SecretsVault,
+    server: &str,
+    account: Option<&Account>,
+    report: Value,
+) -> Result<Value> {
+    let url = format!("{server}/api/crash");
+    if let Some(account) = account {
+        if let Ok(v) = authed(http, vault, account, |c| c.post(&url).json(&report)).await {
+            return Ok(v);
+        }
+    }
+    let resp = http
+        .oneshot
+        .post(&url)
+        .json(&report)
+        .send()
+        .await
+        .map_err(|_| anyhow::anyhow!("Сервер Hytpotchi недоступен"))?;
+    if !resp.status().is_success() {
+        return Err(hytpotchi::server_error(resp).await);
+    }
+    Ok(resp.json().await?)
 }
 
 fn strings(v: &Value) -> Vec<String> {

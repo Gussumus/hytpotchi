@@ -779,7 +779,7 @@ mod tests {
 
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt as _};
+    use tokio::io::AsyncReadExt;
 
     /// Как ведёт себя сервер
     #[derive(Clone, Copy)]

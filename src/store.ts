@@ -20,7 +20,7 @@ import {
   type CustomBackground,
 } from './lib/appearance'
 
-export type Screen = 'home' | 'instance' | 'content' | 'friends' | 'skins' | 'cosmetics' | 'accounts' | 'settings'
+export type Screen = 'home' | 'instance' | 'content' | 'friends' | 'skins' | 'cosmetics' | 'accounts' | 'settings' | 'admin'
 
 export type Modal =
   | { type: 'create' }
@@ -75,6 +75,18 @@ interface State {
   backgrounds: CustomBackground[]
   friends: FriendsState | null
   loaded: boolean
+  /** Права в админке у активного аккаунта (null — не админ) */
+  admin: { owner: boolean; unread: number } | null
+  /** Объявление от админов для всех лаунчеров */
+  announcement: { text: string; at: number } | null
+  /** Последний вылет сборки: можно отправить отчёт */
+  crashes: Record<string, { exitCode: number | null; sent?: string } | undefined>
+  /** Вышла новая версия лаунчера: плашка сверху. installing — уже скачиваем */
+  update: { version: string; installing?: boolean } | null
+  dismissUpdate: () => void
+  checkAdmin: () => Promise<void>
+  loadAnnouncement: () => Promise<void>
+  markCrashSent: (instanceId: string, reportId: string) => void
 
   setScreen: (s: Screen) => void
   setInstanceTab: (t: string) => void
@@ -137,6 +149,36 @@ export const useStore = create<State>((set, get) => ({
   backgrounds: [],
   friends: null,
   loaded: false,
+  admin: null,
+  announcement: null,
+  crashes: {},
+  update: null,
+  dismissUpdate: () => set({ update: null }),
+
+  checkAdmin: async () => {
+    const acc = get().accounts.find((a) => a.active)
+    if (!acc || acc.kind === 'microsoft') {
+      set({ admin: null, screen: get().screen === 'admin' ? 'home' : get().screen })
+      return
+    }
+    try {
+      const r = await api.adminCall<{ admin?: boolean; owner?: boolean; unread?: number }>(acc.id, 'me')
+      set({ admin: r.admin ? { owner: !!r.owner, unread: r.unread ?? 0 } : null })
+    } catch {
+      set({ admin: null, screen: get().screen === 'admin' ? 'home' : get().screen })
+    }
+  },
+
+  loadAnnouncement: async () => {
+    try {
+      set({ announcement: (await api.announcement()).announcement })
+    } catch {
+      /* сервер недоступен — без объявления */
+    }
+  },
+
+  markCrashSent: (instanceId, reportId) =>
+    set((s) => ({ crashes: { ...s.crashes, [instanceId]: { exitCode: s.crashes[instanceId]?.exitCode ?? null, sent: reportId } } })),
 
   setScreen: (screen) => set({ screen }),
   setInstanceTab: (instanceTab) => set({ instanceTab }),
@@ -288,14 +330,15 @@ export const useStore = create<State>((set, get) => ({
         ),
         progress: { ...s.progress, [e.instanceId]: undefined },
         hints: { ...s.hints, [e.instanceId]: e.hint ?? undefined },
+        crashes: { ...s.crashes, [e.instanceId]: e.crashed ? { exitCode: e.exitCode } : undefined },
       }))
       if (get().prefs.hideOnLaunch) showWindow(true)
       if (e.crashed) {
         const name = get().instances.find((i) => i.id === e.instanceId)?.name ?? 'Игра'
         const text = e.hint ? `${name}: ${e.hint.title}` : `${name} завершилась с ошибкой (код ${e.exitCode})`
         get().toast('error', text, {
-          label: 'Подробнее',
-          run: () => get().openInstance(e.instanceId, 'console'),
+          label: 'Отправить отчёт',
+          run: () => get().openInstance(e.instanceId),
         })
       }
     })
@@ -335,19 +378,26 @@ export const useStore = create<State>((set, get) => ({
     const { instances } = get()
     const selectedId = instances.find((i) => i.id === saved)?.id ?? instances[0]?.id ?? null
     set({ selectedId, loaded: true })
+    void get().checkAdmin()
+    void get().loadAnnouncement()
+    // Объявление — раз в 5 минут; новые сообщения админам — раз в минуту
+    setInterval(() => void get().loadAnnouncement(), 5 * 60_000)
+    setInterval(() => {
+      if (get().admin) void get().checkAdmin()
+    }, 60_000)
     api.systemInfo().then((system) => set({ system })).catch(() => {})
     api
       .features()
       .then(async (features) => {
         set({ features })
         if (!features.updater) return
-        const update = await api.updateCheck()
-        if (update.version) {
-          get().toast('info', `Доступна новая версия Hytpotchi ${update.version}`, {
-            label: 'Обновить',
-            run: () => get().installUpdate(),
-          })
+        const check = async () => {
+          const update = await api.updateCheck()
+          if (update.version && !get().update?.installing) set({ update: { version: update.version } })
         }
+        await check()
+        // Лаунчер часто открыт часами: проверяем обновление каждые 3 часа
+        setInterval(() => void check().catch(() => {}), 3 * 3600_000)
       })
       .catch(() => {})
   },
@@ -367,7 +417,9 @@ export const useStore = create<State>((set, get) => ({
 
   refreshAccounts: async () => {
     try {
+      const before = get().accounts.find((a) => a.active)?.id
       set({ accounts: await api.accountList() })
+      if (get().accounts.find((a) => a.active)?.id !== before || get().loaded) void get().checkAdmin()
     } catch (e) {
       get().toast('error', (e as Error).message)
     }
@@ -416,10 +468,12 @@ export const useStore = create<State>((set, get) => ({
   },
 
   installUpdate: async () => {
-    get().toast('info', 'Скачиваем обновление — лаунчер перезапустится сам')
+    const version = get().update?.version ?? ''
+    set({ update: { version, installing: true } })
     try {
       await api.updateInstall()
     } catch (e) {
+      set({ update: version ? { version } : null })
       get().toast('error', (e as Error).message)
     }
   },

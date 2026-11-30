@@ -308,6 +308,94 @@ pub async fn shop_payment(
     crate::engine::skins::cosmetics::payment(&http, &vault, &server, &account, &payment_id).await.map_err(err)
 }
 
+/// Объявление от админов (показывается на главной). Без сервера — пусто
+#[command]
+pub async fn announcement_get(http: State<'_, HttpClient>) -> CmdResult<serde_json::Value> {
+    let Some(server) = settings::skin_server() else { return Ok(serde_json::json!({ "announcement": null })) };
+    crate::engine::skins::cosmetics::announcement(&http, &server).await.map_err(err)
+}
+
+/// Вкладка «Админ»: любое действие админки на сервере (me, admins, stats, crashes, player, sales…)
+#[command]
+pub async fn admin_call(
+    http: State<'_, HttpClient>,
+    vault: State<'_, TokenVault>,
+    store: State<'_, AccountStore>,
+    account_id: String,
+    action: String,
+    body: Option<serde_json::Value>,
+) -> CmdResult<serde_json::Value> {
+    let account = offline_account(&store, &account_id).ok_or("Админка — только для аккаунтов Hytpotchi")?;
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    let body = body.unwrap_or_else(|| serde_json::json!({}));
+    crate::engine::skins::cosmetics::admin_call(&http, &vault, &server, &account, &action, body).await.map_err(err)
+}
+
+/// «Написать админу»: status — сколько админов в сети и переписка, send — сообщение
+#[command]
+pub async fn support_call(
+    http: State<'_, HttpClient>,
+    vault: State<'_, TokenVault>,
+    store: State<'_, AccountStore>,
+    account_id: String,
+    action: String,
+    body: Option<serde_json::Value>,
+) -> CmdResult<serde_json::Value> {
+    let account = offline_account(&store, &account_id).ok_or("Писать админам можно с аккаунта Hytpotchi")?;
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    let body = body.unwrap_or_else(|| serde_json::json!({}));
+    crate::engine::skins::cosmetics::support_call(&http, &vault, &server, &account, &action, body).await.map_err(err)
+}
+
+/// Отправить разработчикам отчёт о вылете игры: лог (без личного), причина, версии
+#[command]
+pub async fn crash_send(
+    app: AppHandle,
+    http: State<'_, HttpClient>,
+    vault: State<'_, TokenVault>,
+    store: State<'_, AccountStore>,
+    watcher: State<'_, crate::engine::game::pipeline::GameWatcher>,
+    instance_id: String,
+    account_id: Option<String>,
+    exit_code: Option<i32>,
+    comment: Option<String>,
+) -> CmdResult<String> {
+    use crate::engine::game::crashcause;
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    let inst = crate::engine::profiles::store::get(&instance_id).map_err(err)?;
+    let mut text = watcher.logs(&instance_id).join("\n");
+    if let Ok(dir) = crate::engine::core::paths::instance_game_dir(&instance_id) {
+        if let Some(report) = crashcause::latest_crash_report(&dir) {
+            text.push_str("\n\n===== crash-report =====\n");
+            text.push_str(&report);
+        }
+    }
+    let cause = crashcause::analyze(&text).map(|h| h.title).unwrap_or_else(|| "Неизвестная причина".into());
+    let home = std::env::var("USERPROFILE").ok();
+    let log = crashcause::sanitize_log(crashcause::tail_chars(&text, crashcause::REPORT_LOG_CHARS), home.as_deref());
+    let loader = match (&inst.loader, &inst.loader_version) {
+        (Some(l), Some(v)) => format!("{l} {v}"),
+        (Some(l), None) => l.clone(),
+        _ => "vanilla".into(),
+    };
+    let report = serde_json::json!({
+        "launcher": app.package_info().version.to_string(),
+        "instance": inst.name,
+        "game": inst.game_version,
+        "loader": loader,
+        "os": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        "cause": cause,
+        "exitCode": exit_code,
+        "comment": comment.unwrap_or_default(),
+        "log": log,
+    });
+    let account = account_id.as_deref().and_then(|id| offline_account(&store, id));
+    let v = crate::engine::skins::cosmetics::send_crash(&http, &vault, &server, account.as_ref(), report)
+        .await
+        .map_err(err)?;
+    Ok(v["id"].as_str().unwrap_or_default().to_string())
+}
+
 /// Админка косметики: без nick — есть ли доступ; с nick — выдать (grant) / забрать (revoke)
 #[command]
 pub async fn cosmetics_admin(
