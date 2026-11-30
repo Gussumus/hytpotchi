@@ -124,6 +124,30 @@ export interface JoinTarget {
 }
 
 let toastSeq = 0
+
+/** Короткий двойной сигнал: новое обращение в поддержку (без файлов — звук собирается на лету) */
+function notifySound() {
+  try {
+    const ctx = new AudioContext()
+    for (const [at, freq] of [
+      [0, 880],
+      [0.16, 1320],
+    ]) {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.frequency.value = freq
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime + at)
+      gain.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + at + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + 0.14)
+      osc.connect(gain).connect(ctx.destination)
+      osc.start(ctx.currentTime + at)
+      osc.stop(ctx.currentTime + at + 0.15)
+    }
+    setTimeout(() => void ctx.close(), 600)
+  } catch {
+    // Нет звука — уведомление всё равно покажется
+  }
+}
 /** Текущая установка сборки друга (см. joinWorld) */
 let packJob: string | null = null
 const LOG_LIMIT = 3000
@@ -163,7 +187,17 @@ export const useStore = create<State>((set, get) => ({
     }
     try {
       const r = await api.adminCall<{ admin?: boolean; owner?: boolean; unread?: number }>(acc.id, 'me')
-      set({ admin: r.admin ? { owner: !!r.owner, unread: r.unread ?? 0 } : null })
+      const before = get().admin?.unread
+      const unread = r.unread ?? 0
+      set({ admin: r.admin ? { owner: !!r.owner, unread } : null })
+      // Новое обращение (не при первом запуске — тогда только счётчик). На вкладке «Админ» его и так видно.
+      if (r.admin && before !== undefined && unread > before && get().screen !== 'admin') {
+        notifySound()
+        get().toast('info', unread - before === 1 ? 'Новое обращение в поддержку' : `Новых обращений: ${unread - before}`, {
+          label: 'Открыть',
+          run: () => get().setScreen('admin'),
+        })
+      }
     } catch {
       set({ admin: null, screen: get().screen === 'admin' ? 'home' : get().screen })
     }
