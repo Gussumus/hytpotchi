@@ -27,7 +27,7 @@ export { FriendsHub } from './hub.ts'
 export { TunnelRelay } from './tunnel.ts'
 import { handleYggdrasil, rememberUuid, type YggHub } from './yggdrasil.ts'
 import { CATALOG, CATALOG_VERSION, cleanSelection } from './cosmetics.ts'
-import { adminRole, currentSales, handleAdmin } from './admin-routes.ts'
+import { adminRole, cosmeticsNick, currentSales, handleAdmin, saveAliases } from './admin-routes.ts'
 import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
 import { ShopError, createPayment, handleNotification, owned, paymentRecord, returnPage, setOwned, settle, shopEnabled } from './shop.ts'
@@ -219,6 +219,11 @@ export default {
       if (!env.FRIENDS) return error('Аккаунты на этом сервере не включены — обновите его (wrangler deploy)', 501)
       const res = await hubOf(env).fetch(request)
       // Новый владелец ника — старый скин с этим ником (от прежних офлайн-игроков) убираем
+      // Лицензия привязана к аккаунту с другим ником — косметику в игре ищем и по нику лицензии
+      if ((path === '/api/account/microsoft' || path === '/api/account/link-microsoft') && res.ok) {
+        const body = (await res.clone().json()) as { user?: { nick?: string; aliases?: string[] } }
+        if (body.user?.nick) await saveAliases(env, body.user.nick, body.user.aliases)
+      }
       if (path === '/api/account/register' && res.ok) {
         const body = (await res.clone().json()) as { user?: { nick?: string } }
         const nick = body.user?.nick?.toLowerCase()
@@ -305,8 +310,10 @@ export default {
       if (!NAME_RE.test(name)) return error('bad name', 400)
       const key = `cos:${name.toLowerCase()}`
       if (request.method === 'GET') {
-        const raw = await env.SKINS.get(key)
-        const own = await owned(env, name)
+        // Ник лицензии, привязанной к аккаунту Hytpotchi с другим ником, — показываем косметику этого аккаунта
+        const real = await cosmeticsNick(env, name)
+        const raw = await env.SKINS.get(`cos:${real.toLowerCase()}`)
+        const own = await owned(env, real)
         return json({ items: cleanSelection(raw ? JSON.parse(raw) : [], own), owned: own }, 200, 'public, max-age=30')
       }
       if (request.method === 'PUT') {

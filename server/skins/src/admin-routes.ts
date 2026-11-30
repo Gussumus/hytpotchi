@@ -111,6 +111,23 @@ export async function moveNickData(env: AdminEnv, from: string, to: string) {
   }
 }
 
+/**
+ * Ники лицензии, закреплённые за аккаунтом с другим ником: alias:<ник из игры> → ник Hytpotchi.
+ * Мод в игре спрашивает косметику по нику из игры, а хранится она под ником Hytpotchi.
+ */
+export async function saveAliases(env: AdminEnv, nick: string, aliases: unknown) {
+  if (!Array.isArray(aliases)) return
+  for (const a of aliases) {
+    if (typeof a !== 'string' || !NAME_RE.test(a) || a.toLowerCase() === nick.toLowerCase()) continue
+    await env.SKINS.put(`alias:${a.toLowerCase()}`, nick)
+  }
+}
+
+/** Ник, под которым хранится косметика игрока с ником `name` (свой или через закреплённый ник лицензии) */
+export async function cosmeticsNick(env: AdminEnv, name: string): Promise<string> {
+  return (await env.SKINS.get(`alias:${name.toLowerCase()}`)) ?? name
+}
+
 const owners = (env: AdminEnv) =>
   (env.ADMIN_NICKS ?? '')
     .split(',')
@@ -233,7 +250,9 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
       case 'player/link-microsoft': {
         const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
         if (!NAME_RE.test(nick)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
-        return json(await hubAdmin(env, 'player/link-microsoft', { nick }))
+        const info = await hubAdmin<{ nick?: string; aliases?: string[] }>(env, 'player/link-microsoft', { nick })
+        if (info.nick) await saveAliases(env, info.nick, info.aliases)
+        return json(info)
       }
       case 'player/rename': {
         const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
@@ -241,6 +260,9 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
         if (!NAME_RE.test(nick) || !NAME_RE.test(to)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
         const r = await hubAdmin<{ from: string; to: string }>(env, 'player/rename', { nick, to })
         await moveNickData(env, r.from, r.to)
+        // Закреплённые ники лицензии теперь ведут на новый ник
+        const info = await hubAdmin<{ aliases?: string[] }>(env, 'player', { nick: r.to })
+        await saveAliases(env, r.to, info.aliases)
         return json(r)
       }
 

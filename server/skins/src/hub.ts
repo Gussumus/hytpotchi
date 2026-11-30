@@ -540,7 +540,7 @@ export class Hub {
     return this.presence.get(id) ?? (await this.storage.get<Presence>(`p:${id}`)) ?? null
   }
   private publicUser(u: User) {
-    return { id: u.id, nick: u.nick, microsoft: !!u.ms, password: !!u.passHash }
+    return { id: u.id, nick: u.nick, microsoft: !!u.ms, password: !!u.passHash, aliases: u.aliases ?? [] }
   }
 
   // ---------- Сеансы ----------

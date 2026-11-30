@@ -62,7 +62,7 @@ assert.equal((await acc('microsoft', { mcToken: 'fake-token-000000000000' })).st
 let r = await acc('microsoft', { mcToken: 'mc-token-steve-0000000000' })
 assert.equal(r.status, 200, JSON.stringify(r.body))
 assert.equal(r.body.created, true)
-assert.deepEqual(r.body.user, { id: r.body.user.id, nick: 'Steve', microsoft: true, password: false })
+assert.deepEqual(r.body.user, { id: r.body.user.id, nick: 'Steve', microsoft: true, password: false, aliases: [] })
 const steveId = r.body.user.id
 const S1 = r.body.token
 // Повторный вход — тот же аккаунт
@@ -133,6 +133,7 @@ assert.equal((await acc('register', { nick: 'BobLicense', password: 'password-1'
 r = await acc('microsoft', { mcToken: 'mc-token-bob-000000000000' })
 assert.equal(r.body.user.id, bob.body.user.id)
 assert.equal((await admin('player', { nick: 'BobLicense' })).body.nick, 'Bob')
+assert.deepEqual(r.body.user.aliases, ['BobLicense'], 'ник лицензии закреплён за Bob')
 // Чужую (с паролем) лицензию к себе не забрать
 r = await acc('link-microsoft', { mcToken: 'mc-token-steve-0000000000' }, B)
 assert.equal(r.status, 409)
@@ -167,5 +168,13 @@ assert.equal(kv.get('pays:taken_old'), '["p1"]')
 assert.equal(kv.get('profile:taken_old'), '{"skin":"x"}')
 assert.ok(!kv.has('cos:taken') && !kv.has('own:taken') && !kv.has('pays:taken'))
 assert.equal(kv.get('cos:other'), '["cap"]')
+
+// ---------- Косметика в игре по нику лицензии ----------
+const { saveAliases, cosmeticsNick } = await import(new URL('../src/admin-routes.ts', import.meta.url).href)
+await saveAliases(env, 'Bob', ['BobLicense', 'Bob', 'bad nick!'])
+assert.equal(kv.get('alias:boblicense'), 'Bob')
+assert.ok(!kv.has('alias:bob'), 'свой ник — не псевдоним')
+assert.equal(await cosmeticsNick(env, 'BOBLICENSE'), 'Bob')
+assert.equal(await cosmeticsNick(env, 'Stranger'), 'Stranger')
 
 console.log('microsoft: все проверки пройдены')
