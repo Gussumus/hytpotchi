@@ -258,6 +258,10 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
         const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
         const to = typeof body.to === 'string' ? body.to.trim() : ''
         if (!NAME_RE.test(nick) || !NAME_RE.test(to)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
+        // Владельцы заданы в настройках сервера (ADMIN_NICKS) по нику — после переименования доступ пропал бы
+        if (owners(env).includes(nick.toLowerCase())) {
+          return json({ error: 'Владельца так не переименовать — сначала поменяйте ADMIN_NICKS в настройках сервера' }, 400)
+        }
         const r = await hubAdmin<{ from: string; to: string }>(env, 'player/rename', { nick, to })
         await moveNickData(env, r.from, r.to)
         // Закреплённые ники лицензии теперь ведут на новый ник

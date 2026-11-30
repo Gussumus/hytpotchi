@@ -53,6 +53,7 @@ const call = async (path, body, token) => {
 }
 const acc = (a, b, t) => call(`/api/account/${a}`, b, t)
 const admin = (op, b, t) => call(`/internal/admin/${op}`, b, t)
+const fr = (a, b, t) => call(`/api/friends/${a}`, b, t)
 
 // ---------- Токену Minecraft без проверки не верим ----------
 assert.equal((await acc('microsoft', {})).status, 400)
@@ -124,11 +125,25 @@ const B = bob.body.token
 // Сначала лаунчер уже успел создать автоаккаунт лицензии
 const auto = await acc('microsoft', { mcToken: 'mc-token-bob-000000000000' })
 assert.equal(auto.body.created, true)
+// У автоаккаунта уже есть друг Carol и входящая заявка от Dave
+const C = (await acc('register', { nick: 'Carol', password: 'password-1' })).body.token
+const D = (await acc('register', { nick: 'Dave', password: 'password-1' })).body.token
+const autoId = auto.body.user.id
+await fr('request', { nick: 'BobLicense' }, C)
+assert.equal((await fr('request', { nick: 'Carol' }, auto.body.token)).body.accepted, true)
+await fr('request', { nick: 'BobLicense' }, D)
+assert.equal((await fr('sync', {}, D)).body.outgoing.length, 1)
 r = await acc('link-microsoft', { mcToken: 'mc-token-bob-000000000000' }, B)
 assert.equal(r.status, 200, JSON.stringify(r.body))
 assert.equal(r.body.user.microsoft, true)
 // Автоаккаунт переехал: его сеанс вышел, ник лицензии закреплён за Bob, вход лицензией — в Bob
 assert.equal((await acc('me', {}, auto.body.token)).status, 401)
+// Друзья автоаккаунта перешли к Bob, ссылок на удалённый id не осталось
+const carolView = (await fr('sync', {}, C)).body
+assert.deepEqual(carolView.friends.map((f) => f.nick), ['Bob'])
+assert.deepEqual((await fr('sync', {}, B)).body.friends.map((f) => f.nick), ['Carol'])
+assert.equal((await fr('sync', {}, D)).body.outgoing.length, 0, 'заявка удалённому аккаунту убрана')
+for (const key of [`f:${autoId}`, `req:${autoId}`, `out:${autoId}`, `p:${autoId}`]) assert.ok(!storage.map.has(key), key)
 assert.equal((await acc('register', { nick: 'BobLicense', password: 'password-1' })).status, 409)
 r = await acc('microsoft', { mcToken: 'mc-token-bob-000000000000' })
 assert.equal(r.body.user.id, bob.body.user.id)
@@ -139,6 +154,16 @@ r = await acc('link-microsoft', { mcToken: 'mc-token-steve-0000000000' }, B)
 assert.equal(r.status, 409)
 // Повторная привязка той же лицензии — без ошибок
 assert.equal((await acc('link-microsoft', { mcToken: 'mc-token-bob-000000000000' }, B)).status, 200)
+
+// ---------- Переименование админа: права и переписка переезжают на новый ник ----------
+const moder = await acc('register', { nick: 'Moder', password: 'password-1' })
+await admin('admins/set', { admins: ['moder', 'someone'] })
+await admin('support/send', { text: 'Привет' }, moder.body.token)
+r = await admin('player/rename', { nick: 'Moder', to: 'Moder2' })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+assert.deepEqual((await admin('admins')).body.admins.sort(), ['moder2', 'someone'])
+const t = (await admin('support/thread', { userId: moder.body.user.id })).body.thread
+assert.equal(t.nick, 'Moder2')
 
 // ---------- Перенос данных под ником при переименовании ----------
 const kv = new Map([

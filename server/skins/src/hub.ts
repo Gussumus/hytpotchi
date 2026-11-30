@@ -412,6 +412,13 @@ export class Hub {
     user.nick = to
     user.aliases = (user.aliases ?? []).filter((a) => a.toLowerCase() !== to.toLowerCase())
     await this.storage.put(`acc:${user.id}`, user)
+    // Права админа и переписка поддержки записаны по нику — переносим на новый
+    const admins = await this.admin.admins()
+    if (admins.includes(nick.toLowerCase())) {
+      await this.admin.setAdmins(admins.map((a) => (a === nick.toLowerCase() ? to.toLowerCase() : a)))
+    }
+    const thread = await this.admin.thread(user.id)
+    if (thread) await this.storage.put(`sup:${user.id}`, { ...thread, nick: to })
     return { from: nick, to: user.nick }
   }
 
@@ -716,6 +723,7 @@ export class Hub {
       }
       if (old) {
         await this.revokeSessions(old.id)
+        await this.mergeFriends(old.id, user.id)
         for (const n of [old.nick, ...(old.aliases ?? [])]) await this.storage.put(`nick:${n.toLowerCase()}`, user.id)
         user.aliases = [...(user.aliases ?? []), old.nick, ...(old.aliases ?? [])].filter(
           (n) => n.toLowerCase() !== user.nick.toLowerCase(),
@@ -727,6 +735,27 @@ export class Hub {
     await this.reserveAlias(user, profile.name)
     await this.storage.put(`ms:${profile.id}`, user.id)
     await this.storage.put(`acc:${user.id}`, user)
+  }
+
+  /**
+   * Удаляемый аккаунт `from` (автоаккаунт лицензии) сливается в `into`: его друзья становятся друзьями
+   * `into`, заявки, приглашения и статус удаляются — чтобы никто не ссылался на несуществующий id.
+   */
+  private async mergeFriends(from: string, into: string) {
+    for (const friend of await this.list<string>(`f:${from}`)) {
+      const theirs = (await this.list<string>(`f:${friend}`)).filter((f) => f !== from)
+      if (friend !== into && !theirs.includes(into)) theirs.push(into)
+      await this.storage.put(`f:${friend}`, friend === into ? theirs.filter((f) => f !== into) : theirs)
+      if (friend !== into) {
+        const mine = await this.list<string>(`f:${into}`)
+        if (!mine.includes(friend)) await this.storage.put(`f:${into}`, [...mine, friend])
+      }
+    }
+    // Входящие заявки (у отправителя они в out:) и исходящие (у получателя — в req:)
+    for (const r of await this.list<FriendRequest>(`req:${from}`)) await this.dropRequest(from, r.from)
+    for (const r of await this.list<FriendRequest>(`out:${from}`)) await this.dropRequest(r.from, from)
+    for (const key of [`f:${from}`, `req:${from}`, `out:${from}`, `inv:${from}`, `p:${from}`]) await this.storage.delete(key)
+    this.presence.delete(from)
   }
 
   /** Вход лицензией: свой аккаунт по UUID или новый с ником из игры */
