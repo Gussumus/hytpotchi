@@ -1,140 +1,7 @@
 /* Вкладка «Админ», акции в магазине, отчёт о вылете, объявление, поддержка */
 
-.admin-screen .chips {
-  margin-bottom: 14px;
-}
-.admin-toolbar {
-  margin-bottom: 12px;
-}
-.admin-tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px;
-  margin: 10px 0;
-}
-.admin-tile {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--surface-2);
-}
-.admin-tile strong {
-  font-size: 20px;
-  font-weight: 700;
-}
-.admin-chart {
-  display: flex;
-  align-items: flex-end;
-  gap: 3px;
-  height: 90px;
-  margin-top: 10px;
-  padding: 8px;
-  border-radius: 10px;
-  background: var(--surface);
-}
-.admin-chart span {
-  flex: 1;
-  min-height: 2px;
-  border-radius: 3px 3px 0 0;
-  background: var(--accent, #3ddc84);
-  opacity: 0.8;
-}
-.admin-chart span:hover {
-  opacity: 1;
-}
-.admin-top {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.admin-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 10px;
-}
-.admin-bar {
-  display: grid;
-  grid-template-columns: 190px 1fr 40px;
-  align-items: center;
-  gap: 10px;
-}
-.admin-bar strong {
-  text-align: right;
-}
-.admin-bar-track {
-  height: 8px;
-  border-radius: 4px;
-  background: var(--surface-2);
-  overflow: hidden;
-}
-.admin-bar-fill {
-  display: block;
-  height: 100%;
-  background: var(--accent, #3ddc84);
-}
-.admin-bar-fill.bad {
-  background: var(--danger);
-}
-.admin-sale {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 0;
-  border-top: 1px solid var(--surface-2);
-}
-.admin-sale:first-of-type {
-  border-top: 0;
-}
-.admin-form {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-top: 12px;
-  padding: 14px;
-  border-radius: 12px;
-  background: var(--surface);
-}
-.admin-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--muted);
-}
-.admin-form-wide {
-  grid-column: 1 / -1;
-}
-.admin-crash {
-  border-top: 1px solid var(--surface-2);
-}
-.admin-crash-head {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  width: 100%;
-  padding: 10px 0;
-  text-align: left;
-  background: none;
-  border: 0;
-  color: inherit;
-  cursor: pointer;
-}
-.admin-log {
-  max-height: 360px;
-  overflow: auto;
-  padding: 10px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.35);
-  font-size: 11px;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
+/* Админка — блок «Вкладка Админ» в конце файла */
+
 .admin-textarea,
 .crash-report textarea,
 .support textarea {
@@ -283,47 +150,802 @@
   gap: 6px;
   font-size: 12px;
 }
-.admin-inbox {
-  display: grid;
-  grid-template-columns: 220px 1fr;
-  gap: 12px;
-  min-height: 360px;
+
+/* ================= Вкладка «Админ» ================= */
+
+/* Снизу место под плавающую кнопку «Написать админу» */
+.screen.admin-screen {
+  padding-bottom: 88px;
 }
-.admin-inbox-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-y: auto;
-  max-height: 520px;
+.admin-screen .page-head {
+  margin-bottom: 16px;
 }
-.admin-inbox-list button {
+.admin-who {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.admin-who .tag {
+  height: 22px;
+  font-size: 11.5px;
+}
+
+/* Навигация по разделам */
+.admin-nav {
+  display: flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  margin-bottom: 16px;
+}
+.admin-nav button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.admin-nav button svg {
+  flex: none;
+  opacity: 0.8;
+}
+.admin-nav button.on svg {
+  color: var(--mint);
+  opacity: 1;
+}
+.admin-nav .nav-badge {
+  position: static;
+  margin-left: 2px;
+}
+.admin-body {
+  animation: fade 0.15s ease;
+}
+.admin-toolbar {
+  margin-bottom: 14px;
+}
+
+/* Заголовок раздела внутри карточки */
+.admin-panel-head {
+  display: flex;
   align-items: flex-start;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 0;
-  background: var(--surface);
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
+  gap: 16px;
 }
-.admin-inbox-list button.on {
+.admin-panel-head .settings-title {
+  flex: 1;
+  min-width: 0;
+}
+.admin-panel-head .settings-title h3:last-child {
+  margin: 0;
+}
+.admin-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.admin-subhead {
+  margin-bottom: 8px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+/* Состояния: загрузка, пусто, ошибка */
+.admin-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 28px 16px;
+  border-radius: 12px;
+  border: 1px dashed var(--border-strong);
+  text-align: center;
+  color: var(--muted);
+}
+.admin-state[role='status'] {
+  flex-direction: row;
+  justify-content: center;
+  gap: 10px;
+  border-color: transparent;
+}
+.admin-state strong {
+  color: var(--text);
+  font-size: 14px;
+}
+.admin-state .btn {
+  margin-top: 6px;
+}
+.admin-state-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 2px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.admin-state.bad {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.admin-state.bad .admin-state-icon {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+
+/* Подтверждение опасного действия */
+.admin-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px 2px 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  animation: fade 0.15s ease;
+}
+.admin-confirm > span {
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.admin-confirm .btn.sm {
+  height: 28px;
+}
+
+/* Плитки с цифрами */
+.admin-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+.admin-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--border);
+}
+.admin-tile strong {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.admin-tile.accent strong {
+  color: var(--mint);
+}
+.admin-ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* График выручки */
+.admin-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 96px;
+  padding: 10px 10px 0;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--border);
+}
+.admin-chart span {
+  flex: 1;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: var(--mint);
+  opacity: 0.75;
+  transition: opacity 0.15s;
+}
+.admin-chart span.zero {
   background: var(--surface-3);
 }
-.admin-inbox-list button.unread strong::after {
-  content: ' •';
-  color: #3ddc84;
+.admin-chart span:hover {
+  opacity: 1;
 }
-.admin-inbox-thread {
+.admin-chart-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+/* Топ-списки */
+.admin-top {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.admin-top li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 13.5px;
+}
+.admin-top li + li {
+  border-top: 1px solid var(--border);
+}
+.admin-top strong {
+  font-variant-numeric: tabular-nums;
+}
+.admin-top-rank {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* Полоски «Игра с друзьями» */
+.admin-bars {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.chip .nav-badge {
-  position: static;
+.admin-bar {
+  display: grid;
+  grid-template-columns: minmax(140px, 200px) 1fr 44px 40px;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+}
+.admin-bar strong,
+.admin-bar .small {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.admin-bar-track {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.admin-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--mint);
+  transition: width 0.3s ease;
+}
+.admin-bar-fill.bad {
+  background: var(--danger);
+}
+
+/* Списки: акции, счета, админы, вылеты */
+.admin-list {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+}
+.admin-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 12px 14px;
+}
+.admin-list > * + * {
+  border-top: 1px solid var(--border);
+}
+.admin-item.off .admin-item-main {
+  opacity: 0.55;
+}
+.admin-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.admin-item-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.admin-item-title strong {
+  overflow-wrap: anywhere;
+}
+.admin-item-title .tag {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11.5px;
+}
+.admin-item-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+.admin-list-note {
+  padding: 10px 14px;
+}
+.admin-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.admin-chip {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.admin-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(var(--mint-rgb), 0.28), rgba(var(--mint-rgb), 0.08));
+  color: var(--mint);
+  font-weight: 750;
+  font-size: 14px;
+}
+.admin-mono {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.admin-sum {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.admin-status {
   display: inline-flex;
-  margin-left: 6px;
-  vertical-align: middle;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 650;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.admin-status.succeeded {
+  background: rgba(var(--mint-rgb), 0.14);
+  color: var(--mint);
+}
+.admin-status.pending {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+}
+.admin-status.canceled {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.admin-warn {
+  color: var(--warn);
+}
+
+/* Поиск по нику, профиль */
+.admin-search .btn {
+  flex: none;
+}
+.admin-search input {
+  min-width: 0;
+}
+.admin-profile {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.admin-profile .admin-avatar {
+  width: 40px;
+  height: 40px;
+  font-size: 17px;
+}
+.admin-profile > div {
+  min-width: 0;
+}
+
+/* Форма акции */
+.admin-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 16px;
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(var(--mint-rgb), 0.25);
+  animation: fade 0.15s ease;
+}
+.admin-form .field,
+.admin-field-flat {
+  margin: 0;
+  min-width: 0;
+}
+.admin-form-title {
+  font-weight: 700;
+  font-size: 14.5px;
+}
+.admin-form-wide {
+  grid-column: 1 / -1;
+}
+.admin-form-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.admin-screen input[type='number'],
+.admin-screen input[type='datetime-local'] {
+  height: 40px;
+  width: 100%;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--border);
+  padding: 0 12px;
+  color: var(--text);
+  font: inherit;
+  color-scheme: dark;
+  outline: none;
+  transition: border-color 0.15s, background 0.15s;
+}
+.admin-screen input[type='number']:focus,
+.admin-screen input[type='datetime-local']:focus,
+.admin-screen .admin-textarea:focus {
+  border-color: rgba(var(--mint-rgb), 0.5);
+  background: rgba(0, 0, 0, 0.35);
+  outline: none;
+}
+.admin-screen .admin-textarea {
+  border-color: var(--border);
+  background: rgba(0, 0, 0, 0.25);
+  line-height: 1.45;
+  outline: none;
+  transition: border-color 0.15s, background 0.15s;
+}
+.admin-screen .admin-textarea::placeholder {
+  color: var(--faint);
+}
+
+/* Выбор предметов (акция, косметика) */
+.admin-pick {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  /* иначе длинные названия вылезают за карточку */
+  grid-auto-rows: min-content;
+}
+.admin-pick .shop-card {
+  min-height: 56px;
+  padding-right: 30px;
+}
+.admin-pick .shop-card-name {
+  overflow-wrap: anywhere;
+}
+.admin-pick .shop-card.selected {
+  background: rgba(var(--mint-rgb), 0.08);
+}
+.admin-pick .shop-card:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.admin-pick-check {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: var(--mint);
+  color: var(--mint-ink);
+}
+
+/* Вылеты */
+.admin-crash-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  text-align: left;
+  color: inherit;
+  transition: background 0.15s;
+}
+.admin-crash-head:hover {
+  background: var(--surface);
+}
+.admin-crash-head > svg,
+.admin-crash-head > .spinner {
+  flex: none;
+  margin-top: 2px;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+.admin-crash.open .admin-crash-chevron {
+  transform: rotate(90deg);
+  color: var(--mint);
+}
+.admin-crash.open .admin-crash-head {
+  background: var(--surface);
+}
+.admin-crash-time {
+  flex: none;
+  white-space: nowrap;
+}
+.admin-quote {
+  padding-left: 8px;
+  border-left: 2px solid var(--border-strong);
+  color: rgba(238, 241, 246, 0.8);
+  overflow-wrap: anywhere;
+}
+.admin-crash-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 14px 14px 40px;
+}
+.admin-log {
+  max-height: 320px;
+  margin: 0;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}
+
+/* Поддержка: список переписок и диалог */
+.admin-inbox {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  height: clamp(360px, calc(100vh - 330px), 600px);
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+}
+.admin-inbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+}
+.admin-inbox-list button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 10px;
+  color: inherit;
+  text-align: left;
+  transition: background 0.15s;
+}
+.admin-inbox-list button:hover {
+  background: var(--surface-2);
+}
+.admin-inbox-list button.on {
+  background: var(--surface-3);
+}
+.admin-inbox-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.admin-inbox-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.admin-inbox-top strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.admin-inbox-top .small {
+  flex: none;
+  font-size: 11px;
+}
+.admin-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mint);
+  box-shadow: 0 0 0 3px rgba(var(--mint-rgb), 0.18);
+}
+.admin-inbox-thread {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.admin-inbox-thread > .admin-state {
+  flex: 1;
+  justify-content: center;
+  margin: 12px;
+}
+.admin-thread-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.admin-thread-head .admin-avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 12.5px;
+}
+.admin-inbox-thread .support-thread {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 14px;
+}
+.admin-inbox-thread .support-msg .btn {
+  display: flex;
+  width: fit-content;
+  margin-top: 8px;
+}
+.admin-thread-crash {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+.admin-thread-crash .admin-log {
+  max-height: 140px;
+}
+.admin-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+}
+.admin-composer .admin-textarea {
+  max-height: 140px;
+}
+
+/* Объявление: превью */
+.admin-preview {
+  margin: 0;
+}
+.admin-preview span {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.admin-preview.empty {
+  opacity: 0.5;
+  font-style: italic;
+}
+
+/* Конфликт ника лицензии */
+.admin-ms-mark {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(80, 150, 255, 0.18);
+  color: #8fb8ff;
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 16px;
+}
+.admin-conflict {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(80, 150, 255, 0.1);
+  font-size: 13px;
+}
+.admin-conflict > svg {
+  flex: none;
+  color: #8fb8ff;
+}
+.admin-conflict > span {
+  flex: 1;
+  min-width: 180px;
+}
+.admin-conflict-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(80, 150, 255, 0.06);
+  border: 1px solid rgba(80, 150, 255, 0.25);
+}
+.admin-conflict-box p {
+  margin: 0;
+}
+.admin-conflict-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.admin-conflict-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--border);
+}
+.admin-conflict-option .spacer {
+  flex: 1;
+}
+.admin-conflict-option .field {
+  width: 100%;
+  margin: 0;
+}
+.admin-conflict-option .admin-confirm {
+  flex-wrap: wrap;
+}
+.admin-conflict-option .admin-confirm > span {
+  white-space: normal;
+}
+.admin-bad {
+  color: var(--danger);
+}
+.admin-conflict-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 600;
+}
+.admin-conflict-error svg {
+  flex: none;
+}
+.admin-conflict-collapsed {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
 }

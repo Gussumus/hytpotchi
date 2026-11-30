@@ -335,6 +335,24 @@ pub async fn support_call(
     authed(http, vault, account, |c| c.post(format!("{server}/api/support/{action}")).json(&body)).await
 }
 
+/// «Написать админу» без аккаунта Hytpotchi: в теле — токен Minecraft лицензии (mcToken)
+pub async fn support_call_anon(http: &HttpClient, server: &str, action: &str, body: Value) -> Result<Value> {
+    if !matches!(action, "status" | "send") {
+        bail!("Неизвестное действие поддержки");
+    }
+    let resp = http
+        .oneshot
+        .post(format!("{server}/api/support/{action}"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| anyhow::anyhow!("Сервер Hytpotchi недоступен"))?;
+    if !resp.status().is_success() {
+        return Err(hytpotchi::server_error(resp).await);
+    }
+    Ok(resp.json().await?)
+}
+
 /// Отправить отчёт о вылете. С аккаунтом Hytpotchi — от его имени, иначе анонимно
 pub async fn send_crash(
     http: &HttpClient,

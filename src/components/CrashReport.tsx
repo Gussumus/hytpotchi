@@ -24,7 +24,7 @@ export function CrashReport({ instanceId }: { instanceId: string }) {
   async function send() {
     setBusy(true)
     try {
-      const accountId = account && account.kind !== 'microsoft' ? account.id : null
+      const accountId = account ? account.id : null
       const id = await api.crashSend(instanceId, accountId, crash!.exitCode, comment.trim())
       markSent(instanceId, id)
       toast('success', 'Отчёт о вылете отправлен')

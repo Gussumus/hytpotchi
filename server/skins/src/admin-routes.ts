@@ -24,11 +24,13 @@
  *   sales/delete {id}                  → {holidays, custom}
  *   sales/holiday {id, enabled}        → {holidays, custom}       включить / отключить праздник
  *   cosmetics …                        — см. index.ts (выдача и изъятие предметов)
+ *   models, models/save, models/delete — 3D-модели косметики из лаунчера (см. cosmetics-custom.ts)
  *
  * Владельцы — ники из секрета ADMIN_NICKS, их нельзя убрать из лаунчера. Остальных админов
  * добавляют владельцы; список хранится в хабе.
  */
 import { summarize, type DayStats, type JoinPath } from './admin.ts'
+import { deleteModel, listModels, ModelError, saveModel } from './cosmetics-custom.ts'
 import { activeSales, cleanCustomSale, EMPTY_SALES, salesOverview, type SalesConfig } from './sales.ts'
 import { owned, paymentRecord, paymentsOf, settle, ShopError, type ShopEnv } from './shop.ts'
 
@@ -93,6 +95,22 @@ export async function currentSales(env: AdminEnv) {
   return activeSales(config)
 }
 
+/** Данные игрока в KV, привязанные к нику: скин, плащ, право на ник, косметика, покупки */
+const NICK_KEYS = ['profile', 'claim', 'cape', 'cos', 'own', 'pays'] as const
+
+/** Переименование аккаунта: переносим данные со старого ника на новый (новый ник пустой) */
+export async function moveNickData(env: AdminEnv, from: string, to: string) {
+  const a = from.toLowerCase()
+  const b = to.toLowerCase()
+  if (a === b) return
+  for (const prefix of NICK_KEYS) {
+    const value = await env.SKINS.get(`${prefix}:${a}`)
+    if (value === null) continue
+    await env.SKINS.put(`${prefix}:${b}`, value)
+    await env.SKINS.delete(`${prefix}:${a}`)
+  }
+}
+
 const owners = (env: AdminEnv) =>
   (env.ADMIN_NICKS ?? '')
     .split(',')
@@ -139,13 +157,17 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
       return json(await hubAdmin(env, 'join', { path: String(body.path ?? '') as JoinPath }, request))
     }
 
+    // mcToken — игрок с лицензией без аккаунта Hytpotchi (ник занят): пишет в поддержку по токену Minecraft
     if (path === '/api/support/status' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
       const { admins } = await hubAdmin<{ admins: string[] }>(env, 'admins')
-      return json(await hubAdmin(env, 'support/status', { admins: [...new Set([...owners(env), ...admins])] }, request))
+      return json(
+        await hubAdmin(env, 'support/status', { admins: [...new Set([...owners(env), ...admins])], mcToken: body.mcToken }, request),
+      )
     }
     if (path === '/api/support/send' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
-      return json(await hubAdmin(env, 'support/send', { text: body.text, crashId: body.crashId }, request))
+      return json(await hubAdmin(env, 'support/send', { text: body.text, crashId: body.crashId, mcToken: body.mcToken }, request))
     }
 
     if (!path.startsWith('/api/admin/') || path === '/api/admin/cosmetics' || request.method !== 'POST') return null
@@ -207,6 +229,21 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
         return json({ ...info, owned: await owned(env, nick), payments })
       }
 
+      // Ник лицензии занят аккаунтом Hytpotchi. Аккаунт его → привязать лицензию; чужой → переименовать.
+      case 'player/link-microsoft': {
+        const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
+        if (!NAME_RE.test(nick)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
+        return json(await hubAdmin(env, 'player/link-microsoft', { nick }))
+      }
+      case 'player/rename': {
+        const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
+        const to = typeof body.to === 'string' ? body.to.trim() : ''
+        if (!NAME_RE.test(nick) || !NAME_RE.test(to)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
+        const r = await hubAdmin<{ from: string; to: string }>(env, 'player/rename', { nick, to })
+        await moveNickData(env, r.from, r.to)
+        return json(r)
+      }
+
       case 'payment/recheck': {
         const id = typeof body.id === 'string' ? body.id : ''
         if (!(await paymentRecord(env, id))) return json({ error: 'Счёт не найден' }, 404)
@@ -242,11 +279,19 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
         return json(salesOverview(config))
       }
 
+      // 3D-модели косметики, загруженные из лаунчера (cosmetics-custom.ts)
+      case 'models':
+        return json(await listModels(env))
+      case 'models/save':
+        return json(await saveModel(env, body, role.nick))
+      case 'models/delete':
+        return json(await deleteModel(env, body.id))
+
       default:
         return json({ error: 'Нет такого действия' }, 404)
     }
   } catch (e) {
-    if (e instanceof AdminError || e instanceof ShopError) return json({ error: e.message }, e.status)
+    if (e instanceof AdminError || e instanceof ShopError || e instanceof ModelError) return json({ error: e.message }, e.status)
     throw e
   }
 }

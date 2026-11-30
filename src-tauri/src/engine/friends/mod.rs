@@ -135,13 +135,17 @@ pub fn poke(app: &AppHandle) {
     }
 }
 
-/// Аккаунт Hytpotchi для друзей: активный, а если активен Microsoft — первый Hytpotchi
+/// Аккаунт Hytpotchi для друзей: активный (Hytpotchi или лицензия с привязкой), иначе первый такой.
+/// Ник — с сервера Hytpotchi (у лицензии — ник привязанного аккаунта).
 fn friends_account(app: &AppHandle) -> Option<Account> {
     let store = app.state::<AccountStore>();
-    if let Some(a) = store.active().filter(|a| a.kind == AccountKind::Hytpotchi) {
-        return Some(a);
-    }
-    store.list().0.into_iter().find(|a| a.kind == AccountKind::Hytpotchi)
+    let mut account = store
+        .active()
+        .filter(|a| a.has_hytpotchi())
+        .or_else(|| store.list().0.into_iter().find(|a| a.kind == AccountKind::Hytpotchi))
+        .or_else(|| store.list().0.into_iter().find(|a| a.has_hytpotchi()))?;
+    account.username = account.hytpotchi_nick().to_string();
+    Some(account)
 }
 
 impl FriendsService {

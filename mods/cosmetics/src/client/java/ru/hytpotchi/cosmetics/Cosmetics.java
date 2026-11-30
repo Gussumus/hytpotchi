@@ -63,12 +63,15 @@ public final class Cosmetics {
 	private static final @Nullable Proxy PROXY = parseProxy(System.getProperty("hytpotchi.proxy"));
 
 	/**
-	 * Предмет: модель из кубов, а если в каталоге есть 3D-модель — она, когда скачается.
+	 * Предмет: модель из кубов, а если в каталоге есть 3D-модель — только она. Пока модель
+	 * скачивается (waiting), предмет не рисуется, чтобы старые кубы не мелькали перед ней;
+	 * кубы — запасной вариант, если модель не загрузилась.
 	 * meshes пишет главный поток игры (после регистрации текстур), читает рендер.
 	 */
 	static final class Item {
 		final List<CosmeticModel.Part> cubes;
 		volatile @Nullable List<MeshModel.Part> meshes;
+		volatile boolean waiting;
 
 		Item(List<CosmeticModel.Part> cubes) {
 			this.cubes = cubes;
@@ -207,6 +210,7 @@ public final class Cosmetics {
 						built.put(id, item);
 						if (json.has("meshes") && !json.getAsJsonArray("meshes").isEmpty()) {
 							JsonArray meshes = json.getAsJsonArray("meshes");
+							item.waiting = true;
 							POOL.execute(() -> loadMeshes(id, item, meshes));
 						}
 					} catch (RuntimeException e) {
@@ -225,7 +229,7 @@ public final class Cosmetics {
 
 	/**
 	 * Скачать 3D-модель предмета и её текстуры. Текстуры регистрируются в главном потоке игры,
-	 * после этого предмет рисуется моделью вместо кубов. Не вышло — так и остаются кубы.
+	 * после этого предмет рисуется моделью. Не вышло — рисуется кубами.
 	 */
 	private static void loadMeshes(String id, Item item, JsonArray meshes) {
 		try {
@@ -249,33 +253,40 @@ public final class Cosmetics {
 				loaded.add(new Loaded(json, data, dir));
 			}
 			Minecraft.getInstance().execute(() -> {
-				Map<String, Identifier> ids = new HashMap<>();
-				images.forEach((key, image) -> {
-					// cosmetics/<id>/tex0.png → hytpotchi_cosmetics:mesh/<id>/tex0
-					String texPath = "mesh/" + key.substring("cosmetics/".length(), key.length() - ".png".length());
-					Identifier texId = Identifier.fromNamespaceAndPath("hytpotchi_cosmetics", texPath);
-					Minecraft.getInstance().getTextureManager().register(texId, new DynamicTexture(() -> "Hytpotchi cosmetic " + key, image));
-					ids.put(key, texId);
-				});
-				List<MeshModel.Part> parts = new ArrayList<>();
-				for (Loaded l : loaded) {
-					List<Identifier> textures = new ArrayList<>();
-					for (String name : l.data().textures()) {
-						textures.add(ids.get(l.dir() + "/" + name));
+				try {
+					Map<String, Identifier> ids = new HashMap<>();
+					images.forEach((key, image) -> {
+						// cosmetics/<id>/tex0.png → hytpotchi_cosmetics:mesh/<id>/tex0
+						String texPath = "mesh/" + key.substring("cosmetics/".length(), key.length() - ".png".length());
+						Identifier texId = Identifier.fromNamespaceAndPath("hytpotchi_cosmetics", texPath);
+						Minecraft.getInstance().getTextureManager().register(texId, new DynamicTexture(() -> "Hytpotchi cosmetic " + key, image));
+						ids.put(key, texId);
+					});
+					List<MeshModel.Part> parts = new ArrayList<>();
+					for (Loaded l : loaded) {
+						List<Identifier> textures = new ArrayList<>();
+						for (String name : l.data().textures()) {
+							textures.add(ids.get(l.dir() + "/" + name));
+						}
+						JsonObject j = l.json();
+						parts.add(new MeshModel.Part(
+							j.get("bone").getAsString(),
+							MeshModel.vec(j, "pivot"),
+							MeshModel.vec(j, "rot"),
+							j.has("anim") ? j.get("anim").getAsString() : "",
+							l.data().groups(),
+							textures));
 					}
-					JsonObject j = l.json();
-					parts.add(new MeshModel.Part(
-						j.get("bone").getAsString(),
-						MeshModel.vec(j, "pivot"),
-						MeshModel.vec(j, "rot"),
-						j.has("anim") ? j.get("anim").getAsString() : "",
-						l.data().groups(),
-						textures));
+					item.meshes = parts;
+					LOG.info("3D-модель {} загружена", id);
+				} catch (RuntimeException e) {
+					LOG.warn("3D-модель {} не загружена, рисую кубами: {}", id, e.toString());
+				} finally {
+					item.waiting = false;
 				}
-				item.meshes = parts;
-				LOG.info("3D-модель {} загружена", id);
 			});
 		} catch (Exception e) {
+			item.waiting = false;
 			LOG.warn("3D-модель {} не загружена, рисую кубами: {}", id, e.toString());
 		}
 	}

@@ -462,6 +462,46 @@
   flex: 1;
   min-width: 0;
 }
+/* Hytpotchi у лицензии Microsoft */
+.ms-hyt {
+  margin: 0 14px 14px 72px;
+  padding: 10px 12px;
+  border-radius: calc(11px * var(--round));
+  border: 1px dashed var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ms-hyt.linked {
+  border: none;
+  padding: 0;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.ms-hyt.linked > span {
+  flex: 1;
+}
+.ms-hyt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ms-hyt-head > div {
+  flex: 1;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ms-hyt-error {
+  color: var(--danger);
+  line-height: 1.45;
+}
+.ms-hyt .password-form {
+  padding: 0;
+}
 .panel-icon.hyt {
   background: rgba(var(--mint-rgb), 0.14);
 }

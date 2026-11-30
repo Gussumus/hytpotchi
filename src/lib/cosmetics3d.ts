@@ -6,8 +6,8 @@
  * на 180° вокруг X, повороты деталей переходят в (rx, −ry, −rz). Кости skinview3d стоят там же,
  * где у Minecraft, кроме тела: у него точка опоры в центре, а у Minecraft — на уровне шеи (+6).
  *
- * Предмет с 3D-моделью (meshes) сначала показывается кубами из parts, а когда модель скачается —
- * ею: так же делает мод в игре.
+ * Предмет с 3D-моделью (meshes) показывается только ею; кубы из parts — запасной вариант,
+ * если модель не загрузилась.
  */
 import {
   BoxGeometry,
@@ -76,8 +76,13 @@ function loadMesh(path: string) {
   return p
 }
 
-/** Надеть предметы на модель в просмотрщике. Возвращает функцию, которая всё снимает. */
-export function attachCosmetics(viewer: SkinViewer, items: CosmeticDef[]): () => void {
+export type MeshLoader = (path: string) => Promise<{ mesh: CosmeticMesh; textures: string[] }>
+
+/**
+ * Надеть предметы на модель в просмотрщике. Возвращает функцию, которая всё снимает.
+ * load — откуда брать 3D-модели (по умолчанию с сервера; админка подставляет только что собранную).
+ */
+export function attachCosmetics(viewer: SkinViewer, items: CosmeticDef[], load: MeshLoader = loadMesh): () => void {
   const skin = viewer.playerObject.skin
   const bones: Record<CosmeticPart['bone'], { node: Object3D; dy: number }> = {
     head: { node: skin.head, dy: 0 },
@@ -87,7 +92,7 @@ export function attachCosmetics(viewer: SkinViewer, items: CosmeticDef[]): () =>
   }
   let disposed = false
   const added: { parent: Object3D; group: Group }[] = []
-  let animated: Animated[] = []
+  const animated: Animated[] = []
   const materials = new Map<string, MeshStandardMaterial>()
   const owned: { dispose(): void }[] = []
 
@@ -104,15 +109,6 @@ export function attachCosmetics(viewer: SkinViewer, items: CosmeticDef[]): () =>
     added.push({ parent: bone.node, group: pivot })
     if (part.anim) animated.push({ pivot, part })
     return pivot
-  }
-
-  function remove(groups: Group[]) {
-    for (const g of groups) {
-      g.parent?.remove(g)
-      const i = added.findIndex((a) => a.group === g)
-      if (i >= 0) added.splice(i, 1)
-    }
-    animated = animated.filter((a) => !groups.includes(a.pivot))
   }
 
   function addCubes(item: CosmeticDef): Group[] {
@@ -186,16 +182,22 @@ export function attachCosmetics(viewer: SkinViewer, items: CosmeticDef[]): () =>
   }
 
   for (const item of items) {
-    const cubes = addCubes(item)
-    if (!item.meshes?.length) continue
+    if (!item.meshes?.length) {
+      addCubes(item)
+      continue
+    }
+    // Есть 3D-модель — показываем только её. Кубы из parts (старая модель) рисуем
+    // лишь если модель не загрузилась, чтобы старая не мелькала перед новой.
     const meshes = item.meshes
-    Promise.all(meshes.map((m) => loadMesh(m.mesh)))
+    Promise.all(meshes.map((m) => load(m.mesh)))
       .then((data) => {
         if (disposed) return
-        remove(cubes)
         meshes.forEach((m, i) => addMesh(m, data[i]))
       })
-      .catch((e) => console.warn(`Модель ${item.id} не загрузилась — показываю кубы`, e))
+      .catch((e) => {
+        console.warn(`Модель ${item.id} не загрузилась — показываю кубы`, e)
+        if (!disposed) addCubes(item)
+      })
   }
 
   let raf = 0

@@ -4,6 +4,7 @@ import { api } from '../lib/ipc'
 import type { Account } from '../lib/types'
 import { Avatar } from '../components/Avatar'
 import { IconAlert, IconCheck, IconMicrosoft, IconTrash, IconUser } from '../components/Icons'
+import { MicrosoftHytpotchi } from '../components/MicrosoftHytpotchi'
 
 const KIND_LABEL: Record<Account['kind'], string> = {
   hytpotchi: 'Аккаунт Hytpotchi · скин и друзья',
@@ -45,7 +46,10 @@ export function Accounts() {
               <Avatar account={a} size={44} />
               <div className="account-row-text">
                 <strong>{a.username}</strong>
-                <span className={`small ${a.kind === 'offline' ? 'warn' : 'muted'}`}>{KIND_LABEL[a.kind]}</span>
+                <span className={`small ${a.kind === 'offline' ? 'warn' : 'muted'}`}>
+                  {KIND_LABEL[a.kind]}
+                  {a.kind === 'microsoft' && a.hytpotchi && ` · Hytpotchi: ${a.hytpotchi}`}
+                </span>
               </div>
               {a.kind === 'offline' ? (
                 <button className="btn primary sm" onClick={() => setModal({ type: 'login', mode: 'hytpotchi', replace: { id: a.id, nick: a.username } })}>
@@ -60,7 +64,7 @@ export function Accounts() {
                   Выбрать
                 </button>
               )}
-              {a.kind === 'hytpotchi' && (
+              {(a.kind === 'hytpotchi' || (a.kind === 'microsoft' && a.hytpotchi)) && (
                 <button className="btn ghost sm" onClick={() => setPwFor(pwFor === a.id ? null : a.id)}>
                   Пароль
                 </button>
@@ -80,7 +84,10 @@ export function Accounts() {
                 </button>
               )}
             </div>
-            {pwFor === a.id && <ChangePassword accountId={a.id} onDone={() => setPwFor(null)} />}
+            {pwFor === a.id && (
+              <ChangePassword accountId={a.id} licensed={a.kind === 'microsoft'} onDone={() => setPwFor(null)} />
+            )}
+            {a.kind === 'microsoft' && <MicrosoftHytpotchi account={a} />}
           </div>
         ))}
         {accounts.length === 0 && (
@@ -138,7 +145,8 @@ export function Accounts() {
   )
 }
 
-function ChangePassword({ accountId, onDone }: { accountId: string; onDone: () => void }) {
+/** licensed — аккаунт Hytpotchi лицензии: пароля может ещё не быть, тогда старый не нужен */
+function ChangePassword({ accountId, licensed, onDone }: { accountId: string; licensed?: boolean; onDone: () => void }) {
   const toast = useStore((s) => s.toast)
   const [old, setOld] = useState('')
   const [next, setNext] = useState('')
@@ -160,10 +168,16 @@ function ChangePassword({ accountId, onDone }: { accountId: string; onDone: () =
         }
       }}
     >
-      <input type="password" value={old} onChange={(e) => setOld(e.target.value)} placeholder="Текущий пароль" autoComplete="current-password" />
+      <input
+        type="password"
+        value={old}
+        onChange={(e) => setOld(e.target.value)}
+        placeholder={licensed ? 'Текущий (если задавали)' : 'Текущий пароль'}
+        autoComplete="current-password"
+      />
       <input type="password" value={next} onChange={(e) => setNext(e.target.value)} placeholder="Новый (от 8 символов)" autoComplete="new-password" />
-      <button className="btn primary sm" disabled={busy || !old || next.length < 8}>
-        {busy ? <span className="spinner xs dark" /> : 'Сменить'}
+      <button className="btn primary sm" disabled={busy || (!old && !licensed) || next.length < 8}>
+        {busy ? <span className="spinner xs dark" /> : licensed && !old ? 'Задать' : 'Сменить'}
       </button>
     </form>
   )

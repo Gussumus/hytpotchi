@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { NameTagObject, SkinViewer } from 'skinview3d'
 import { emoteById, type EmoteId } from '../lib/emotes'
 import { motionReduced } from '../lib/appearance'
-import { attachCosmetics } from '../lib/cosmetics3d'
+import { attachCosmetics, type MeshLoader } from '../lib/cosmetics3d'
 import type { CosmeticDef } from '../lib/types'
 
 /** Угол, под которым персонаж стоит по умолчанию: три четверти, чтобы был виден объём */
@@ -49,10 +49,12 @@ interface Props {
   onPoke?: () => void
   nameTag?: string | null
   height?: number
+  /** Откуда брать 3D-модели косметики (админка показывает только что собранную); смена — перестроить */
+  meshLoader?: MeshLoader
 }
 
 /** 3D-предпросмотр скина: вращение мышью, позы и эмоции */
-export function SkinViewer3D({ src, slim, cape, cosmetics, emote = 'idle', onEmoteEnd, onPoke, nameTag, height = 360 }: Props) {
+export function SkinViewer3D({ src, slim, cape, cosmetics, emote = 'idle', onEmoteEnd, onPoke, nameTag, height = 360, meshLoader }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const viewerRef = useRef<SkinViewer | null>(null)
   const endRef = useRef(onEmoteEnd)
@@ -138,9 +140,9 @@ export function SkinViewer3D({ src, slim, cape, cosmetics, emote = 'idle', onEmo
   useEffect(() => {
     const viewer = viewerRef.current
     if (!viewer || !cosmetics?.length) return
-    return attachCosmetics(viewer, cosmetics)
+    return attachCosmetics(viewer, cosmetics, meshLoader)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- набор задаёт cosmeticsKey
-  }, [cosmeticsKey, src, slim])
+  }, [cosmeticsKey, src, slim, meshLoader])
 
   useEffect(() => {
     const viewer = viewerRef.current

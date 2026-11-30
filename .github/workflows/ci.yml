@@ -41,4 +41,5 @@ jobs:
           node --experimental-strip-types server/skins/test/shop.test.mjs
           node --experimental-strip-types server/skins/test/curseforge.test.mjs
           node --experimental-strip-types server/skins/test/admin.test.mjs
+          node --experimental-strip-types server/skins/test/microsoft.test.mjs
           node --experimental-strip-types server/relay/test/relay.test.mjs

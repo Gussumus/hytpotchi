@@ -508,14 +508,62 @@ const SPOTS: Record<string, string> = {
 }
 const SLOT_SPOT: Record<string, string> = { back: 'back', tail: 'tail', float: 'above' }
 
-export const CATALOG: CosmeticDef[] = withMeshes([...CUBE_ITEMS, ...EXTRA_ITEMS], MESH_ITEMS).map((c) => {
+/** Встроенные предметы (из кода сервера) */
+export const BASE_CATALOG: CosmeticDef[] = withMeshes([...CUBE_ITEMS, ...EXTRA_ITEMS], MESH_ITEMS).map((c) => {
   const spot = SPOTS[c.id] ?? SLOT_SPOT[c.slot]
   return spot ? { ...c, spot } : c
 })
-const SPOT = new Map(CATALOG.map((c) => [c.id, c.spot]))
 
-const IDS = new Set(CATALOG.map((c) => c.id))
-const PRICE = new Map(CATALOG.map((c) => [c.id, c.price]))
+/**
+ * 3D-модель, которую админ загрузил из лаунчера (см. cosmetics-custom.ts). С id встроенного
+ * предмета — заменяет его модель; с новым id — новый предмет.
+ */
+export interface CustomItem {
+  id: string
+  name: string
+  slot: string
+  spot?: string
+  price: number
+  meshes: MeshPart[]
+}
+
+/**
+ * Каталог: встроенные предметы + загруженные админами. Живая привязка ES-модулей: после
+ * setCustomItems все, кто импортировал CATALOG, видят новый массив.
+ */
+export let CATALOG: CosmeticDef[] = BASE_CATALOG
+let SPOT = new Map<string, string | undefined>()
+let IDS = new Set<string>()
+let PRICE = new Map<string, number>()
+indexCatalog()
+
+function indexCatalog() {
+  SPOT = new Map(CATALOG.map((c) => [c.id, c.spot]))
+  IDS = new Set(CATALOG.map((c) => c.id))
+  PRICE = new Map(CATALOG.map((c) => [c.id, c.price]))
+}
+
+/** Пересобрать каталог с загруженными моделями */
+export function setCustomItems(custom: CustomItem[]) {
+  const out = BASE_CATALOG.map((c) => ({ ...c }))
+  for (const m of custom) {
+    const old = out.find((c) => c.id === m.id)
+    if (old) {
+      // Встроенный предмет: новая модель вместо прежней, цена и название — как настроил админ
+      Object.assign(old, { meshes: m.meshes, name: m.name || old.name, price: m.price })
+      if (m.spot !== undefined) {
+        if (m.spot) old.spot = m.spot
+        else delete old.spot
+      }
+    } else {
+      const spot = m.spot ?? SLOT_SPOT[m.slot]
+      out.push({ id: m.id, name: m.name, slot: m.slot, price: m.price, parts: [], meshes: m.meshes, ...(spot && { spot }) })
+    }
+  }
+  CATALOG = out
+  indexCatalog()
+}
+
 const MAX_ITEMS = 10
 
 /**

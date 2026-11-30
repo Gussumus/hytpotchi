@@ -1,20 +1,47 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { activeAccount, useStore } from '../store'
 import { api } from '../lib/ipc'
 import type { CosmeticDef } from '../lib/types'
 import { CosmeticsAdmin } from '../components/CosmeticsAdmin'
+// Конвертер моделей тяжёлый (glTF + упрощение сетки) — грузим, только когда открыли вкладку
+const ModelsAdmin = lazy(() => import('../components/ModelsAdmin').then((m) => ({ default: m.ModelsAdmin })))
 import { Thread, type SupportThread } from '../components/Support'
+import { Avatar, ConfirmButton, Empty, Failed, Loading, NickSearch, PanelHead, RefreshButton } from '../components/AdminUi'
+import {
+  IconAlert,
+  IconBug,
+  IconChart,
+  IconCheck,
+  IconChevronRight,
+  IconCopy,
+  IconCrown,
+  IconInbox,
+  IconMegaphone,
+  IconMessage,
+  IconPencil,
+  IconPackage,
+  IconPercent,
+  IconPlus,
+  IconSearch,
+  IconSend,
+  IconShield,
+  IconShirt,
+  IconTrash,
+  IconUsers,
+  IconX,
+} from '../components/Icons'
 
-type Tab = 'support' | 'stats' | 'sales' | 'players' | 'crashes' | 'admins' | 'announce'
+type Tab = 'support' | 'stats' | 'sales' | 'models' | 'players' | 'crashes' | 'admins' | 'announce'
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'support', label: 'Поддержка' },
-  { id: 'stats', label: 'Статистика' },
-  { id: 'sales', label: 'Скидки' },
-  { id: 'players', label: 'Игроки' },
-  { id: 'crashes', label: 'Вылеты' },
-  { id: 'admins', label: 'Админы' },
-  { id: 'announce', label: 'Объявление' },
+const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
+  { id: 'support', label: 'Поддержка', icon: <IconMessage size={15} /> },
+  { id: 'stats', label: 'Статистика', icon: <IconChart size={15} /> },
+  { id: 'sales', label: 'Скидки', icon: <IconPercent size={15} /> },
+  { id: 'models', label: '3D-модели', icon: <IconPackage size={15} /> },
+  { id: 'players', label: 'Игроки', icon: <IconUsers size={15} /> },
+  { id: 'crashes', label: 'Вылеты', icon: <IconBug size={15} /> },
+  { id: 'admins', label: 'Админы', icon: <IconShield size={15} /> },
+  { id: 'announce', label: 'Объявление', icon: <IconMegaphone size={15} /> },
 ]
 
 /** Вкладка «Админ»: видна владельцам (ADMIN_NICKS) и админам, которых они добавили */
@@ -22,6 +49,8 @@ export function Admin() {
   const account = useStore(activeAccount)
   const admin = useStore((s) => s.admin)
   const [tab, setTab] = useState<Tab>('support')
+  // Ник, который надо открыть во вкладке «Игроки» (переход из поддержки)
+  const [playerNick, setPlayerNick] = useState<{ nick: string } | null>(null)
 
   if (!account || !admin) {
     return (
@@ -29,7 +58,9 @@ export function Admin() {
         <div className="page-head">
           <h1>Админ</h1>
         </div>
-        <p className="muted">Нет доступа. Войдите аккаунтом Hytpotchi, который владелец сделал админом.</p>
+        <section className="settings-block">
+          <Empty icon={<IconShield size={20} />} title="Нет доступа" text="Войдите аккаунтом Hytpotchi, который владелец сделал админом." />
+        </section>
       </div>
     )
   }
@@ -39,26 +70,46 @@ export function Admin() {
       <div className="page-head">
         <div>
           <h1>Админ</h1>
-          <p className="muted">
-            {account.username} · {admin.owner ? 'владелец' : 'админ'}
+          <p className="muted admin-who">
+            {account.username}
+            <span className={`tag ${admin.owner ? 'strong' : ''}`}>
+              {admin.owner ? <IconCrown size={13} /> : <IconShield size={13} />}
+              {admin.owner ? 'владелец' : 'админ'}
+            </span>
           </p>
         </div>
       </div>
-      <div className="chips" role="tablist" aria-label="Разделы админки">
+      <div className="segmented admin-nav" role="tablist" aria-label="Разделы админки">
         {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} className={`chip ${tab === t.id ? 'on' : ''}`} onClick={() => setTab(t.id)}>
+          <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+            {t.icon}
             {t.label}
             {t.id === 'support' && admin.unread > 0 && <span className="nav-badge">{admin.unread}</span>}
           </button>
         ))}
       </div>
-      {tab === 'support' && <SupportPanel accountId={account.id} />}
-      {tab === 'stats' && <StatsPanel accountId={account.id} />}
-      {tab === 'sales' && <SalesPanel accountId={account.id} />}
-      {tab === 'players' && <PlayersPanel accountId={account.id} />}
-      {tab === 'crashes' && <CrashesPanel accountId={account.id} />}
-      {tab === 'admins' && <AdminsPanel accountId={account.id} owner={admin.owner} />}
-      {tab === 'announce' && <AnnouncePanel accountId={account.id} />}
+      <div className="admin-body" role="tabpanel" key={tab}>
+        {tab === 'support' && (
+          <SupportPanel
+            accountId={account.id}
+            onOpenPlayer={(nick) => {
+              setPlayerNick({ nick })
+              setTab('players')
+            }}
+          />
+        )}
+        {tab === 'stats' && <StatsPanel accountId={account.id} />}
+        {tab === 'sales' && <SalesPanel accountId={account.id} />}
+        {tab === 'models' && (
+          <Suspense fallback={<Loading />}>
+            <ModelsAdmin accountId={account.id} />
+          </Suspense>
+        )}
+        {tab === 'players' && <PlayersPanel accountId={account.id} open={playerNick} />}
+        {tab === 'crashes' && <CrashesPanel accountId={account.id} />}
+        {tab === 'admins' && <AdminsPanel accountId={account.id} owner={admin.owner} />}
+        {tab === 'announce' && <AnnouncePanel accountId={account.id} />}
+      </div>
     </div>
   )
 }
@@ -69,19 +120,26 @@ function useAdmin<T>(accountId: string, action: string, body: Record<string, unk
   const toast = useStore((s) => s.toast)
   const [data, setData] = useState<T | null>(null)
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const loaded = useRef(false)
   const key = JSON.stringify(body)
   const load = useCallback(async () => {
     setBusy(true)
     try {
       setData(await api.adminCall<T>(accountId, action, JSON.parse(key)))
+      loaded.current = true
+      setError(null)
     } catch (e) {
-      toast('error', (e as Error).message)
+      const msg = (e as Error).message
+      // Пока данных нет — ошибку видно на месте; при обновлении — тостом
+      if (loaded.current) toast('error', msg)
+      else setError(msg)
     } finally {
       setBusy(false)
     }
   }, [accountId, action, key, toast])
   useEffect(() => void load(), [load])
-  return { data, setData, busy, load }
+  return { data, setData, busy, error, load }
 }
 
 const rub = (n: number) => `${n.toLocaleString('ru-RU')} ₽`
@@ -95,14 +153,22 @@ function useCatalog() {
   return catalog
 }
 
+/** Загрузка / ошибка до первых данных */
+function Pending({ busy, error, onRetry }: { busy: boolean; error: string | null; onRetry: () => void }) {
+  return error && !busy ? <Failed error={error} onRetry={onRetry} /> : <Loading />
+}
+
 // ---------- Поддержка ----------
 
 type ThreadRow = Omit<SupportThread, 'messages'> & { last: string }
 
-function SupportPanel({ accountId }: { accountId: string }) {
+/** Переписка от игрока с лицензией, у которого ещё нет аккаунта (ник занят) */
+const isMsThread = (userId: string) => userId.startsWith('ms-')
+
+function SupportPanel({ accountId, onOpenPlayer }: { accountId: string; onOpenPlayer: (nick: string) => void }) {
   const toast = useStore((s) => s.toast)
   const checkAdmin = useStore((s) => s.checkAdmin)
-  const { data, load } = useAdmin<{ threads: ThreadRow[] }>(accountId, 'support')
+  const { data, busy: loading, error, load } = useAdmin<{ threads: ThreadRow[] }>(accountId, 'support')
   const [openId, setOpenId] = useState<string | null>(null)
   const [thread, setThread] = useState<SupportThread | null>(null)
   const [reply, setReply] = useState('')
@@ -128,7 +194,7 @@ function SupportPanel({ accountId }: { accountId: string }) {
   }
 
   async function send() {
-    if (!openId || !reply.trim()) return
+    if (!openId || !reply.trim() || busy) return
     setBusy(true)
     try {
       setThread((await api.adminCall<{ thread: SupportThread }>(accountId, 'support/reply', { userId: openId, text: reply.trim() })).thread)
@@ -152,52 +218,104 @@ function SupportPanel({ accountId }: { accountId: string }) {
 
   return (
     <section className="settings-block">
-      <div className="row">
-        <h3>Сообщения игроков</h3>
-        <span className="spacer" />
-        <button className="btn ghost sm" onClick={() => void load()}>
-          Обновить
-        </button>
-      </div>
-      <p className="muted small">Игроки пишут кнопкой «Написать админу» в лаунчере. Начать переписку может только игрок — админ отвечает.</p>
-      {data?.threads.length === 0 && <p className="muted">Сообщений пока нет.</p>}
+      <PanelHead
+        icon={<IconMessage size={18} />}
+        title="Сообщения игроков"
+        hint="Игроки пишут кнопкой «Написать админу» в лаунчере. Начать переписку может только игрок — админ отвечает."
+      >
+        <RefreshButton busy={loading} onClick={() => void load()} />
+      </PanelHead>
+      {!data && <Pending busy={loading} error={error} onRetry={() => void load()} />}
+      {data?.threads.length === 0 && <Empty icon={<IconInbox size={20} />} title="Пока нет обращений" text="Когда игрок напишет, переписка появится здесь." />}
       {data && data.threads.length > 0 && (
         <div className="admin-inbox">
-          <div className="admin-inbox-list">
+          <div className="admin-inbox-list" aria-label="Переписки">
             {data.threads.map((t) => (
-              <button key={t.userId} className={`${openId === t.userId ? 'on' : ''} ${t.unreadAdmin ? 'unread' : ''}`} onClick={() => void openThread(t.userId)}>
-                <strong>{t.nick}</strong>
-                <span className="muted small">{t.last}</span>
-                <span className="muted small">{date(t.updated)}</span>
+              <button
+                key={t.userId}
+                className={`${openId === t.userId ? 'on' : ''} ${t.unreadAdmin ? 'unread' : ''}`}
+                aria-current={openId === t.userId}
+                onClick={() => void openThread(t.userId)}
+              >
+                <Avatar nick={t.nick} />
+                <span className="admin-inbox-text">
+                  <span className="admin-inbox-top">
+                    <strong>{t.nick}</strong>
+                    {isMsThread(t.userId) && (
+                      <span className="admin-ms-mark" title="Лицензия без аккаунта">
+                        MS
+                      </span>
+                    )}
+                    <span className="muted small">{date(t.updated)}</span>
+                  </span>
+                  <span className="muted small admin-ellipsis">{t.last}</span>
+                </span>
+                {t.unreadAdmin > 0 && <span className="admin-dot" aria-label="Не прочитано" />}
               </button>
             ))}
           </div>
           <div className="admin-inbox-thread">
             {thread && openId ? (
               <>
+                <div className="admin-thread-head">
+                  <Avatar nick={thread.nick} />
+                  <strong>{thread.nick}</strong>
+                  <span className="muted small">{thread.messages.length} сообщ.</span>
+                </div>
+                {isMsThread(thread.userId) && (
+                  <div className="admin-conflict">
+                    <IconShield size={16} />
+                    <span>
+                      <strong>Лицензия без аккаунта:</strong> ник {thread.nick} занят
+                    </span>
+                    <button className="btn ghost sm" onClick={() => onOpenPlayer(thread.nick)}>
+                      Открыть карточку игрока {thread.nick}
+                    </button>
+                  </div>
+                )}
                 <Thread messages={thread.messages} mineFrom="admin" onCrash={(id) => void showCrash(id)} />
                 {crash && (
-                  <div>
+                  <div className="admin-thread-crash">
                     <div className="row">
-                      <strong>{crash.cause}</strong>
+                      <IconBug size={15} />
+                      <strong className="admin-ellipsis">{crash.cause}</strong>
                       <span className="spacer" />
                       <button className="btn ghost sm" onClick={() => setCrash(null)}>
-                        Скрыть
+                        <IconX size={14} /> Скрыть
                       </button>
                     </div>
                     <pre className="admin-log">{crash.log || '(лог пуст)'}</pre>
                   </div>
                 )}
-                <textarea className="admin-textarea" rows={3} maxLength={2000} placeholder={`Ответ для ${thread.nick}`} value={reply} onChange={(e) => setReply(e.target.value)} />
-                <div className="row">
-                  <span className="spacer" />
-                  <button className="btn primary sm" disabled={busy || !reply.trim()} onClick={() => void send()}>
-                    Ответить
-                  </button>
+                <div className="admin-composer">
+                  <textarea
+                    className="admin-textarea"
+                    rows={2}
+                    maxLength={2000}
+                    placeholder={`Ответ для ${thread.nick}`}
+                    value={reply}
+                    onChange={(e) => setReply(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                        e.preventDefault()
+                        void send()
+                      }
+                    }}
+                  />
+                  <div className="row">
+                    <span className="muted small">Ctrl+Enter — отправить</span>
+                    <span className="spacer" />
+                    <button className="btn primary sm" disabled={busy || !reply.trim()} onClick={() => void send()}>
+                      {busy ? <span className="spinner xs dark" /> : <IconSend size={14} />}
+                      Ответить
+                    </button>
+                  </div>
                 </div>
               </>
+            ) : openId ? (
+              <Loading text="Открываем переписку…" />
             ) : (
-              <p className="muted">Выберите переписку слева.</p>
+              <Empty icon={<IconMessage size={20} />} title="Выберите переписку" text="Список обращений — слева." />
             )}
           </div>
         </div>
@@ -230,11 +348,38 @@ const JOIN_NAMES: Record<keyof Period['joins'], string> = {
   failed: 'Не удалось',
 }
 
+const PERIODS = { day: 'Сегодня', week: '7 дней', month: '30 дней' } as const
+const shortDay = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
+
 function StatsPanel({ accountId }: { accountId: string }) {
-  const { data, busy, load } = useAdmin<Stats>(accountId, 'stats')
+  const { data, busy, error, load } = useAdmin<Stats>(accountId, 'stats')
   const catalog = useCatalog()
-  const [period, setPeriod] = useState<'day' | 'week' | 'month'>('week')
-  if (!data) return <p className="muted">{busy ? 'Загружаем…' : 'Нет данных'}</p>
+  const [period, setPeriod] = useState<keyof typeof PERIODS>('week')
+
+  const toolbar = (
+    <div className="row admin-toolbar">
+      <div className="segmented" role="group" aria-label="Период">
+        {(Object.keys(PERIODS) as (keyof typeof PERIODS)[]).map((k) => (
+          <button key={k} className={period === k ? 'on' : ''} aria-pressed={period === k} onClick={() => setPeriod(k)}>
+            {PERIODS[k]}
+          </button>
+        ))}
+      </div>
+      <span className="spacer" />
+      <RefreshButton busy={busy} onClick={() => void load()} />
+    </div>
+  )
+
+  if (!data)
+    return (
+      <>
+        {toolbar}
+        <section className="settings-block">
+          <Pending busy={busy} error={error} onRetry={() => void load()} />
+        </section>
+      </>
+    )
+
   const p = data[period]
   const itemName = (id: string) => catalog.find((c) => c.id === id)?.name ?? id
   const joinsTotal = Object.values(p.joins).reduce((a, b) => a + b, 0)
@@ -243,94 +388,100 @@ function StatsPanel({ accountId }: { accountId: string }) {
 
   return (
     <>
-      <div className="row admin-toolbar">
-        <div className="chips">
-          {(['day', 'week', 'month'] as const).map((k) => (
-            <button key={k} className={`chip ${period === k ? 'on' : ''}`} onClick={() => setPeriod(k)}>
-              {k === 'day' ? 'Сегодня' : k === 'week' ? '7 дней' : '30 дней'}
-            </button>
-          ))}
-        </div>
-        <span className="spacer" />
-        <button className="btn ghost sm" disabled={busy} onClick={() => void load()}>
-          Обновить
-        </button>
-      </div>
+      {toolbar}
 
       <section className="settings-block">
-        <h3>Игроки</h3>
+        <PanelHead icon={<IconUsers size={18} />} title="Игроки" />
         <div className="admin-tiles">
           <Tile label="Аккаунтов" value={n(data.players.total)} />
-          <Tile label="В сети сейчас" value={n(data.players.online)} />
+          <Tile label="В сети сейчас" value={n(data.players.online)} accent />
           <Tile label="Заходили за сутки" value={n(data.players.day)} />
           <Tile label="Новых за 7 дней" value={n(data.players.week)} />
-          <Tile label={`Регистраций (${period === 'day' ? 'сегодня' : period === 'week' ? '7 дней' : '30 дней'})`} value={n(p.registrations)} />
+          <Tile label={`Регистраций · ${PERIODS[period].toLowerCase()}`} value={n(p.registrations)} />
         </div>
       </section>
 
       <section className="settings-block">
-        <h3>Продажи</h3>
+        <PanelHead icon={<IconPercent size={18} />} title="Продажи" hint="Суммы — до комиссии LAVA." />
         <div className="admin-tiles">
           <Tile label="Покупок" value={n(p.sales.count)} />
-          <Tile label="Выручка" value={rub(p.sales.sum)} />
+          <Tile label="Выручка" value={rub(p.sales.sum)} accent />
           <Tile label="Средний чек" value={p.sales.count ? rub(Math.round(p.sales.sum / p.sales.count)) : '—'} />
         </div>
-        <div className="admin-chart" aria-label="Выручка по дням за 30 дней">
-          {data.chart.map((d) => (
-            <span key={d.day} title={`${d.day}: ${rub(d.sales)}`} style={{ height: `${Math.max(2, (d.sales / maxSales) * 100)}%` }} />
-          ))}
+        <div>
+          <div className="admin-subhead">Выручка по дням за 30 дней</div>
+          <div className="admin-chart" role="img" aria-label="Выручка по дням за 30 дней">
+            {data.chart.map((d) => (
+              <span key={d.day} className={d.sales ? '' : 'zero'} title={`${shortDay(d.day)}: ${rub(d.sales)}`} style={{ height: `${Math.max(2, (d.sales / maxSales) * 100)}%` }} />
+            ))}
+          </div>
+          {data.chart.length > 0 && (
+            <div className="admin-chart-axis muted small">
+              <span>{shortDay(data.chart[0].day)}</span>
+              <span>макс. {rub(maxSales)} в день</span>
+              <span>{shortDay(data.chart[data.chart.length - 1].day)}</span>
+            </div>
+          )}
         </div>
-        <p className="muted small">Выручка по дням за 30 дней (наведите на столбик). Суммы — до комиссии LAVA.</p>
         {p.sales.top.length > 0 && <TopList title="Чаще покупают" rows={p.sales.top.map((t) => ({ name: itemName(t.name), n: t.n }))} />}
       </section>
 
       <section className="settings-block">
-        <h3>Вылеты</h3>
+        <PanelHead icon={<IconBug size={18} />} title="Вылеты" />
         <div className="admin-tiles">
           <Tile label="Отчётов" value={n(p.crashes.count)} />
+          <Tile label="Чаще всего" value={p.crashes.top[0]?.name ?? '—'} />
         </div>
         {p.crashes.top.length > 0 && <TopList title="Частые причины" rows={p.crashes.top} />}
       </section>
 
       <section className="settings-block">
-        <h3>Игра с друзьями</h3>
-        <p className="muted small">Каким путём гости заходили в миры друзей. Чем больше «напрямую» и «релей», тем лучше пинг.</p>
+        <PanelHead icon={<IconUsers size={18} />} title="Игра с друзьями" hint="Каким путём гости заходили в миры друзей. Чем больше «напрямую» и «релей», тем лучше пинг." />
         <div className="admin-bars">
-          {(Object.keys(JOIN_NAMES) as (keyof Period['joins'])[]).map((k) => (
-            <div key={k} className="admin-bar">
-              <span>{JOIN_NAMES[k]}</span>
-              <span className="admin-bar-track">
-                <span className={`admin-bar-fill ${k === 'failed' ? 'bad' : ''}`} style={{ width: `${joinsTotal ? (p.joins[k] / joinsTotal) * 100 : 0}%` }} />
-              </span>
-              <strong>{p.joins[k]}</strong>
-            </div>
-          ))}
+          {(Object.keys(JOIN_NAMES) as (keyof Period['joins'])[]).map((k) => {
+            const share = joinsTotal ? (p.joins[k] / joinsTotal) * 100 : 0
+            return (
+              <div key={k} className="admin-bar">
+                <span className="admin-ellipsis">{JOIN_NAMES[k]}</span>
+                <span className="admin-bar-track">
+                  <span className={`admin-bar-fill ${k === 'failed' ? 'bad' : ''}`} style={{ width: `${share}%` }} />
+                </span>
+                <strong>{p.joins[k]}</strong>
+                <span className="muted small">{Math.round(share)}%</span>
+              </div>
+            )
+          })}
         </div>
       </section>
     </>
   )
 }
 
-function Tile({ label, value }: { label: string; value: string }) {
+function Tile({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
   return (
-    <div className="admin-tile">
-      <strong>{value}</strong>
+    <div className={`admin-tile ${accent ? 'accent' : ''}`}>
       <span className="muted small">{label}</span>
+      <strong className="admin-ellipsis" title={value}>
+        {value}
+      </strong>
     </div>
   )
 }
 
 function TopList({ title, rows }: { title: string; rows: { name: string; n: number }[] }) {
   return (
-    <div className="admin-top">
-      <div className="muted small">{title}</div>
-      {rows.map((r) => (
-        <div key={r.name} className="row">
-          <span>{r.name}</span>
-          <span className="spacer" />
-          <strong>{r.n}</strong>
-        </div>
-      ))}
+    <div>
+      <div className="admin-subhead">{title}</div>
+      <ol className="admin-top">
+        {rows.map((r, i) => (
+          <li key={r.name}>
+            <span className="admin-top-rank">{i + 1}</span>
+            <span className="admin-ellipsis">{r.name}</span>
+            <span className="spacer" />
+            <strong>{r.n.toLocaleString('ru-RU')}</strong>
+          </li>
+        ))}
+      </ol>
     </div>
   )
 }
@@ -371,9 +522,22 @@ const toLocal = (ms: number) => {
   return d.toISOString().slice(0, 16)
 }
 
+function ItemChips({ ids, name }: { ids: string[]; name: (id: string) => string }) {
+  if (!ids.length) return <span className="muted small">без предметов</span>
+  return (
+    <span className="admin-chips">
+      {ids.map((id) => (
+        <span key={id} className="admin-chip">
+          {name(id)}
+        </span>
+      ))}
+    </span>
+  )
+}
+
 function SalesPanel({ accountId }: { accountId: string }) {
   const toast = useStore((s) => s.toast)
-  const { data, setData, busy } = useAdmin<SalesView>(accountId, 'sales')
+  const { data, setData, busy, error, load } = useAdmin<SalesView>(accountId, 'sales')
   const catalog = useCatalog()
   const [editing, setEditing] = useState<Partial<CustomRow> | null>(null)
   const [saving, setSaving] = useState(false)
@@ -399,126 +563,174 @@ function SalesPanel({ accountId }: { accountId: string }) {
     setEditing({ name: '', discount: 20, items: [], from: now, to: now + 7 * 86_400_000 })
   }
 
-  if (!data) return <p className="muted">{busy ? 'Загружаем…' : 'Нет данных'}</p>
+  if (!data)
+    return (
+      <section className="settings-block">
+        <Pending busy={busy} error={error} onRetry={() => void load()} />
+      </section>
+    )
+
+  const canSave = !!editing?.name?.trim() && (editing.items?.length ?? 0) > 0 && (editing.to ?? 0) > (editing.from ?? 0)
 
   return (
     <>
       <section className="settings-block">
-        <div className="row">
-          <h3>Свои акции</h3>
-          <span className="spacer" />
+        <PanelHead
+          icon={<IconPercent size={18} />}
+          title="Свои акции"
+          hint="Скидка сразу появляется в лаунчере и на сайте. Предметы акции можно купить и набором — одним платежом."
+        >
           <button className="btn primary sm" onClick={startNew} disabled={!!editing}>
-            Новая акция
+            <IconPlus size={15} /> Новая акция
           </button>
-        </div>
-        <p className="muted small">Скидка сразу появляется в лаунчере и на сайте. Предметы акции можно купить и набором — одним платежом.</p>
-        {data.custom.length === 0 && !editing && <p className="muted">Своих акций нет.</p>}
-        {data.custom.map((s) => (
-          <div key={s.id} className="admin-sale">
-            <div>
-              <strong>{s.name}</strong> · −{s.discount}% {s.active && <span className="tag strong">идёт</span>}
-              <div className="muted small">
-                {date(s.from)} — {date(s.to)} · {s.items.map(itemName).join(', ')} · создал {s.by}
-              </div>
-            </div>
-            <span className="spacer" />
-            <button className="btn ghost sm" disabled={saving || !!editing} onClick={() => setEditing(s)}>
-              Изменить
-            </button>
-            <button className="btn ghost sm" disabled={saving} onClick={() => void act('sales/delete', { id: s.id }, 'Акция удалена')}>
-              Удалить
-            </button>
-          </div>
-        ))}
+        </PanelHead>
 
         {editing && (
           <form
             className="admin-form"
             onSubmit={async (e) => {
               e.preventDefault()
+              if (!canSave) return
               const ok = await act('sales/save', { sale: editing }, 'Акция сохранена')
               if (ok) setEditing(null)
             }}
           >
-            <label>
+            <div className="admin-form-title admin-form-wide">{editing.id ? `Изменить «${editing.name}»` : 'Новая акция'}</div>
+            <label className="field">
               <span>Название</span>
               <input value={editing.name ?? ''} maxLength={40} placeholder="Например, «День рождения Hytpotchi»" onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
             </label>
-            <label>
+            <label className="field">
               <span>Скидка, %</span>
-              <input
-                type="number"
-                min={1}
-                max={90}
-                value={editing.discount ?? 20}
-                onChange={(e) => setEditing({ ...editing, discount: Number(e.target.value) })}
-              />
+              <input type="number" min={1} max={90} value={editing.discount ?? 20} onChange={(e) => setEditing({ ...editing, discount: Number(e.target.value) })} />
             </label>
-            <label>
+            <label className="field">
               <span>Начало</span>
               <input type="datetime-local" value={toLocal(editing.from ?? Date.now())} onChange={(e) => setEditing({ ...editing, from: new Date(e.target.value).getTime() })} />
             </label>
-            <label>
+            <label className="field">
               <span>Конец</span>
               <input type="datetime-local" value={toLocal(editing.to ?? Date.now())} onChange={(e) => setEditing({ ...editing, to: new Date(e.target.value).getTime() })} />
             </label>
-            <div className="admin-form-wide">
-              <span className="muted small">Предметы ({editing.items?.length ?? 0})</span>
-              <div className="shop-grid">
-                {paid.map((c) => {
-                  const on = editing.items?.includes(c.id) ?? false
-                  return (
-                    <button
-                      type="button"
-                      key={c.id}
-                      className={`shop-card ${on ? 'on' : ''}`}
-                      aria-pressed={on}
-                      onClick={() =>
-                        setEditing({ ...editing, items: on ? editing.items!.filter((x) => x !== c.id) : [...(editing.items ?? []), c.id] })
-                      }
-                    >
-                      <span className="shop-card-name">{c.name}</span>
-                      <span className="shop-card-price">{c.basePrice ?? c.price} ₽</span>
-                    </button>
-                  )
-                })}
-              </div>
+            <div className="field admin-form-wide">
+              <span>
+                Предметы · выбрано {editing.items?.length ?? 0} из {paid.length}
+              </span>
+              {paid.length === 0 ? (
+                <Loading text="Загружаем каталог…" />
+              ) : (
+                <div className="shop-grid admin-pick">
+                  {paid.map((c) => {
+                    const on = editing.items?.includes(c.id) ?? false
+                    return (
+                      <button
+                        type="button"
+                        key={c.id}
+                        className={`shop-card ${on ? 'selected' : ''}`}
+                        aria-pressed={on}
+                        onClick={() => setEditing({ ...editing, items: on ? editing.items!.filter((x) => x !== c.id) : [...(editing.items ?? []), c.id] })}
+                      >
+                        <span className="shop-card-name">{c.name}</span>
+                        <span className="shop-card-price">{c.basePrice ?? c.price} ₽</span>
+                        {on && (
+                          <span className="admin-pick-check">
+                            <IconCheck size={13} />
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
             </div>
-            <div className="row admin-form-wide">
-              <button className="btn primary sm" type="submit" disabled={saving}>
-                Сохранить
-              </button>
+            <div className="admin-form-foot admin-form-wide">
+              <span className="muted small">
+                {!editing.name?.trim()
+                  ? 'Введите название'
+                  : !editing.items?.length
+                    ? 'Выберите хотя бы один предмет'
+                    : (editing.to ?? 0) <= (editing.from ?? 0)
+                      ? 'Конец должен быть позже начала'
+                      : ''}
+              </span>
+              <span className="spacer" />
               <button className="btn ghost sm" type="button" onClick={() => setEditing(null)}>
                 Отмена
+              </button>
+              <button className="btn primary sm" type="submit" disabled={saving || !canSave}>
+                {saving ? <span className="spinner xs dark" /> : <IconCheck size={15} />}
+                Сохранить
               </button>
             </div>
           </form>
         )}
+
+        {data.custom.length === 0 && !editing && <Empty icon={<IconPercent size={20} />} title="Своих акций пока нет" text="Нажмите «Новая акция», чтобы запустить скидку." />}
+        {data.custom.length > 0 && (
+          <div className="admin-list">
+            {data.custom.map((s) => (
+              <div key={s.id} className="admin-item">
+                <div className="admin-item-main">
+                  <div className="admin-item-title">
+                    <strong>{s.name}</strong>
+                    <span className="tag">−{s.discount}%</span>
+                    {s.active && <span className="tag strong">идёт</span>}
+                  </div>
+                  <div className="muted small">
+                    {date(s.from)} — {date(s.to)} · создал {s.by}
+                  </div>
+                  <ItemChips ids={s.items} name={itemName} />
+                </div>
+                <div className="admin-item-actions">
+                  <button className="btn ghost sm" disabled={saving || !!editing} onClick={() => setEditing(s)}>
+                    <IconPencil size={14} /> Изменить
+                  </button>
+                  <ConfirmButton question="Удалить акцию?" yes="Удалить" disabled={saving} onConfirm={() => void act('sales/delete', { id: s.id }, 'Акция удалена')}>
+                    <IconTrash size={14} /> Удалить
+                  </ConfirmButton>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="settings-block">
-        <h3>Праздники</h3>
-        <p className="muted small">Включаются сами каждый год. Можно отключить, если в этом году акция не нужна.</p>
-        {data.holidays.map((h) => (
-          <div key={h.id} className="admin-sale">
-            <div>
-              <strong>{h.name}</strong> · −{h.discount}% {h.active && !h.disabled && <span className="tag strong">идёт</span>}
-              <div className="muted small">
-                {md(h.from)} — {md(h.to)} · {h.items.map(itemName).join(', ')}
+        <PanelHead icon={<IconCrown size={18} />} title="Праздники" hint="Включаются сами каждый год. Можно отключить, если в этом году акция не нужна." />
+        {data.holidays.length === 0 ? (
+          <Empty icon={<IconCrown size={20} />} title="Праздничных акций нет" />
+        ) : (
+          <div className="admin-list">
+            {data.holidays.map((h) => (
+              <div key={h.id} className={`admin-item ${h.disabled ? 'off' : ''}`}>
+                <div className="admin-item-main">
+                  <div className="admin-item-title">
+                    <strong>{h.name}</strong>
+                    <span className="tag">−{h.discount}%</span>
+                    {h.active && !h.disabled && <span className="tag strong">идёт</span>}
+                    {h.disabled && <span className="tag">отключён</span>}
+                  </div>
+                  <div className="muted small">
+                    каждый год {md(h.from)} — {md(h.to)}
+                  </div>
+                  <ItemChips ids={h.items} name={itemName} />
+                </div>
+                <div className="admin-item-actions">
+                  <label className="switch" title={h.disabled ? 'Отключён' : 'Включён'}>
+                    <input
+                      type="checkbox"
+                      aria-label={`${h.name}: ${h.disabled ? 'отключён' : 'включён'}`}
+                      checked={!h.disabled}
+                      disabled={saving}
+                      onChange={(e) => void act('sales/holiday', { id: h.id, enabled: e.target.checked })}
+                    />
+                    <span />
+                  </label>
+                </div>
               </div>
-            </div>
-            <span className="spacer" />
-            <label className="switch" title={h.disabled ? 'Отключён' : 'Включён'}>
-              <input
-                type="checkbox"
-                checked={!h.disabled}
-                disabled={saving}
-                onChange={(e) => void act('sales/holiday', { id: h.id, enabled: e.target.checked })}
-              />
-              <span />
-            </label>
+            ))}
           </div>
-        ))}
+        )}
       </section>
     </>
   )
@@ -533,20 +745,23 @@ interface PlayerView {
   lastSeen?: number | null
   online?: boolean
   friends?: number
+  microsoft?: boolean
+  password?: boolean
+  aliases?: string[]
   owned: string[]
   payments: { id: string; item: string; sum: number; status: string; created: string }[]
 }
 
 const STATUS: Record<string, string> = { pending: 'ждёт оплаты', succeeded: 'оплачен', canceled: 'отменён' }
 
-function PlayersPanel({ accountId }: { accountId: string }) {
+function PlayersPanel({ accountId, open }: { accountId: string; open: { nick: string } | null }) {
   const toast = useStore((s) => s.toast)
   const catalog = useCatalog()
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(open?.nick ?? '')
   const [player, setPlayer] = useState<PlayerView | null>(null)
   const [busy, setBusy] = useState(false)
-  const itemName = (id: string) =>
-    id.startsWith('bundle_') ? `Набор (${id.slice(7)})` : (catalog.find((c) => c.id === id)?.name ?? id)
+  const [checking, setChecking] = useState<string | null>(null)
+  const itemName = (id: string) => (id.startsWith('bundle_') ? `Набор (${id.slice(7)})` : (catalog.find((c) => c.id === id)?.name ?? id))
 
   async function find(nick = query.trim()) {
     if (!nick) return
@@ -560,66 +775,200 @@ function PlayersPanel({ accountId }: { accountId: string }) {
     }
   }
 
+  // Пришли из поддержки — сразу открыть карточку
+  const opened = useRef<{ nick: string } | null>(null)
+  useEffect(() => {
+    if (!open || opened.current === open) return
+    opened.current = open
+    void find(open.nick)
+  })
+
   async function recheck(id: string) {
+    setChecking(id)
     try {
       const r = await api.adminCall<{ status: string }>(accountId, 'payment/recheck', { id })
       toast('info', `Счёт: ${STATUS[r.status] ?? r.status}`)
       await find(player?.nick)
     } catch (e) {
       toast('error', (e as Error).message)
+    } finally {
+      setChecking(null)
     }
   }
 
   return (
     <>
       <section className="settings-block">
-        <form
-          className="row"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void find()
-          }}
-        >
-          <input placeholder="Ник игрока" value={query} maxLength={16} onChange={(e) => setQuery(e.target.value)} aria-label="Ник игрока" />
-          <button className="btn primary sm" disabled={busy || !query.trim()}>
-            Найти
-          </button>
-        </form>
-        {player && !player.registered && <p className="muted">Такого аккаунта Hytpotchi нет.</p>}
+        <PanelHead icon={<IconUsers size={18} />} title="Найти игрока" hint="Профиль, статус и все счета аккаунта Hytpotchi." />
+        <NickSearch value={query} onChange={setQuery} onSubmit={() => void find()} busy={busy} />
+        {!player && !busy && <Empty icon={<IconSearch size={20} />} title="Введите ник" text="3–16 символов: латиница, цифры и _." />}
+        {player && !player.registered && <Empty icon={<IconUsers size={20} />} title="Игрок не найден" text="Такого аккаунта Hytpotchi нет." />}
         {player?.registered && (
           <>
+            <div className="admin-profile">
+              <Avatar nick={player.nick ?? '?'} />
+              <div>
+                <strong>{player.nick}</strong>
+                <div className="muted small">{player.online ? 'в сети' : player.lastSeen ? `был ${date(player.lastSeen)}` : 'не заходил'}</div>
+              </div>
+              {player.online && <span className="tag strong">в сети</span>}
+              {player.microsoft && (
+                <span className="tag strong">
+                  <IconCheck size={13} /> Лицензия привязана
+                </span>
+              )}
+            </div>
+            {!!player.aliases?.length && <div className="muted small">Прежние ники: {player.aliases.join(', ')}</div>}
+            {player.microsoft === false && player.nick && (
+              <NickConflict
+                key={player.nick}
+                accountId={accountId}
+                nick={player.nick}
+                // Раскрыт сразу, если пришли из обращения «ник занят»
+                expanded={open?.nick.toLowerCase() === player.nick.toLowerCase()}
+                onDone={(nick) => void find(nick)}
+              />
+            )}
             <div className="admin-tiles">
-              <Tile label="Ник" value={player.nick ?? ''} />
-              <Tile label="Статус" value={player.online ? 'в сети' : player.lastSeen ? `был ${date(player.lastSeen)}` : 'не заходил'} />
               <Tile label="Аккаунт создан" value={player.created ? date(player.created) : '—'} />
               <Tile label="Друзей" value={String(player.friends ?? 0)} />
+              <Tile label="Платных вещей" value={String(player.owned.length)} />
+              <Tile label="Счетов" value={String(player.payments.length)} />
             </div>
-            <h3>Счета</h3>
-            {player.payments.length === 0 && <p className="muted small">Покупок не было.</p>}
-            {player.payments.map((p) => (
-              <div key={p.id} className="admin-sale">
-                <div>
-                  <strong>{itemName(p.item)}</strong> · {rub(p.sum)} · {STATUS[p.status] ?? p.status}
-                  <div className="muted small">
-                    {date(Date.parse(p.created))} · номер {p.id}
-                  </div>
+            <div>
+              <div className="admin-subhead">Счета</div>
+              {player.payments.length === 0 ? (
+                <Empty icon={<IconPercent size={20} />} title="Покупок не было" />
+              ) : (
+                <div className="admin-list">
+                  {player.payments.map((p) => (
+                    <div key={p.id} className="admin-item">
+                      <div className="admin-item-main">
+                        <div className="admin-item-title">
+                          <strong>{itemName(p.item)}</strong>
+                          <span className={`admin-status ${p.status}`}>{STATUS[p.status] ?? p.status}</span>
+                        </div>
+                        <div className="muted small">
+                          {date(Date.parse(p.created))} · <span className="admin-mono">{p.id}</span>
+                        </div>
+                      </div>
+                      <strong className="admin-sum">{rub(p.sum)}</strong>
+                      {p.status === 'pending' && (
+                        <div className="admin-item-actions">
+                          <button className="btn ghost sm" disabled={checking !== null} onClick={() => void recheck(p.id)}>
+                            {checking === p.id && <span className="spinner xs" />}
+                            Проверить в LAVA
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
-                <span className="spacer" />
-                {p.status === 'pending' && (
-                  <button className="btn ghost sm" onClick={() => void recheck(p.id)}>
-                    Проверить в LAVA
-                  </button>
-                )}
-              </div>
-            ))}
+              )}
+            </div>
           </>
         )}
       </section>
       <section className="settings-block">
-        <h3>Выдать или забрать косметику</h3>
+        <PanelHead icon={<IconShirt size={18} />} title="Выдать или забрать косметику" hint="Платные предметы. Изменения сразу видны игроку." />
         <CosmeticsAdmin accountId={accountId} catalog={catalog} />
       </section>
     </>
+  )
+}
+
+/**
+ * Ник лицензии занят аккаунтом Hytpotchi. Админ решает:
+ * аккаунт его — привязать лицензию; ник чужой — переименовать аккаунт и освободить ник.
+ */
+function NickConflict({ accountId, nick, expanded, onDone }: { accountId: string; nick: string; expanded: boolean; onDone: (nick: string) => void }) {
+  const toast = useStore((s) => s.toast)
+  const [show, setShow] = useState(expanded)
+  const [to, setTo] = useState(`${nick}_old`.slice(0, 16))
+  const [busy, setBusy] = useState<'link' | 'rename' | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const validTo = /^[A-Za-z0-9_]{3,16}$/.test(to) && to.toLowerCase() !== nick.toLowerCase()
+
+  async function link() {
+    setBusy('link')
+    setError(null)
+    try {
+      await api.adminCall(accountId, 'player/link-microsoft', { nick })
+      toast('success', `Лицензия ${nick} привязана к аккаунту`)
+      onDone(nick)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function rename() {
+    setBusy('rename')
+    setError(null)
+    try {
+      const r = await api.adminCall<{ from: string; to: string }>(accountId, 'player/rename', { nick, to })
+      toast('success', `Аккаунт ${r.from} теперь ${r.to}. Ник ${r.from} свободен для лицензии`)
+      onDone(r.to)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  if (!show)
+    return (
+      <div className="admin-conflict-collapsed">
+        <span className="tag">лицензия не привязана</span>
+        <span className="muted small">Игрок с лицензией {nick} пишет, что ник занят?</span>
+        <span className="spacer" />
+        <button className="btn ghost sm" onClick={() => setShow(true)}>
+          Решить конфликт ника
+        </button>
+      </div>
+    )
+
+  return (
+    <div className="admin-conflict-box">
+      <div>
+        <div className="admin-subhead">Лицензия не привязана</div>
+        <p className="muted small">Если игрок с лицензией {nick} пишет, что ник занят, решите, чей это аккаунт Hytpotchi.</p>
+      </div>
+      <div className="admin-conflict-actions">
+        <div className="admin-conflict-option">
+          <strong>Аккаунт его</strong>
+          <span className="muted small">Лицензия {nick} привяжется к этому аккаунту — следующий вход лицензией попадёт в него.</span>
+          <span className="spacer" />
+          <button className="btn primary sm" disabled={busy !== null} onClick={() => void link()}>
+            {busy === 'link' ? <span className="spinner xs dark" /> : <IconCheck size={14} />}
+            Аккаунт его — привязать лицензию
+          </button>
+        </div>
+        <div className="admin-conflict-option">
+          <strong>Ник чужой</strong>
+          <span className="muted small">Аккаунт получит новый ник; скин, плащ, косметика и покупки переедут вместе с ним.</span>
+          <span className="admin-warn small">
+            У переименованного игрока сменится игровой UUID: на серверах без лицензии у него будет новый инвентарь, а входить придётся под ником {to || '…'}.
+          </span>
+          <label className="field">
+            <span>Новый ник для этого аккаунта</span>
+            <input value={to} maxLength={16} spellCheck={false} onChange={(e) => setTo(e.target.value.trim())} />
+          </label>
+          {!validTo && <span className="admin-bad small">3–16 символов: латиница, цифры и _; не совпадает со старым ником.</span>}
+          <ConfirmButton question={`${nick} → ${to}, UUID сменится. Точно?`} yes="Переименовать" disabled={busy !== null || !validTo} onConfirm={() => void rename()}>
+            {busy === 'rename' ? <span className="spinner xs" /> : <IconPencil size={14} />}
+            Ник чужой — переименовать аккаунт
+          </ConfirmButton>
+        </div>
+      </div>
+      {error && (
+        <div className="admin-conflict-error" role="alert">
+          <IconAlert size={15} />
+          <span>{error}</span>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -641,59 +990,75 @@ interface CrashRow {
 
 function CrashesPanel({ accountId }: { accountId: string }) {
   const toast = useStore((s) => s.toast)
-  const { data, busy, load } = useAdmin<{ crashes: CrashRow[] }>(accountId, 'crashes', { limit: 100 })
+  const { data, busy, error, load } = useAdmin<{ crashes: CrashRow[] }>(accountId, 'crashes', { limit: 100 })
   const [open, setOpen] = useState<{ id: string; log: string } | null>(null)
+  const [opening, setOpening] = useState<string | null>(null)
 
   async function show(id: string) {
     if (open?.id === id) return setOpen(null)
+    setOpening(id)
     try {
       const r = await api.adminCall<{ crash: CrashRow & { log: string } }>(accountId, 'crashes', { id })
       setOpen({ id, log: r.crash.log || '(лог пуст)' })
     } catch (e) {
       toast('error', (e as Error).message)
+    } finally {
+      setOpening(null)
     }
   }
 
   return (
     <section className="settings-block">
-      <div className="row">
-        <h3>Отчёты о вылетах</h3>
-        <span className="spacer" />
-        <button className="btn ghost sm" disabled={busy} onClick={() => void load()}>
-          Обновить
-        </button>
-      </div>
-      <p className="muted small">Игроки отправляют их кнопкой после вылета игры. Хранятся последние 300.</p>
-      {data?.crashes.length === 0 && <p className="muted">Отчётов пока нет.</p>}
-      {data?.crashes.map((c) => (
-        <div key={c.id} className="admin-crash">
-          <button className="admin-crash-head" onClick={() => void show(c.id)}>
-            <strong>{c.cause}</strong>
-            <span className="muted small">
-              {date(c.at)} · {c.nick ?? 'без аккаунта'} · {c.game} {c.loader} · «{c.instance}» · лаунчер {c.launcher}
-              {c.exitCode !== null && ` · код ${c.exitCode}`}
-            </span>
-            {c.comment && <span className="small">«{c.comment}»</span>}
-          </button>
-          {open?.id === c.id && (
-            <>
-              <div className="row">
-                <span className="spacer" />
-                <button
-                  className="btn ghost sm"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(open.log)
-                    toast('success', 'Лог скопирован')
-                  }}
-                >
-                  Скопировать лог
+      <PanelHead icon={<IconBug size={18} />} title="Отчёты о вылетах" hint="Игроки отправляют их кнопкой после вылета игры. Хранятся последние 300.">
+        <RefreshButton busy={busy} onClick={() => void load()} />
+      </PanelHead>
+      {!data && <Pending busy={busy} error={error} onRetry={() => void load()} />}
+      {data?.crashes.length === 0 && <Empty icon={<IconBug size={20} />} title="Отчётов пока нет" text="Хорошая новость: никто не жаловался на вылеты." />}
+      {data && data.crashes.length > 0 && (
+        <div className="admin-list">
+          {data.crashes.map((c) => {
+            const isOpen = open?.id === c.id
+            return (
+              <div key={c.id} className={`admin-crash ${isOpen ? 'open' : ''}`}>
+                <button className="admin-crash-head" aria-expanded={isOpen} onClick={() => void show(c.id)}>
+                  {opening === c.id ? <span className="spinner xs" /> : <IconChevronRight size={16} className="admin-crash-chevron" />}
+                  <span className="admin-item-main">
+                    <span className="admin-item-title">
+                      <strong>{c.cause}</strong>
+                      {c.exitCode !== null && <span className="tag">код {c.exitCode}</span>}
+                    </span>
+                    <span className="muted small">
+                      {c.nick ?? 'без аккаунта'} · {c.game} {c.loader} · «{c.instance}» · лаунчер {c.launcher}
+                    </span>
+                    {c.comment && <span className="admin-quote small">«{c.comment}»</span>}
+                  </span>
+                  <span className="muted small admin-crash-time">{date(c.at)}</span>
                 </button>
+                {isOpen && open && (
+                  <div className="admin-crash-body">
+                    <div className="row">
+                      <span className="muted small">
+                        {c.os} · {c.id}
+                      </span>
+                      <span className="spacer" />
+                      <button
+                        className="btn ghost sm"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(open.log)
+                          toast('success', 'Лог скопирован')
+                        }}
+                      >
+                        <IconCopy size={14} /> Скопировать лог
+                      </button>
+                    </div>
+                    <pre className="admin-log">{open.log}</pre>
+                  </div>
+                )}
               </div>
-              <pre className="admin-log">{open.log}</pre>
-            </>
-          )}
+            )
+          })}
         </div>
-      ))}
+      )}
     </section>
   )
 }
@@ -702,57 +1067,65 @@ function CrashesPanel({ accountId }: { accountId: string }) {
 
 function AdminsPanel({ accountId, owner }: { accountId: string; owner: boolean }) {
   const toast = useStore((s) => s.toast)
-  const { data, setData } = useAdmin<{ owners: string[]; admins: string[] }>(accountId, 'admins')
+  const { data, setData, busy, error, load } = useAdmin<{ owners: string[]; admins: string[] }>(accountId, 'admins')
   const [nick, setNick] = useState('')
+  const [saving, setSaving] = useState(false)
 
   async function change(body: Record<string, unknown>, done: string) {
+    setSaving(true)
     try {
       setData(await api.adminCall(accountId, 'admins', body))
       toast('success', done)
       setNick('')
     } catch (e) {
       toast('error', (e as Error).message)
+    } finally {
+      setSaving(false)
     }
   }
 
   return (
     <section className="settings-block">
-      <h3>Админы</h3>
-      <p className="muted small">
-        Админы видят эту вкладку: статистику, вылеты, скидки, игроков и объявление. Добавлять и убирать админов могут только владельцы — их
-        ники заданы на сервере (секрет ADMIN_NICKS).
-      </p>
-      {data?.owners.map((n) => (
-        <div key={n} className="admin-sale">
-          <strong>{n}</strong>
-          <span className="muted small">владелец</span>
+      <PanelHead
+        icon={<IconShield size={18} />}
+        title="Админы"
+        hint="Админы видят эту вкладку: статистику, вылеты, скидки, игроков и объявление. Добавлять и убирать админов могут только владельцы — их ники заданы на сервере (секрет ADMIN_NICKS)."
+      />
+      {!data && <Pending busy={busy} error={error} onRetry={() => void load()} />}
+      {data && (
+        <div className="admin-list">
+          {data.owners.map((n) => (
+            <div key={n} className="admin-item">
+              <Avatar nick={n} />
+              <strong className="admin-item-main">{n}</strong>
+              <span className="tag strong">
+                <IconCrown size={13} /> владелец
+              </span>
+            </div>
+          ))}
+          {data.admins.map((n) => (
+            <div key={n} className="admin-item">
+              <Avatar nick={n} />
+              <strong className="admin-item-main">{n}</strong>
+              <span className="tag">
+                <IconShield size={13} /> админ
+              </span>
+              {owner && (
+                <div className="admin-item-actions">
+                  <ConfirmButton question={`Убрать ${n} из админов?`} yes="Убрать" disabled={saving} onConfirm={() => void change({ remove: n }, `${n} больше не админ`)}>
+                    <IconX size={14} /> Убрать
+                  </ConfirmButton>
+                </div>
+              )}
+            </div>
+          ))}
+          {data.admins.length === 0 && <p className="muted small admin-list-note">Других админов пока нет.</p>}
         </div>
-      ))}
-      {data?.admins.map((n) => (
-        <div key={n} className="admin-sale">
-          <strong>{n}</strong>
-          <span className="muted small">админ</span>
-          <span className="spacer" />
-          {owner && (
-            <button className="btn ghost sm" onClick={() => void change({ remove: n }, `${n} больше не админ`)}>
-              Убрать
-            </button>
-          )}
-        </div>
-      ))}
-      {owner && (
-        <form
-          className="row"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (nick.trim()) void change({ add: nick.trim() }, `${nick.trim()} теперь админ`)
-          }}
-        >
-          <input placeholder="Ник игрока" value={nick} maxLength={16} onChange={(e) => setNick(e.target.value)} aria-label="Ник нового админа" />
-          <button className="btn primary sm" disabled={!nick.trim()}>
-            Сделать админом
-          </button>
-        </form>
+      )}
+      {owner ? (
+        <NickSearch value={nick} onChange={setNick} onSubmit={() => void change({ add: nick.trim() }, `${nick.trim()} теперь админ`)} busy={saving} label="Сделать админом" placeholder="Ник нового админа" />
+      ) : (
+        <p className="muted small">Добавлять и убирать админов может только владелец.</p>
       )}
     </section>
   )
@@ -764,6 +1137,8 @@ function AnnouncePanel({ accountId }: { accountId: string }) {
   const toast = useStore((s) => s.toast)
   const [text, setText] = useState('')
   const [current, setCurrent] = useState<{ text: string; at: number } | null>(null)
+  const [loaded, setLoaded] = useState(false)
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     api
@@ -773,9 +1148,11 @@ function AnnouncePanel({ accountId }: { accountId: string }) {
         setText(r.announcement?.text ?? '')
       })
       .catch(() => {})
+      .finally(() => setLoaded(true))
   }, [])
 
   async function save(value: string) {
+    setSaving(true)
     try {
       const r = await api.adminCall<{ announcement: { text: string; at: number } | null }>(accountId, 'announce', { text: value })
       setCurrent(r.announcement)
@@ -783,26 +1160,47 @@ function AnnouncePanel({ accountId }: { accountId: string }) {
       toast('success', r.announcement ? 'Объявление опубликовано' : 'Объявление убрано')
     } catch (e) {
       toast('error', (e as Error).message)
+    } finally {
+      setSaving(false)
     }
   }
 
+  const changed = text.trim() !== (current?.text ?? '')
+
   return (
     <section className="settings-block">
-      <h3>Объявление для всех игроков</h3>
-      <p className="muted small">Появится на главной у всех лаунчеров в течение пары минут. Например: «Сегодня в 20:00 обновление сервера».</p>
-      <textarea className="admin-textarea" maxLength={300} rows={3} value={text} onChange={(e) => setText(e.target.value)} />
-      <div className="row">
-        <span className="muted small">{text.length}/300</span>
-        <span className="spacer" />
-        {current && (
-          <button className="btn ghost sm" onClick={() => void save('')}>
-            Убрать
-          </button>
-        )}
-        <button className="btn primary sm" disabled={!text.trim() || text.trim() === current?.text} onClick={() => void save(text)}>
-          Опубликовать
-        </button>
-      </div>
+      <PanelHead icon={<IconMegaphone size={18} />} title="Объявление для всех игроков" hint="Появится на главной у всех лаунчеров в течение пары минут. Например: «Сегодня в 20:00 обновление сервера».">
+        {loaded && (current ? <span className="tag strong">опубликовано</span> : <span className="tag">не опубликовано</span>)}
+      </PanelHead>
+      {!loaded ? (
+        <Loading />
+      ) : (
+        <>
+          <label className="field admin-field-flat">
+            <span>Текст</span>
+            <textarea className="admin-textarea" maxLength={300} rows={3} value={text} placeholder="Что сказать игрокам?" onChange={(e) => setText(e.target.value)} />
+          </label>
+          <div>
+            <div className="admin-subhead">Так увидят игроки</div>
+            <div className={`announcement admin-preview ${text.trim() ? '' : 'empty'}`}>
+              <span>{text.trim() || 'Объявления не будет'}</span>
+            </div>
+          </div>
+          <div className="row">
+            <span className={`muted small ${text.length >= 280 ? 'admin-warn' : ''}`}>{text.length}/300</span>
+            <span className="spacer" />
+            {current && (
+              <ConfirmButton question="Убрать объявление у всех?" yes="Убрать" disabled={saving} onConfirm={() => void save('')}>
+                <IconTrash size={14} /> Убрать
+              </ConfirmButton>
+            )}
+            <button className="btn primary sm" disabled={saving || !text.trim() || !changed} onClick={() => void save(text)}>
+              {saving ? <span className="spinner xs dark" /> : <IconSend size={14} />}
+              {current ? 'Обновить' : 'Опубликовать'}
+            </button>
+          </div>
+        </>
+      )}
     </section>
   )
 }

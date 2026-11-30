@@ -88,10 +88,15 @@ public final class Cosmetics<T> {
 		}
 	}
 
-	/** Предмет: детали из кубов, а когда скачается 3D-модель — она */
+	/**
+	 * Предмет: детали из кубов, а если есть 3D-модель — только она. Пока модель скачивается
+	 * (waiting), предмет не рисуется, чтобы старые кубы не мелькали перед ней; кубы —
+	 * запасной вариант, если модель не загрузилась.
+	 */
 	private static final class Item<T> {
 		final List<Part<T>> cubes;
 		volatile List<Part<T>> meshes;
+		volatile boolean waiting;
 
 		Item(List<Part<T>> cubes) {
 			this.cubes = cubes;
@@ -99,7 +104,10 @@ public final class Cosmetics<T> {
 
 		List<Part<T>> parts() {
 			List<Part<T>> m = this.meshes;
-			return m != null ? m : this.cubes;
+			if (m != null) {
+				return m;
+			}
+			return this.waiting ? Collections.<Part<T>>emptyList() : this.cubes;
 		}
 	}
 
@@ -211,6 +219,7 @@ public final class Cosmetics<T> {
 						built.put(id, item);
 						if (json.has("meshes") && json.getAsJsonArray("meshes").size() > 0) {
 							JsonArray meshes = json.getAsJsonArray("meshes");
+							item.waiting = true;
 							this.pool.execute(() -> this.loadMeshes(id, item, meshes));
 						}
 					} catch (RuntimeException e) {
@@ -251,7 +260,7 @@ public final class Cosmetics<T> {
 
 	/**
 	 * Скачать 3D-модель предмета и её текстуры. Текстуры регистрируются в главном потоке игры,
-	 * после этого предмет рисуется моделью вместо кубов. Не вышло — так и остаются кубы.
+	 * после этого предмет рисуется моделью. Не вышло — рисуется кубами.
 	 */
 	private void loadMeshes(String id, Item<T> item, JsonArray meshes) {
 		try {
@@ -304,9 +313,12 @@ public final class Cosmetics<T> {
 					log("3D-модель " + id + " загружена");
 				} catch (Exception e) {
 					log("3D-модель " + id + " не загружена, рисую кубами: " + e);
+				} finally {
+					item.waiting = false;
 				}
 			});
 		} catch (Exception e) {
+			item.waiting = false;
 			log("3D-модель " + id + " не загружена, рисую кубами: " + e);
 		}
 	}

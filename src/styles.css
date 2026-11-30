@@ -1720,13 +1720,15 @@ input[type='range']::-webkit-slider-thumb {
 /* ============ Уведомления ============ */
 .toasts {
   position: fixed;
-  right: 18px;
-  bottom: 18px;
-  z-index: 60;
+  /* Левый верхний угол рабочей области (точное место считает Toasts.tsx по .main),
+     подальше от кнопки «Написать админу» справа внизу. */
+  left: 250px;
+  top: 52px;
+  z-index: 70;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: 420px;
+  max-width: min(420px, calc(100vw - 36px));
 }
 .toast {
   display: flex;
@@ -1742,7 +1744,7 @@ input[type='range']::-webkit-slider-thumb {
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.98);
+    transform: translateY(-10px) scale(0.98);
   }
 }
 .toast-icon {

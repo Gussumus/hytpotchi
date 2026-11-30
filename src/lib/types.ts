@@ -156,6 +156,8 @@ export interface Account {
   active: boolean
   skinUrl: string | null
   offlineSkin?: string | null
+  /** Microsoft: ник привязанного аккаунта Hytpotchi (друзья, косметика, поддержка) */
+  hytpotchi?: string | null
 }
 
 export interface DeviceCode {

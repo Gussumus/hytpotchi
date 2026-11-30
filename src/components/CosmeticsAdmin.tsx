@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { useStore } from '../store'
 import { api } from '../lib/ipc'
 import type { CosmeticDef } from '../lib/types'
+import { Avatar, ConfirmButton, Empty, NickSearch } from './AdminUi'
+import { IconCheck, IconPlus, IconShirt, IconTrash } from './Icons'
 
 /** Админка косметики: найти игрока по нику и выдать / забрать платные предметы */
 export function CosmeticsAdmin({ accountId, catalog }: { accountId: string; catalog: CosmeticDef[] }) {
@@ -28,66 +30,54 @@ export function CosmeticsAdmin({ accountId, catalog }: { accountId: string; cata
   }
 
   return (
-    <div className="admin-panel">
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault()
-          const n = query.trim()
-          if (n) void run([], [], n)
-        }}
-      >
-        <input
-          placeholder="Ник игрока"
-          value={query}
-          maxLength={16}
-          onChange={(e) => setQuery(e.target.value)}
-          aria-label="Ник игрока"
-        />
-        <button className="btn primary sm" type="submit" disabled={busy || !query.trim()}>
-          Найти
-        </button>
-      </form>
+    <>
+      <NickSearch value={query} onChange={setQuery} onSubmit={() => void run([], [], query.trim())} busy={busy && !nick} />
+
+      {!nick && <Empty icon={<IconShirt size={20} />} title="Найдите игрока" text="Покажем, какие платные предметы у него есть." />}
 
       {nick && (
         <>
-          <div className="row admin-head">
-            <strong>{nick}</strong>
-            <span className="muted small">
-              {owned.length} из {paid.length} платных
-            </span>
+          <div className="admin-profile">
+            <Avatar nick={nick} />
+            <div>
+              <strong>{nick}</strong>
+              <div className="muted small">
+                {owned.length} из {paid.length} платных · нажмите на предмет, чтобы выдать или забрать
+              </div>
+            </div>
             <span className="spacer" />
-            <button
-              className="btn ghost sm"
-              disabled={busy || owned.length === paid.length}
-              onClick={() => run(paid.map((c) => c.id))}
-            >
-              Выдать всё
+            <button className="btn ghost sm" disabled={busy || owned.length === paid.length} onClick={() => run(paid.map((c) => c.id))}>
+              <IconPlus size={14} /> Выдать всё
             </button>
-            <button className="btn ghost sm" disabled={busy || owned.length === 0} onClick={() => run([], owned)}>
-              Забрать всё
-            </button>
+            <ConfirmButton question={`Забрать всё у ${nick}?`} yes="Забрать" disabled={busy || owned.length === 0} onConfirm={() => void run([], owned)}>
+              <IconTrash size={14} /> Забрать всё
+            </ConfirmButton>
           </div>
-          <p className="muted small">Нажмите на предмет, чтобы выдать или забрать его</p>
-          <div className="shop-grid">
+          <div className="shop-grid admin-pick">
             {paid.map((c) => {
               const has = owned.includes(c.id)
               return (
                 <button
                   key={c.id}
-                  className={`shop-card ${has ? 'on' : ''}`}
+                  className={`shop-card ${has ? 'selected' : ''}`}
                   aria-pressed={has}
+                  title={has ? 'Забрать' : 'Выдать'}
                   disabled={busy}
                   onClick={() => (has ? run([], [c.id]) : run([c.id]))}
                 >
                   <span className="shop-card-name">{c.name}</span>
                   <span className={`shop-card-price ${has ? 'owned' : ''}`}>{has ? 'Выдано' : `${c.price} ₽`}</span>
+                  {has && (
+                    <span className="admin-pick-check">
+                      <IconCheck size={13} />
+                    </span>
+                  )}
                 </button>
               )
             })}
           </div>
         </>
       )}
-    </div>
+    </>
   )
 }

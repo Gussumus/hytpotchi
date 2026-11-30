@@ -28,6 +28,7 @@ export { TunnelRelay } from './tunnel.ts'
 import { handleYggdrasil, rememberUuid, type YggHub } from './yggdrasil.ts'
 import { CATALOG, CATALOG_VERSION, cleanSelection } from './cosmetics.ts'
 import { adminRole, currentSales, handleAdmin } from './admin-routes.ts'
+import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
 import { ShopError, createPayment, handleNotification, owned, paymentRecord, returnPage, setOwned, settle, shopEnabled } from './shop.ts'
 
@@ -204,6 +205,12 @@ export default {
         'public, max-age=60',
       )
     }
+
+    // Файлы 3D-моделей, загруженных из админки (встроенные отдаются из assets/, мимо Worker'а)
+    const modelFile = await serveModelFile(request, env, path)
+    if (modelFile) return modelFile
+    // Каталог косметики = встроенные предметы + загруженные админами
+    if (path.startsWith('/api/')) await syncCatalog(env)
 
     const adminRes = await handleAdmin(request, env, path)
     if (adminRes) return adminRes

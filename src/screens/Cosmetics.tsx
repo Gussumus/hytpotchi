@@ -31,7 +31,7 @@ export function Cosmetics() {
   const account = useStore(activeAccount)
   const toast = useStore((s) => s.toast)
   const setScreen = useStore((s) => s.setScreen)
-  const isHytpotchi = account?.kind === 'hytpotchi' || account?.kind === 'offline'
+  const isHytpotchi = account?.kind === 'hytpotchi' || account?.kind === 'offline' || !!account?.hytpotchi
 
   const [catalog, setCatalog] = useState<CosmeticDef[]>([])
   const [shopOpen, setShopOpen] = useState(false)
@@ -234,9 +234,11 @@ export function Cosmetics() {
           </div>
         </div>
         <div className="info-box">
-          Косметика — для аккаунтов Hytpotchi.{' '}
+          {account?.kind === 'microsoft'
+            ? 'Чтобы носить косметику, подключите Hytpotchi к лицензии.'
+            : 'Косметика — для аккаунтов Hytpotchi.'}{' '}
           <button className="btn ghost sm" onClick={() => setScreen('accounts')}>
-            Войти в аккаунт
+            {account?.kind === 'microsoft' ? 'Подключить' : 'Войти в аккаунт'}
           </button>
         </div>
       </div>

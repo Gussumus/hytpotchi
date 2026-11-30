@@ -139,15 +139,40 @@ pub async fn recover(http: &HttpClient, nick: &str, recovery: &str, password: &s
     Ok(serde_json::from_value(v)?)
 }
 
-/// Токен сеанса аккаунта Hytpotchi
+/// Токен сеанса аккаунта Hytpotchi (у лицензии — привязанного к ней аккаунта)
 pub async fn token(vault: &SecretsVault, account: &Account) -> Result<String> {
-    if account.kind != AccountKind::Hytpotchi {
+    if !account.has_hytpotchi() {
+        if account.kind == AccountKind::Microsoft {
+            bail!("Лицензия ещё не подключена к Hytpotchi — откройте «Аккаунты»");
+        }
         bail!("Это не аккаунт Hytpotchi");
     }
     vault
         .get_secret(&session_key(&account.id))
         .await
         .context("Сеанс не найден — войдите в аккаунт Hytpotchi заново")
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MicrosoftReply {
+    pub token: String,
+    pub user: ServerUser,
+    /// Аккаунт создан этим входом (ник из игры, без пароля)
+    #[serde(default)]
+    pub created: bool,
+}
+
+/// Вход лицензией: сервер проверяет токен Minecraft у Mojang и отдаёт аккаунт Hytpotchi
+/// (свой по UUID лицензии или новый с ником из игры). Ник занят чужим — ошибка с подсказкой.
+pub async fn microsoft_login(http: &HttpClient, mc_token: &str) -> Result<MicrosoftReply> {
+    let v = post(http, "/api/account/microsoft", None, json!({ "mcToken": mc_token })).await?;
+    Ok(serde_json::from_value(v)?)
+}
+
+/// Привязать лицензию к аккаунту Hytpotchi, в который вошли (`token`)
+pub async fn link_microsoft(http: &HttpClient, token: &str, mc_token: &str) -> Result<ServerUser> {
+    let v = post(http, "/api/account/link-microsoft", Some(token), json!({ "mcToken": mc_token })).await?;
+    Ok(serde_json::from_value(v["user"].clone())?)
 }
 
 pub async fn change_password(http: &HttpClient, token: &str, old: &str, new: &str) -> Result<()> {

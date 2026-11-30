@@ -157,7 +157,7 @@ export const useStore = create<State>((set, get) => ({
 
   checkAdmin: async () => {
     const acc = get().accounts.find((a) => a.active)
-    if (!acc || acc.kind === 'microsoft') {
+    if (!acc || (acc.kind === 'microsoft' && !acc.hytpotchi)) {
       set({ admin: null, screen: get().screen === 'admin' ? 'home' : get().screen })
       return
     }

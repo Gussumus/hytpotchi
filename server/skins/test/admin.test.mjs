@@ -261,6 +261,80 @@ assert.equal(r.body.thread.unreadPlayer, 0, 'игрок прочитал')
 for (let i = 0; i < 19; i++) await call('POST', '/api/support/send', { token: player, body: { text: `ещё ${i}` } })
 assert.equal((await call('POST', '/api/support/send', { token: player, body: { text: 'спам' } })).status, 429)
 
+// ---------- 3D-модели из админки ----------
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+// Треугольник: 3 вершины по 11 чисел (x y z, u v, nx ny nz, r g b)
+const tri = (size = 2) => ({
+  format: 1,
+  textures: ['tex0.png'],
+  groups: [{ texture: 0, v: [0, 0, 0, 0, 0, 0, 0, -1, 1, 1, 1, size, 0, 0, 1, 0, 0, 0, -1, 1, 1, 1, 0, -size, 0, 0, 1, 0, 0, -1, 1, 1, 1], i: [0, 1, 2] }],
+})
+const orb = (extra = {}) => ({
+  id: 'test_orb',
+  name: 'Тестовая сфера',
+  slot: 'float',
+  price: 0,
+  parts: [{ bone: 'head', pivot: [0, -12, 0], anim: 'spin', file: 'mesh.json' }],
+  files: { 'mesh.json': tri(), 'tex0.png': PNG },
+  ...extra,
+})
+const catalogItem = async (id) => (await call('GET', '/api/cosmetics/catalog')).body.items.find((c) => c.id === id)
+
+assert.equal((await call('POST', '/api/admin/models', { token: player, body: {} })).status, 403)
+assert.deepEqual((await call('POST', '/api/admin/models', { token: boss, body: {} })).body, { items: [] })
+// Проверка присланного
+assert.match((await call('POST', '/api/admin/models/save', { token: boss, body: orb({ id: 'Bad-Id' }) })).body.error, /id/)
+assert.match((await call('POST', '/api/admin/models/save', { token: boss, body: orb({ name: '' }) })).body.error, /название/)
+assert.match((await call('POST', '/api/admin/models/save', { token: boss, body: orb({ files: { 'mesh.json': tri(100), 'tex0.png': PNG } }) })).body.error, /слишком большая/)
+assert.match((await call('POST', '/api/admin/models/save', { token: boss, body: orb({ files: { 'mesh.json': tri() } }) })).body.error, /текстуры/)
+assert.match((await call('POST', '/api/admin/models/save', { token: boss, body: orb({ files: { 'mesh.json': tri(), 'tex0.png': 'aGVsbG8=' } }) })).body.error, /PNG/)
+// Новый предмет: в каталоге, файлы отдаются по пути из каталога
+r = await call('POST', '/api/admin/models/save', { token: boss, body: orb() })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+assert.equal(r.body.items[0].by, 'Boss')
+let item = await catalogItem('test_orb')
+assert.equal(item.name, 'Тестовая сфера')
+assert.equal(item.spot, 'above', 'место по слоту')
+assert.deepEqual(item.parts, [])
+assert.equal(item.meshes[0].mesh, 'cosmetics/u_test_orb/m1.json')
+assert.equal(item.meshes[0].anim, 'spin')
+let file = await worker.fetch(new Request('https://skins.test/cosmetics/u_test_orb/m1.json'), env)
+assert.equal(file.status, 200)
+assert.equal(file.headers.get('access-control-allow-origin'), '*')
+const mesh = await file.json()
+assert.deepEqual(mesh.textures, ['tex10.png'])
+assert.equal(mesh.triangles, 1)
+file = await worker.fetch(new Request('https://skins.test/cosmetics/u_test_orb/tex10.png'), env)
+assert.equal(file.headers.get('content-type'), 'image/png')
+assert.equal(new Uint8Array(await file.arrayBuffer())[1], 0x50)
+// Бесплатный — игрок может надеть
+assert.deepEqual((await call('PUT', '/api/cosmetics/Player', { token: player, body: { items: ['test_orb'] } })).body.items, ['test_orb'])
+// Новая загрузка: новые имена файлов, старые удалены
+await call('POST', '/api/admin/models/save', { token: boss, body: orb({ price: 59 }) })
+item = await catalogItem('test_orb')
+assert.equal(item.price, 59)
+assert.equal(item.meshes[0].mesh, 'cosmetics/u_test_orb/m2.json')
+assert.equal((await worker.fetch(new Request('https://skins.test/cosmetics/u_test_orb/m1.json'), env)).status, 404)
+assert.equal((await worker.fetch(new Request('https://skins.test/cosmetics/u_test_orb/tex20.png'), env)).status, 200)
+// Платный и не куплен — снять с игрока
+assert.deepEqual((await call('GET', '/api/cosmetics/Player')).body.items, [])
+// Своя модель для встроенного предмета: цена и модель меняются, удаление возвращает как было
+const crownBefore = await catalogItem('crown')
+await call('POST', '/api/admin/models/save', { token: boss, body: orb({ id: 'crown', name: '', slot: 'head', price: 149, spot: undefined }) })
+item = await catalogItem('crown')
+assert.equal(item.name, crownBefore.name)
+assert.equal(item.price, 149)
+assert.equal(item.spot, 'hat')
+assert.equal(item.meshes[0].mesh, 'cosmetics/u_crown/m1.json')
+assert.ok(item.parts.length > 0, 'кубы остаются старым клиентам')
+await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'crown' } })
+assert.deepEqual(await catalogItem('crown'), crownBefore)
+r = await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'test_orb' } })
+assert.deepEqual(r.body.items, [])
+assert.equal(await catalogItem('test_orb'), undefined)
+assert.equal((await worker.fetch(new Request('https://skins.test/cosmetics/u_test_orb/m2.json'), env)).status, 404)
+assert.equal((await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'test_orb' } })).status, 404)
+
 // Владелец убирает админа — доступ пропадает
 await call('POST', '/api/admin/admins', { token: boss, body: { remove: 'helper' } })
 assert.equal((await call('POST', '/api/admin/me', { token: helper, body: {} })).status, 403)

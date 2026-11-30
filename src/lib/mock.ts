@@ -75,6 +75,8 @@ let sharedEnabled = true
 let accounts: Account[] = [
   { id: 'acc-1', username: 'Hytpotchi', uuid: 'b50ad385829d3141a2167e7d7539ba7f', kind: 'hytpotchi', active: true, skinUrl: null },
   { id: 'acc-old', username: 'OldNick', uuid: '0f0f0f0f0f0f30008000000000000000', kind: 'offline', active: false, skinUrl: null },
+  // Лицензия без Hytpotchi: ник Notch занят — «Подключить» покажет конфликт, привязка к своему аккаунту сработает
+  { id: 'acc-ms', username: 'Notch', uuid: '069a79f444e94726a5befca90e38aaf5', kind: 'microsoft', active: false, skinUrl: null, hytpotchi: null },
 ]
 
 const hits: SearchHit[] = [
@@ -342,6 +344,21 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     }
     case 'hytpotchi_change_password':
       return r(undefined)
+    case 'hytpotchi_microsoft_connect':
+    case 'hytpotchi_microsoft_link':
+    case 'hytpotchi_microsoft_unlink': {
+      const acc = accounts.find((a) => a.id === args.accountId)
+      if (!acc) throw new Error('Аккаунт не найден')
+      if (cmd === 'hytpotchi_microsoft_connect' && acc.username === 'Notch') {
+        throw new Error(
+          'Ник Notch уже занят аккаунтом Hytpotchi. Если он ваш — привяжите лицензию к нему во вкладке «Аккаунты». Если нет — напишите админу.',
+        )
+      }
+      if (cmd === 'hytpotchi_microsoft_link' && String(args.password).length < 8) throw new Error('Неверный ник или пароль')
+      acc.hytpotchi =
+        cmd === 'hytpotchi_microsoft_unlink' ? null : cmd === 'hytpotchi_microsoft_link' ? String(args.nick) : acc.username
+      return r({ ...acc })
+    }
     case 'friends_join':
       return r('127.0.0.1:52811')
     case 'friends_sync_pack': {
@@ -673,6 +690,21 @@ const demoPeriod = (k: number) => ({
   registrations: 4 * k,
 })
 let demoCustomSales: Record<string, unknown>[] = []
+// Демо конфликта ника лицензии: у Notch есть лицензия, но ник занят чужим аккаунтом Hytpotchi
+const demoLicenses = new Set(['notch'])
+const demoLinked = new Set(['steve'])
+const demoTaken = new Set(['steve', 'hytpotchi', 'helper', 'notch'])
+const demoAliases = new Map<string, string[]>()
+const demoMsThread = () => ({
+  userId: 'ms-069a79f4-44e9-4726-a5be-fca90e38aaf5',
+  nick: 'Notch',
+  updated: Date.now() - 120_000,
+  unreadAdmin: 1,
+  unreadPlayer: 0,
+})
+const demoMsMessages: typeof demoSupport = [
+  { from: 'player', by: 'Notch', text: 'Вошёл с лицензией, а лаунчер пишет, что ник Notch уже занят. Это мой ник!', at: Date.now() - 120_000, crashId: null },
+]
 function demoAdmin(action: string, body: Record<string, unknown>) {
   switch (action) {
     case 'me':
@@ -686,9 +718,18 @@ function demoAdmin(action: string, body: Record<string, unknown>) {
         chart: Array.from({ length: 30 }, (_, i) => ({ day: day(i), sales: (i * 37) % 400, crashes: i % 4, registrations: i % 5 })),
       }
     case 'support':
-      return { threads: [{ userId: 'u2', nick: 'Steve', updated: Date.now() - 600_000, unreadAdmin: 1, unreadPlayer: 0, last: 'Игра вылетает при входе в мир' }] }
+      return {
+        threads: [
+          { ...demoMsThread(), last: demoMsMessages[demoMsMessages.length - 1].text },
+          { userId: 'u2', nick: 'Steve', updated: Date.now() - 600_000, unreadAdmin: 1, unreadPlayer: 0, last: 'Игра вылетает при входе в мир' },
+        ],
+      }
     case 'support/thread':
     case 'support/reply':
+      if (String(body.userId).startsWith('ms-')) {
+        if (action === 'support/reply') demoMsMessages.push({ from: 'admin', by: 'Hytpotchi', text: String(body.text), at: Date.now(), crashId: null })
+        return { thread: { ...demoMsThread(), unreadAdmin: 0, messages: demoMsMessages } }
+      }
       return {
         thread: {
           userId: 'u2',
@@ -711,8 +752,30 @@ function demoAdmin(action: string, body: Record<string, unknown>) {
       }
     case 'admins':
       return { owners: ['hytpotchi'], admins: ['helper'] }
+    case 'player/link-microsoft': {
+      const nick = String(body.nick).toLowerCase()
+      if (!demoLicenses.has(nick)) throw new Error(`Лицензии с ником ${body.nick} нет`)
+      demoLinked.add(nick)
+      return demoAdmin('player', { nick: body.nick })
+    }
+    case 'player/rename': {
+      const from = String(body.nick)
+      const to = String(body.to)
+      if (demoTaken.has(to.toLowerCase())) throw new Error(`Ник ${to} уже занят`)
+      demoTaken.delete(from.toLowerCase())
+      demoTaken.add(to.toLowerCase())
+      demoAliases.set(to.toLowerCase(), [from])
+      return { from, to }
+    }
     case 'player':
-      return { registered: true, nick: String(body.nick), created: Date.now() - 30 * 86_400_000, lastSeen: Date.now() - 3600_000, online: false, friends: 3, owned: ['crown'], payments: [{ id: 'b73840e4-f765', item: 'crown', sum: 79, status: 'succeeded', created: new Date().toISOString() }] }
+      if (!demoTaken.has(String(body.nick).toLowerCase())) return { registered: false, owned: [], payments: [] }
+      return {
+        registered: true,
+        nick: String(body.nick),
+        microsoft: demoLinked.has(String(body.nick).toLowerCase()),
+        password: true,
+        aliases: demoAliases.get(String(body.nick).toLowerCase()) ?? [],
+        created: Date.now() - 30 * 86_400_000, lastSeen: Date.now() - 3600_000, online: false, friends: 3, owned: ['crown'], payments: [{ id: 'b73840e4-f765', item: 'crown', sum: 79, status: 'succeeded', created: new Date().toISOString() }] }
     case 'announce':
       return { announcement: body.text ? { text: body.text, at: Date.now() } : null }
     case 'sales/save':

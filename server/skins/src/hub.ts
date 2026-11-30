@@ -9,6 +9,11 @@
  *   password {old, password}        [🔑] → {ok}   (остальные сеансы выходят)
  *   logout                          [🔑] → {ok}
  *   me                              [🔑] → {user}
+ *   microsoft {mcToken}                  → {token, user, created}   вход лицензией: сервер сам проверяет токен
+ *            Minecraft в minecraftservices и находит аккаунт по UUID лицензии или создаёт новый (ник = ник
+ *            в игре, без пароля). Ник занят чужим аккаунтом → 409 (решает админ).
+ *   link-microsoft {mcToken}        [🔑] → {user}   привязать лицензию к своему аккаунту Hytpotchi. Ник из игры
+ *            закрепляется за аккаунтом (если свободен). Автоаккаунт этой лицензии без пароля переезжает сюда.
  *
  * Друзья (POST /api/friends/<действие>, все с токеном 🔑):
  *   sync     {status, activity, host}    → {me, friends, requests, outgoing, invites}
@@ -58,6 +63,50 @@ export interface User {
   salt: string
   recoveryHash: string
   created: number
+  /** UUID привязанной лицензии Minecraft (без дефисов) */
+  ms?: string
+  /** Аккаунт создан входом через лицензию и пароля ещё нет */
+  msAuto?: boolean
+  /** Дополнительные ники, закреплённые за аккаунтом (ник лицензии, если он отличается) */
+  aliases?: string[]
+}
+
+/** Профиль Minecraft: UUID без дефисов и ник */
+export interface McProfile {
+  id: string
+  name: string
+}
+
+/** Проверка лицензии через Mojang; в тестах подменяется */
+export interface Mojang {
+  /** Профиль по токену Minecraft; null — токен недействителен или игры нет */
+  profile(mcToken: string): Promise<McProfile | null>
+  /** Профиль лицензии по нику; null — такого нет */
+  byName(nick: string): Promise<McProfile | null>
+}
+
+export const realMojang: Mojang = {
+  async profile(mcToken) {
+    const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
+      headers: { authorization: `Bearer ${mcToken}` },
+    })
+    if (res.status === 401 || res.status === 403 || res.status === 404) return null
+    if (!res.ok) throw new HttpError(502, 'Сервис Minecraft недоступен — попробуйте позже')
+    return cleanProfile(await res.json())
+  },
+  async byName(nick) {
+    const res = await fetch(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(nick)}`)
+    if (res.status === 204 || res.status === 404) return null
+    if (!res.ok) throw new HttpError(502, 'Сервис Mojang недоступен — попробуйте позже')
+    return cleanProfile(await res.json())
+  },
+}
+
+function cleanProfile(raw: unknown): McProfile | null {
+  const p = raw as { id?: unknown; name?: unknown } | null
+  const id = String(p?.id ?? '').replace(/-/g, '').toLowerCase()
+  const name = String(p?.name ?? '')
+  return /^[0-9a-f]{32}$/.test(id) && NICK_RE.test(name) ? { id, name } : null
 }
 
 export type Status = 'online' | 'busy' | 'invisible'
@@ -277,6 +326,8 @@ export class Hub {
   private via: RelayVia | null
   /** Поиск модов на CurseForge (ключ API на сервере); null — не настроен */
   private curseforge: ((fingerprints: number[]) => Promise<CfMatch[]>) | null
+  /** Проверка лицензий Minecraft */
+  private mojang: Mojang
   /** Админка: админы, объявление, вылеты, статистика */
   admin: AdminStore
 
@@ -286,12 +337,14 @@ export class Hub {
     now: () => number = Date.now,
     via: RelayVia | null = null,
     curseforge: ((fingerprints: number[]) => Promise<CfMatch[]>) | null = null,
+    mojang: Mojang = realMojang,
   ) {
     this.storage = storage
     this.tunnels = tunnels
     this.now = now
     this.via = via
     this.curseforge = curseforge
+    this.mojang = mojang
     this.admin = new AdminStore(storage, now)
   }
 
@@ -325,7 +378,54 @@ export class Hub {
       lastSeen: p?.lastSeen ?? null,
       online: !!p && this.now() - p.lastSeen < ONLINE_MS,
       friends: (await this.list<string>(`f:${user.id}`)).length,
+      microsoft: !!user.ms,
+      password: !!user.passHash,
+      aliases: user.aliases ?? [],
     }
+  }
+
+  /**
+   * Админ: отдать аккаунт с ником `nick` лицензии с тем же ником (игрок доказал админу, что аккаунт его).
+   * Следующий вход этой лицензией попадёт в этот аккаунт.
+   */
+  private async adminLinkMicrosoft(nick: string) {
+    const user = await this.userByNick(nick)
+    if (!user) throw new HttpError(404, 'Такого игрока нет в Hytpotchi')
+    const profile = await this.mojang.byName(nick)
+    if (!profile) throw new HttpError(404, `Лицензии с ником ${nick} нет`)
+    await this.attachMicrosoft(user, profile)
+    return await this.playerInfo(nick)
+  }
+
+  /**
+   * Админ: переименовать аккаунт (ник чужой — освободить его для лицензии).
+   * Данные под ником в KV (скин, плащ, косметика, покупки) переносит воркер.
+   */
+  private async adminRename(nick: string, to: string) {
+    const user = await this.userByNick(nick)
+    if (!user || user.nick.toLowerCase() !== nick.toLowerCase()) throw new HttpError(404, 'Такого игрока нет в Hytpotchi')
+    const toKey = `nick:${to.toLowerCase()}`
+    const taken = await this.storage.get<string>(toKey)
+    if (taken && taken !== user.id) throw new HttpError(409, `Ник ${to} уже занят`)
+    await this.storage.put(toKey, user.id)
+    if (nick.toLowerCase() !== to.toLowerCase()) await this.storage.delete(`nick:${nick.toLowerCase()}`)
+    user.nick = to
+    user.aliases = (user.aliases ?? []).filter((a) => a.toLowerCase() !== to.toLowerCase())
+    await this.storage.put(`acc:${user.id}`, user)
+    return { from: nick, to: user.nick }
+  }
+
+  /**
+   * Кто пишет в поддержку: аккаунт Hytpotchi по токену, а без него — лицензия по токену Minecraft
+   * (ник лицензии занят, аккаунта Hytpotchi нет — иначе ему не к кому обратиться).
+   */
+  private async supportUser(token: string | null, body: Record<string, unknown>): Promise<{ id: string; nick: string }> {
+    if (token || !body.mcToken) return (await this.auth(token)).user
+    const profile = await this.verifiedProfile(body)
+    const id = await this.storage.get<string>(`ms:${profile.id}`)
+    const linked = id ? await this.user(id) : undefined
+    if (linked) return linked
+    return { id: `ms-${profile.id}`, nick: profile.name }
   }
 
   /** Внутренние запросы воркера для админки: /internal/admin/<действие> */
@@ -337,7 +437,7 @@ export class Hub {
         return { admins: await this.admin.setAdmins(Array.isArray(body.admins) ? body.admins : []) }
       case 'support/status': {
         // Игрок: сколько админов в сети и его переписка (прочитанная)
-        const { user: me } = await this.auth(token)
+        const me = await this.supportUser(token, body)
         let online = 0
         for (const nick of Array.isArray(body.admins) ? body.admins.map(String) : []) {
           const u = await this.userByNick(nick).catch(() => undefined)
@@ -347,7 +447,7 @@ export class Hub {
         return { adminsOnline: online, thread: await this.admin.markRead(me.id, 'player') }
       }
       case 'support/send': {
-        const { user: me } = await this.auth(token)
+        const me = await this.supportUser(token, body)
         const text = String(body.text ?? '').trim().slice(0, MAX_MESSAGE)
         if (!text) throw new HttpError(400, 'Напишите сообщение')
         const crashId = typeof body.crashId === 'string' && /^[0-9a-z]{6,24}$/.test(body.crashId) ? body.crashId : null
@@ -404,6 +504,10 @@ export class Hub {
         return { players: await this.playerStats(), days: await this.admin.days(30) }
       case 'player':
         return await this.playerInfo(cleanNick(body.nick))
+      case 'player/link-microsoft':
+        return await this.adminLinkMicrosoft(cleanNick(body.nick))
+      case 'player/rename':
+        return await this.adminRename(cleanNick(body.nick), cleanNick(body.to))
       default:
         throw new HttpError(404, 'Нет такого действия')
     }
@@ -436,7 +540,7 @@ export class Hub {
     return this.presence.get(id) ?? (await this.storage.get<Presence>(`p:${id}`)) ?? null
   }
   private publicUser(u: User) {
-    return { id: u.id, nick: u.nick }
+    return { id: u.id, nick: u.nick, microsoft: !!u.ms, password: !!u.passHash }
   }
 
   // ---------- Сеансы ----------
@@ -521,8 +625,9 @@ export class Hub {
     const lock = await this.checkLock(nick, ip)
     const user = await this.userByNick(nick)
     // Хешируем даже для несуществующего ника — время ответа не выдаёт, есть ли аккаунт
-    const hash = await hashPassword(password, user?.salt ?? '00'.repeat(16))
-    if (!user || !sameHex(hash, user.passHash)) {
+    // У аккаунта лицензии без пароля соли нет — хешируем с пустышкой, вход паролем не пройдёт
+    const hash = await hashPassword(password, user?.salt || '00'.repeat(16))
+    if (!user || !user.passHash || !sameHex(hash, user.passHash)) {
       await this.failed(nick, ip, lock)
       throw new HttpError(401, 'Неверный ник или пароль')
     }
@@ -551,11 +656,15 @@ export class Hub {
   }
 
   async changePassword(me: User, tokenHash: string, body: Record<string, unknown>) {
-    const old = await hashPassword(String(body.old ?? ''), me.salt)
-    if (!sameHex(old, me.passHash)) throw new HttpError(403, 'Текущий пароль неверный')
+    // У аккаунта, созданного входом через лицензию, пароля ещё нет — задаём без старого
+    if (me.passHash) {
+      const old = await hashPassword(String(body.old ?? ''), me.salt)
+      if (!sameHex(old, me.passHash)) throw new HttpError(403, 'Текущий пароль неверный')
+    }
     const password = cleanPassword(body.password)
     me.salt = randomHex(16)
     me.passHash = await hashPassword(password, me.salt)
+    me.msAuto = false
     await this.storage.put(`acc:${me.id}`, me)
     await this.revokeSessions(me.id, tokenHash)
     return { ok: true }
@@ -569,6 +678,98 @@ export class Hub {
       sessions.filter((h) => h !== tokenHash),
     )
     return { ok: true }
+  }
+
+  // ---------- Лицензия Minecraft (Microsoft) ----------
+
+  /** Токен Minecraft из запроса → проверенный у Mojang профиль. Самому токену не верим. */
+  private async verifiedProfile(body: Record<string, unknown>): Promise<McProfile> {
+    const mcToken = String(body.mcToken ?? '').trim()
+    if (mcToken.length < 20 || mcToken.length > 4096) throw new HttpError(400, 'Нет токена Minecraft')
+    const profile = await this.mojang.profile(mcToken)
+    if (!profile) throw new HttpError(401, 'Лицензия не подтвердилась — войдите в Microsoft заново')
+    return profile
+  }
+
+  /** Закрепить ник за аккаунтом, если он свободен (ник лицензии, отличный от ника аккаунта) */
+  private async reserveAlias(user: User, nick: string) {
+    const key = `nick:${nick.toLowerCase()}`
+    if (nick.toLowerCase() === user.nick.toLowerCase()) return
+    const owner = await this.storage.get<string>(key)
+    if (owner && owner !== user.id) return
+    if (!owner) await this.storage.put(key, user.id)
+    const aliases = user.aliases ?? []
+    if (!aliases.some((a) => a.toLowerCase() === nick.toLowerCase())) user.aliases = [...aliases, nick]
+  }
+
+  /**
+   * Привязать лицензию к аккаунту. Если она уже у автоаккаунта без пароля — он переезжает сюда:
+   * его ники закрепляются за этим аккаунтом, сеансы выходят, сам он удаляется.
+   */
+  private async attachMicrosoft(user: User, profile: McProfile) {
+    if (user.ms && user.ms !== profile.id) throw new HttpError(409, 'К этому аккаунту уже привязана другая лицензия')
+    const ownerId = await this.storage.get<string>(`ms:${profile.id}`)
+    if (ownerId && ownerId !== user.id) {
+      const old = await this.user(ownerId)
+      if (old && (old.passHash || !old.msAuto)) {
+        throw new HttpError(409, `Эта лицензия уже привязана к аккаунту Hytpotchi ${old.nick} — напишите админу`)
+      }
+      if (old) {
+        await this.revokeSessions(old.id)
+        for (const n of [old.nick, ...(old.aliases ?? [])]) await this.storage.put(`nick:${n.toLowerCase()}`, user.id)
+        user.aliases = [...(user.aliases ?? []), old.nick, ...(old.aliases ?? [])].filter(
+          (n) => n.toLowerCase() !== user.nick.toLowerCase(),
+        )
+        await this.storage.delete(`acc:${old.id}`)
+      }
+    }
+    user.ms = profile.id
+    await this.reserveAlias(user, profile.name)
+    await this.storage.put(`ms:${profile.id}`, user.id)
+    await this.storage.put(`acc:${user.id}`, user)
+  }
+
+  /** Вход лицензией: свой аккаунт по UUID или новый с ником из игры */
+  async microsoftLogin(body: Record<string, unknown>) {
+    const profile = await this.verifiedProfile(body)
+    const id = await this.storage.get<string>(`ms:${profile.id}`)
+    const linked = id ? await this.user(id) : undefined
+    if (linked) {
+      // Ник в игре сменили — закрепляем и новый
+      await this.reserveAlias(linked, profile.name)
+      await this.storage.put(`acc:${linked.id}`, linked)
+      return { token: await this.newSession(linked.id), user: this.publicUser(linked), created: false }
+    }
+    const nickKey = `nick:${profile.name.toLowerCase()}`
+    if (await this.storage.get(nickKey)) {
+      throw new HttpError(
+        409,
+        `Ник ${profile.name} уже занят аккаунтом Hytpotchi. Если он ваш — привяжите лицензию к нему во вкладке «Аккаунты». Если нет — напишите админу.`,
+      )
+    }
+    const user: User = {
+      id: randomHex(8),
+      nick: profile.name,
+      salt: '',
+      passHash: '',
+      recoveryHash: '',
+      created: this.now(),
+      ms: profile.id,
+      msAuto: true,
+    }
+    if (await this.storage.get(nickKey)) throw new HttpError(409, 'Этот ник уже занят')
+    await this.storage.put(nickKey, user.id)
+    await this.storage.put(`acc:${user.id}`, user)
+    await this.storage.put(`ms:${profile.id}`, user.id)
+    await this.admin.registration()
+    return { token: await this.newSession(user.id), user: this.publicUser(user), created: true }
+  }
+
+  /** Привязать лицензию к своему аккаунту Hytpotchi */
+  async linkMicrosoft(me: User, body: Record<string, unknown>) {
+    const profile = await this.verifiedProfile(body)
+    await this.attachMicrosoft(me, profile)
+    return { user: this.publicUser(me) }
   }
 
   /** Для воркера: чей это токен (проверка владельца ника при загрузке скина) */
@@ -927,6 +1128,8 @@ export class Hub {
           return json(await this.login(body, ip))
         case '/api/account/recover':
           return json(await this.recover(body, ip))
+        case '/api/account/microsoft':
+          return json(await this.microsoftLogin(body))
         case '/internal/whoami':
           return json(await this.whoami(token))
         case '/internal/nick':
@@ -954,6 +1157,8 @@ export class Hub {
           return json(await this.changePassword(me, tokenHash, body))
         case '/api/account/logout':
           return json(await this.logout(me, tokenHash))
+        case '/api/account/link-microsoft':
+          return json(await this.linkMicrosoft(me, body))
         case '/api/friends/sync':
           return json(await this.sync(me, body))
         case '/api/friends/offline':

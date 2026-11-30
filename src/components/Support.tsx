@@ -67,7 +67,8 @@ export function Support() {
   const [text, setText] = useState('')
   const [attach, setAttach] = useState(true)
   const [busy, setBusy] = useState(false)
-  const accountId = account && account.kind !== 'microsoft' ? account.id : null
+  // Лицензия без аккаунта Hytpotchi тоже может написать (сервер проверит её по токену Minecraft)
+  const accountId = account ? account.id : null
 
   // Последняя сборка, которая вылетела, — её отчёт можно приложить
   const crashedId = Object.keys(crashes).find((id) => crashes[id])

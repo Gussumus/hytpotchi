@@ -30,6 +30,33 @@ pub async fn store_login(
         .await
 }
 
+/// Действующий токен Minecraft аккаунта Microsoft; обновляется, если скоро истечёт
+pub async fn mc_token(http: &HttpClient, vault: &SecretsVault, store: &AccountStore, account: &Account) -> Result<String> {
+    if account.kind != AccountKind::Microsoft {
+        bail!("Это не аккаунт Microsoft");
+    }
+    let id = AccountId(account.id.clone());
+    let bundle = vault
+        .get_token(&id)
+        .await?
+        .context("Нет сохранённого входа — войдите в аккаунт снова")?;
+
+    if bundle.mc_expires_at - chrono::Utc::now().timestamp() > 300 {
+        return Ok(bundle.mc_access_token.clone());
+    }
+    let auth = MicrosoftAuth::new(http.clone())?;
+    let ms = auth.refresh(&bundle.ms_refresh_token).await?;
+    let login = auth.login(ms, Some(&bundle.ms_refresh_token)).await?;
+    store_login(vault, &account.id, &login).await?;
+    // Ник мог смениться
+    if login.profile.name != account.username {
+        let mut updated = account.clone();
+        updated.username = login.profile.name.clone();
+        let _ = store.upsert(updated);
+    }
+    Ok(login.mc_access_token)
+}
+
 /// Сессия для запуска игры; токен Minecraft обновляется, если скоро истечёт
 pub async fn game_session(
     http: &HttpClient,
@@ -52,25 +79,7 @@ pub async fn game_session(
         });
     }
 
-    let id = AccountId(account.id.clone());
-    let bundle = vault
-        .get_token(&id)
-        .await?
-        .context("Нет сохранённого входа — войдите в аккаунт снова")?;
-
-    let token = if bundle.mc_expires_at - chrono::Utc::now().timestamp() > 300 {
-        bundle.mc_access_token.clone()
-    } else {
-        let auth = MicrosoftAuth::new(http.clone())?;
-        let ms = auth.refresh(&bundle.ms_refresh_token).await?;
-        let login = auth.login(ms, Some(&bundle.ms_refresh_token)).await?;
-        store_login(vault, &account.id, &login).await?;
-        // Ник мог смениться
-        let mut updated = account.clone();
-        updated.username = login.profile.name.clone();
-        let _ = store.upsert(updated);
-        login.mc_access_token
-    };
+    let token = mc_token(http, vault, store, account).await?;
 
     Ok(GameAccount {
         uuid: account.uuid.clone(),

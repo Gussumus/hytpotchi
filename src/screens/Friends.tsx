@@ -58,6 +58,7 @@ export function Friends() {
   const setFriends = useStore((s) => s.setFriends)
   const setScreen = useStore((s) => s.setScreen)
   const setModal = useStore((s) => s.setModal)
+  const licensed = useStore((s) => s.accounts.find((a) => a.active)?.kind === 'microsoft')
   const toast = useStore((s) => s.toast)
   const joinWorld = useStore((s) => s.joinWorld)
   const [nick, setNick] = useState('')
@@ -111,6 +112,17 @@ export function Friends() {
               </p>
               <button className="btn primary" onClick={() => setScreen('settings')}>
                 Открыть настройки
+              </button>
+            </>
+          ) : !state.account && licensed ? (
+            <>
+              <h3>Подключите Hytpotchi к лицензии</h3>
+              <p className="muted">
+                Друзья работают от аккаунта Hytpotchi. Для лицензии он создаётся в один клик — с ником из игры, без
+                пароля. Или привяжите лицензию к своему аккаунту Hytpotchi.
+              </p>
+              <button className="btn primary" onClick={() => setScreen('accounts')}>
+                Открыть «Аккаунты»
               </button>
             </>
           ) : !state.account ? (

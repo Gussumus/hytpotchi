@@ -33,6 +33,15 @@ server/skins/.dev.vars
 # Исходные 3D-модели в репозиторий не кладём
 tools/cosmetics-import/models/
 
+# В репозиторий — только то, что нужно пользователям лаунчера.
+# Сайт, юр. страницы, тестовые страницы оплаты, внутренние доки и архивы не выкладываем.
+site/
+docs/
+SPEC.md
+privacy.html
+payment-test.html
+*.rar
+
 # wrangler files
 .wrangler
 .dev.vars*

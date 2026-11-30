@@ -42,6 +42,24 @@ pub struct Account {
     /// Офлайн: classic | slim
     #[serde(default)]
     pub offline_variant: Option<String>,
+    /// Microsoft: ник привязанного аккаунта Hytpotchi (его токен — в хранилище, как у аккаунта Hytpotchi)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hytpotchi: Option<String>,
+}
+
+impl Account {
+    /// Есть ли у аккаунта сеанс Hytpotchi: свой аккаунт Hytpotchi или лицензия с привязкой
+    pub fn has_hytpotchi(&self) -> bool {
+        self.kind == AccountKind::Hytpotchi || (self.kind == AccountKind::Microsoft && self.hytpotchi.is_some())
+    }
+
+    /// Ник на сервере Hytpotchi (косметика, покупки, друзья): у лицензии — ник привязанного аккаунта
+    pub fn hytpotchi_nick(&self) -> &str {
+        match (&self.kind, &self.hytpotchi) {
+            (AccountKind::Microsoft, Some(nick)) => nick,
+            _ => &self.username,
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -105,6 +123,10 @@ impl AccountStore {
                 account.offline_skin = existing.offline_skin.clone();
                 account.offline_variant = existing.offline_variant.clone();
             }
+            // Повторный вход Microsoft не должен терять привязку Hytpotchi
+            if account.hytpotchi.is_none() {
+                account.hytpotchi = existing.hytpotchi.clone();
+            }
             *existing = account.clone();
         } else {
             d.accounts.push(account.clone());
@@ -137,6 +159,16 @@ impl AccountStore {
                 account.offline_variant = None;
             }
         }
+        let updated = account.clone();
+        self.persist(&d)?;
+        Ok(updated)
+    }
+
+    /// Привязать (`Some(ник)`) или отвязать аккаунт Hytpotchi у аккаунта Microsoft
+    pub fn set_hytpotchi(&self, id: &str, nick: Option<String>) -> Result<Account> {
+        let mut d = self.data.write();
+        let account = d.accounts.iter_mut().find(|a| a.id == id).context("Аккаунт не найден")?;
+        account.hytpotchi = nick;
         let updated = account.clone();
         self.persist(&d)?;
         Ok(updated)
@@ -179,6 +211,7 @@ pub fn new_account(username: &str, uuid: &str, kind: AccountKind, skin: Option<S
         skin_url: skin,
         offline_skin: None,
         offline_variant: None,
+        hytpotchi: None,
     }
 }
 

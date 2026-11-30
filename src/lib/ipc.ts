@@ -115,6 +115,12 @@ export const api = {
     call<HytpotchiAuth>('hytpotchi_recover', { nick, recovery, password }),
   hytChangePassword: (accountId: string, old: string, password: string) =>
     call<void>('hytpotchi_change_password', { accountId, old, password }),
+  /** Лицензия: подключить Hytpotchi автоматически (аккаунт с ником из игры) */
+  hytMsConnect: (accountId: string) => call<Account>('hytpotchi_microsoft_connect', { accountId }),
+  /** Лицензия: привязать к своему аккаунту Hytpotchi */
+  hytMsLink: (accountId: string, nick: string, password: string) =>
+    call<Account>('hytpotchi_microsoft_link', { accountId, nick, password }),
+  hytMsUnlink: (accountId: string) => call<Account>('hytpotchi_microsoft_unlink', { accountId }),
   accountList: () => call<Account[]>('account_list'),
   accountRemove: (accountId: string) => call<void>('account_remove', { accountId }),
   accountSetActive: (accountId: string) => call<void>('account_set_active', { accountId }),

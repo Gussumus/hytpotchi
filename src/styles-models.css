@@ -1,0 +1,84 @@
+/* Админка → «3D-модели» (ModelsAdmin.tsx) */
+.models-preview {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.models-stage {
+  position: relative;
+  border-radius: 12px;
+  background: radial-gradient(circle at 50% 35%, rgba(var(--mint-rgb), 0.12), transparent 70%), rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.models-stage-busy,
+.models-stage-hint {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+  pointer-events: none;
+}
+.models-file {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.models-file-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.models-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.models-presets .btn.on {
+  background: rgba(var(--mint-rgb), 0.16);
+  border-color: rgba(var(--mint-rgb), 0.5);
+}
+.models-row {
+  display: flex;
+  gap: 6px;
+}
+.models-row > * {
+  flex: 1;
+  min-width: 0;
+}
+.models-nodes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 4px 12px;
+  max-height: 180px;
+  overflow: auto;
+}
+.models-node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  min-width: 0;
+}
+.models-node span:first-of-type {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .models-preview {
+    grid-template-columns: 1fr;
+  }
+}

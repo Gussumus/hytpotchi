@@ -49,6 +49,9 @@ public final class CosmeticsLayer extends RenderLayer<AvatarRenderState, PlayerM
 				}
 				continue;
 			}
+			if (item.waiting) {
+				continue; // 3D-модель ещё скачивается — старые кубы не показываем
+			}
 			for (CosmeticModel.Part part : item.cubes) {
 				collector.submitModel(part.model(), state, poseStack, RenderTypes.entityCutout(WHITE), lightCoords, overlay,
 					part.color(), null, state.outlineColor);

@@ -2,6 +2,14 @@ import type { ComponentType } from 'react'
 import {
   Archive,
   ArrowRight,
+  BadgePercent,
+  Bug,
+  ChartColumn,
+  ChevronRight,
+  Inbox,
+  Megaphone,
+  MessageSquareText,
+  Pencil,
   Check,
   ChevronDown,
   CircleUserRound,
@@ -98,6 +106,14 @@ export const IconRefresh = icon(RefreshCw)
 export const IconUsers = icon(Users)
 export const IconUserPlus = icon(UserPlus)
 export const IconSend = icon(Send)
+export const IconChart = icon(ChartColumn)
+export const IconPercent = icon(BadgePercent)
+export const IconBug = icon(Bug)
+export const IconMessage = icon(MessageSquareText)
+export const IconMegaphone = icon(Megaphone)
+export const IconInbox = icon(Inbox)
+export const IconChevronRight = icon(ChevronRight)
+export const IconPencil = icon(Pencil)
 
 /** Логотип Microsoft (для кнопки входа) */
 export const IconMicrosoft = ({ size = 18 }: { size?: number }) => (

@@ -255,7 +255,7 @@ pub async fn cosmetics_get(
     store: State<'_, AccountStore>,
     account_id: String,
 ) -> CmdResult<CosmeticsState> {
-    let account = offline_account(&store, &account_id).ok_or("Косметика — только для аккаунтов Hytpotchi")?;
+    let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
     let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
     crate::engine::skins::cosmetics::selection(&http, &server, &account.username).await.map_err(err)
 }
@@ -269,7 +269,7 @@ pub async fn cosmetics_set(
     account_id: String,
     items: Vec<String>,
 ) -> CmdResult<CosmeticsState> {
-    let account = offline_account(&store, &account_id).ok_or("Косметика — только для аккаунтов Hytpotchi")?;
+    let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
     let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
     crate::engine::skins::cosmetics::set_selection(&http, &vault, &server, &account, &items).await.map_err(err)
 }
@@ -286,7 +286,7 @@ pub async fn shop_buy(
     item: String,
 ) -> CmdResult<serde_json::Value> {
     use tauri_plugin_opener::OpenerExt;
-    let account = offline_account(&store, &account_id).ok_or("Покупки — только для аккаунтов Hytpotchi")?;
+    let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
     let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
     let v = crate::engine::skins::cosmetics::buy(&http, &vault, &server, &account, &item).await.map_err(err)?;
     let url = v["url"].as_str().unwrap_or_default().to_string();
@@ -303,7 +303,7 @@ pub async fn shop_payment(
     account_id: String,
     payment_id: String,
 ) -> CmdResult<serde_json::Value> {
-    let account = offline_account(&store, &account_id).ok_or("Покупки — только для аккаунтов Hytpotchi")?;
+    let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
     let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
     crate::engine::skins::cosmetics::payment(&http, &vault, &server, &account, &payment_id).await.map_err(err)
 }
@@ -325,7 +325,7 @@ pub async fn admin_call(
     action: String,
     body: Option<serde_json::Value>,
 ) -> CmdResult<serde_json::Value> {
-    let account = offline_account(&store, &account_id).ok_or("Админка — только для аккаунтов Hytpotchi")?;
+    let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
     let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
     let body = body.unwrap_or_else(|| serde_json::json!({}));
     crate::engine::skins::cosmetics::admin_call(&http, &vault, &server, &account, &action, body).await.map_err(err)
@@ -341,10 +341,22 @@ pub async fn support_call(
     action: String,
     body: Option<serde_json::Value>,
 ) -> CmdResult<serde_json::Value> {
-    let account = offline_account(&store, &account_id).ok_or("Писать админам можно с аккаунта Hytpotchi")?;
     let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
-    let body = body.unwrap_or_else(|| serde_json::json!({}));
-    crate::engine::skins::cosmetics::support_call(&http, &vault, &server, &account, &action, body).await.map_err(err)
+    let mut body = body.unwrap_or_else(|| serde_json::json!({}));
+    if let Some(account) = hytpotchi_account(&store, &account_id) {
+        return crate::engine::skins::cosmetics::support_call(&http, &vault, &server, &account, &action, body)
+            .await
+            .map_err(err);
+    }
+    // Лицензия без аккаунта Hytpotchi (например, ник занят) — пишет админу по токену Minecraft,
+    // сервер сам проверяет его у Mojang
+    let account = store
+        .get(&account_id)
+        .filter(|a| a.kind == crate::engine::accounts::session::AccountKind::Microsoft)
+        .ok_or("Писать админам можно с аккаунта Hytpotchi или лицензии")?;
+    let mc = crate::engine::accounts::vault::mc_token(&http, &vault, &store, &account).await.map_err(err)?;
+    body["mcToken"] = mc.into();
+    crate::engine::skins::cosmetics::support_call_anon(&http, &server, &action, body).await.map_err(err)
 }
 
 /// Отправить разработчикам отчёт о вылете игры: лог (без личного), причина, версии
@@ -389,7 +401,7 @@ pub async fn crash_send(
         "comment": comment.unwrap_or_default(),
         "log": log,
     });
-    let account = account_id.as_deref().and_then(|id| offline_account(&store, id));
+    let account = account_id.as_deref().and_then(|id| hytpotchi_account(&store, id));
     let v = crate::engine::skins::cosmetics::send_crash(&http, &vault, &server, account.as_ref(), report)
         .await
         .map_err(err)?;
@@ -407,7 +419,7 @@ pub async fn cosmetics_admin(
     grant: Option<Vec<String>>,
     revoke: Option<Vec<String>>,
 ) -> CmdResult<serde_json::Value> {
-    let account = offline_account(&store, &account_id).ok_or("Админка — только для аккаунтов Hytpotchi")?;
+    let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
     let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
     crate::engine::skins::cosmetics::admin(
         &http,
@@ -437,6 +449,16 @@ pub async fn hytpotchi_cape_remove(
         let _ = std::fs::remove_file(p);
     }
     Ok(offline_profile(&account))
+}
+
+const HYT_NEEDED: &str = "Нужен аккаунт Hytpotchi — войдите в него или подключите лицензию во вкладке «Аккаунты»";
+
+/// Аккаунт для сервисов Hytpotchi (косметика, покупки, админка, поддержка, вылеты).
+/// У лицензии с привязкой ник подменяется на ник аккаунта Hytpotchi — по нему сервер хранит косметику.
+fn hytpotchi_account(store: &AccountStore, account_id: &str) -> Option<crate::engine::accounts::session::Account> {
+    let mut account = store.get(account_id).filter(|a| a.kind.offline_mode() || a.has_hytpotchi())?;
+    account.username = account.hytpotchi_nick().to_string();
+    Some(account)
 }
 
 fn offline_account(store: &AccountStore, account_id: &str) -> Option<crate::engine::accounts::session::Account> {

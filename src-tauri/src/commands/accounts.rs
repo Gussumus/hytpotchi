@@ -8,7 +8,7 @@ use crate::engine::accounts::microsoft::MicrosoftAuth;
 use crate::engine::accounts::session::{
     Account, AccountKind, AccountStore, new_account, offline_uuid, validate_username,
 };
-use crate::engine::accounts::vault::{TokenVault, store_login};
+use crate::engine::accounts::vault::{TokenVault, mc_token, store_login};
 use crate::engine::core::http::HttpClient;
 use crate::secrets::AccountId;
 
@@ -29,6 +29,8 @@ pub struct AccountView {
     pub skin_url: Option<String>,
     /// Офлайн-скин из библиотеки (data URL) — для аватара
     pub offline_skin: Option<String>,
+    /// Microsoft: ник привязанного аккаунта Hytpotchi (друзья, косметика, поддержка)
+    pub hytpotchi: Option<String>,
 }
 
 fn view(a: Account, active: &Option<String>) -> AccountView {
@@ -44,6 +46,7 @@ fn view(a: Account, active: &Option<String>) -> AccountView {
             .and_then(|id| crate::commands::skins::library_skin_bytes(id).ok())
             .map(|b| format!("data:image/png;base64,{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b))),
         skin_url: a.skin_url,
+        hytpotchi: a.hytpotchi,
     }
 }
 
@@ -93,8 +96,108 @@ pub async fn microsoft_auth_poll(
         .upsert(new_account(&login.profile.name, &login.profile.id, AccountKind::Microsoft, skin))
         .map_err(err)?;
     store_login(&vault, &account.id, &login).await.map_err(err)?;
+    // Сразу подключаем Hytpotchi (аккаунт с ником из игры). Не вышло (ник занят, сервер недоступен) —
+    // лицензия всё равно добавлена, а подключить можно во вкладке «Аккаунты».
+    let account = match connect_microsoft(&http, &vault, &store, &account, &login.mc_access_token).await {
+        Ok(a) => a,
+        Err(e) => {
+            log::warn!("Hytpotchi для лицензии {} не подключён: {e:#}", account.username);
+            account
+        }
+    };
     let (_, active) = store.list();
     Ok(Some(view(account, &active)))
+}
+
+/// Сохранить сеанс Hytpotchi у аккаунта Microsoft
+async fn save_link(
+    vault: &TokenVault,
+    store: &AccountStore,
+    account: &Account,
+    token: String,
+    nick: String,
+) -> anyhow::Result<Account> {
+    vault.set_secret(&hytpotchi::session_key(&account.id), token).await?;
+    store.set_hytpotchi(&account.id, Some(nick))
+}
+
+/// Вход лицензией на сервер Hytpotchi: свой аккаунт по лицензии или новый с ником из игры
+async fn connect_microsoft(
+    http: &HttpClient,
+    vault: &TokenVault,
+    store: &AccountStore,
+    account: &Account,
+    mc: &str,
+) -> anyhow::Result<Account> {
+    hytpotchi::server()?;
+    let reply = hytpotchi::microsoft_login(http, mc).await?;
+    save_link(vault, store, account, reply.token, reply.user.nick).await
+}
+
+fn microsoft_account(store: &AccountStore, account_id: &str) -> Result<Account, String> {
+    store
+        .get(account_id)
+        .filter(|a| a.kind == AccountKind::Microsoft)
+        .ok_or_else(|| "Это не аккаунт Microsoft".to_string())
+}
+
+/// Подключить Hytpotchi к лицензии автоматически (ник из игры). Ошибка — понятным текстом
+/// (например, «ник занят»: тогда привязать к своему аккаунту или написать админу).
+#[command]
+pub async fn hytpotchi_microsoft_connect(
+    http: State<'_, HttpClient>,
+    vault: State<'_, TokenVault>,
+    store: State<'_, AccountStore>,
+    account_id: String,
+) -> CmdResult<AccountView> {
+    let account = microsoft_account(&store, &account_id)?;
+    let mc = mc_token(&http, &vault, &store, &account).await.map_err(err)?;
+    let account = connect_microsoft(&http, &vault, &store, &account, &mc).await.map_err(err)?;
+    let (_, active) = store.list();
+    Ok(view(account, &active))
+}
+
+/// Привязать лицензию к своему аккаунту Hytpotchi (ник и пароль от него)
+#[command]
+pub async fn hytpotchi_microsoft_link(
+    http: State<'_, HttpClient>,
+    vault: State<'_, TokenVault>,
+    store: State<'_, AccountStore>,
+    account_id: String,
+    nick: String,
+    password: String,
+) -> CmdResult<AccountView> {
+    let account = microsoft_account(&store, &account_id)?;
+    let nick = nick.trim().to_string();
+    validate_username(&nick).map_err(err)?;
+    let mc = mc_token(&http, &vault, &store, &account).await.map_err(err)?;
+    let reply = hytpotchi::login(&http, &nick, &password).await.map_err(err)?;
+    if let Err(e) = hytpotchi::link_microsoft(&http, &reply.token, &mc).await {
+        hytpotchi::logout(&http, &reply.token).await;
+        return Err(err(e));
+    }
+    // Старый сеанс лицензии (автоаккаунт) сервер уже закрыл
+    let account = save_link(&vault, &store, &account, reply.token, reply.user.nick).await.map_err(err)?;
+    let (_, active) = store.list();
+    Ok(view(account, &active))
+}
+
+/// Отключить Hytpotchi от лицензии в этом лаунчере (на сервере привязка остаётся)
+#[command]
+pub async fn hytpotchi_microsoft_unlink(
+    http: State<'_, HttpClient>,
+    vault: State<'_, TokenVault>,
+    store: State<'_, AccountStore>,
+    account_id: String,
+) -> CmdResult<AccountView> {
+    let account = microsoft_account(&store, &account_id)?;
+    if let Ok(token) = hytpotchi::token(&vault, &account).await {
+        hytpotchi::logout(&http, &token).await;
+    }
+    vault.remove_secret(&hytpotchi::session_key(&account_id)).await.map_err(err)?;
+    let account = store.set_hytpotchi(&account_id, None).map_err(err)?;
+    let (_, active) = store.list();
+    Ok(view(account, &active))
 }
 
 #[command]
@@ -236,8 +339,8 @@ pub async fn account_remove(
     vault: State<'_, TokenVault>,
     account_id: String,
 ) -> CmdResult<()> {
-    // Аккаунт Hytpotchi: выходим на сервере и забываем токен
-    if let Some(account) = store.get(&account_id).filter(|a| a.kind == AccountKind::Hytpotchi) {
+    // Аккаунт Hytpotchi (или лицензия с привязкой): выходим на сервере и забываем токен
+    if let Some(account) = store.get(&account_id).filter(|a| a.has_hytpotchi()) {
         if let Ok(token) = hytpotchi::token(&vault, &account).await {
             hytpotchi::logout(&http, &token).await;
         }

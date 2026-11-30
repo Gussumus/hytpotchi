@@ -1,0 +1,308 @@
+/**
+ * 3D-модели косметики, которые админы загружают из лаунчера (вкладка «Админ» → «3D-модели»).
+ *
+ * Лаунчер сам переводит .glb/.gltf в формат меш-косметики (как tools/cosmetics-import) и
+ * присылает готовые файлы. Сервер их проверяет и кладёт в KV:
+ *   models:index                 → [StoredModel]     список загруженных предметов
+ *   models:file:u_<id>/<имя>     → mesh-JSON или PNG
+ * Файлы отдаются по GET /cosmetics/u_<id>/<имя> — так же, как встроенные модели из assets/,
+ * поэтому мод, лаунчер и сайт рисуют их без изменений. В именах — номер загрузки (rev), чтобы
+ * новая версия не путалась со старой в кешах и в текстурах, уже зарегистрированных игрой.
+ *
+ * Админские действия (POST /api/admin/<действие>, см. admin-routes.ts):
+ *   models                                → {items: [StoredModel]}
+ *   models/save {id, name, slot, spot?, price, parts, files} → {items}
+ *       parts — [{bone, pivot, rot?, anim?, file}], file — имя mesh-файла из files;
+ *       files — {"mesh.json": {...}, "tex0.png": "<base64>"}
+ *   models/delete {id}                    → {items}
+ */
+import { BASE_CATALOG, setCustomItems, type CustomItem, type MeshPart } from './cosmetics.ts'
+
+export interface ModelsEnv {
+  SKINS: KVNamespace
+}
+
+/** Что хранится о загруженной модели: предмет каталога + служебное */
+export interface StoredModel extends CustomItem {
+  rev: number
+  files: string[]
+  by: string
+  at: number
+}
+
+export class ModelError extends Error {
+  status: number
+  constructor(message: string, status = 400) {
+    super(message)
+    this.status = status
+  }
+}
+
+const INDEX_KEY = 'models:index'
+const FILE_PREFIX = 'models:file:'
+const BONES = ['head', 'body', 'left_arm', 'right_arm'] as const
+const ANIMS = ['flap_left', 'flap_right', 'sway', 'spin'] as const
+const SLOTS = ['head', 'face', 'back', 'tail', 'float']
+const SPOTS = ['hat', 'ears', 'eyes', 'mouth', 'above', 'back', 'tail']
+const MAX_PARTS = 4
+const MAX_TEXTURES = 8
+const MAX_TRIANGLES = 6000
+const MAX_PNG = 1024 * 1024
+const MAX_TOTAL = 4 * 1024 * 1024
+const MAX_MODELS = 100
+/** Как часто сервер перечитывает список из KV (другие копии Worker'а могли его поменять) */
+const REFRESH_MS = 30_000
+
+export const dirOf = (id: string) => `u_${id}`
+
+// ── Каталог ─────────────────────────────────────────────────────────────────────
+
+let cache: { at: number; raw: string | null } = { at: 0, raw: null }
+
+async function readIndex(env: ModelsEnv): Promise<StoredModel[]> {
+  const raw = await env.SKINS.get(INDEX_KEY)
+  apply(raw)
+  return parse(raw)
+}
+
+function parse(raw: string | null): StoredModel[] {
+  if (!raw) return []
+  try {
+    const list = JSON.parse(raw)
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+
+function apply(raw: string | null) {
+  if (raw !== cache.raw) setCustomItems(parse(raw).map(toItem))
+  cache = { at: Date.now(), raw }
+}
+
+const toItem = (m: StoredModel): CustomItem => ({
+  id: m.id,
+  name: m.name,
+  slot: m.slot,
+  ...(m.spot !== undefined && { spot: m.spot }),
+  price: m.price,
+  meshes: m.meshes,
+})
+
+/** Подтянуть загруженные модели в каталог (не чаще раза в REFRESH_MS). Зовётся перед запросами API */
+export async function syncCatalog(env: ModelsEnv) {
+  if (Date.now() - cache.at < REFRESH_MS) return
+  try {
+    apply(await env.SKINS.get(INDEX_KEY))
+  } catch (e) {
+    console.error('Загруженные модели недоступны', e)
+    cache = { ...cache, at: Date.now() }
+  }
+}
+
+// ── Файлы ───────────────────────────────────────────────────────────────────────
+
+const FILE_RE = /^\/cosmetics\/(u_[a-z_]{2,30})\/([a-z0-9_-]{1,32}\.(?:json|png))$/
+
+/** GET /cosmetics/u_<id>/<имя> — файл загруженной модели; null — путь не наш */
+export async function serveModelFile(request: Request, env: ModelsEnv, path: string): Promise<Response | null> {
+  const m = FILE_RE.exec(path)
+  if (!m || (request.method !== 'GET' && request.method !== 'HEAD')) return null
+  const body = await env.SKINS.get(FILE_PREFIX + m[1] + '/' + m[2], 'arrayBuffer')
+  const headers = {
+    'access-control-allow-origin': '*',
+    'content-type': m[2].endsWith('.png') ? 'image/png' : 'application/json; charset=utf-8',
+    // Имена с номером загрузки — содержимое под именем не меняется
+    'cache-control': body ? 'public, max-age=86400' : 'no-store',
+  }
+  if (!body) return new Response('not found', { status: 404, headers })
+  return new Response(request.method === 'HEAD' ? null : body, { headers })
+}
+
+// ── Проверка присланного ────────────────────────────────────────────────────────
+
+const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+const vec3 = (v: unknown, what: string, limit: number): [number, number, number] => {
+  if (!Array.isArray(v) || v.length !== 3 || !v.every((x) => num(x) && Math.abs(x) <= limit)) {
+    throw new ModelError(`${what}: три числа, не больше ${limit} по модулю`)
+  }
+  return v.map((x) => Math.round(x * 1000) / 1000) as [number, number, number]
+}
+
+function decodeBase64(s: string): Uint8Array {
+  const bin = atob(s)
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+
+/** Сетка в формате мода: {format: 1, textures, groups: [{texture, v, i}]} — проверка и пересборка */
+function cleanMesh(raw: unknown, textureNames: Map<string, string>, file: string) {
+  const m = raw as { format?: unknown; textures?: unknown; groups?: unknown }
+  if (!m || typeof m !== 'object' || m.format !== 1) throw new ModelError(`${file}: не та версия формата модели`)
+  const textures = Array.isArray(m.textures) ? m.textures : []
+  if (textures.length > MAX_TEXTURES) throw new ModelError(`${file}: слишком много текстур`)
+  const renamed = textures.map((t) => {
+    const name = typeof t === 'string' ? textureNames.get(t) : undefined
+    if (!name) throw new ModelError(`${file}: нет файла текстуры ${String(t)}`)
+    return name
+  })
+  if (!Array.isArray(m.groups) || !m.groups.length) throw new ModelError(`${file}: пустая модель`)
+  let triangles = 0
+  const groups = m.groups.map((g: { texture?: unknown; v?: unknown; i?: unknown }) => {
+    if (!g || !Array.isArray(g.v) || !Array.isArray(g.i)) throw new ModelError(`${file}: повреждённая сетка`)
+    const v = g.v
+    const i = g.i
+    if (v.length % 11 !== 0 || !v.every(num)) throw new ModelError(`${file}: повреждённые вершины`)
+    const n = v.length / 11
+    if (i.length % 3 !== 0 || !i.every((x) => Number.isInteger(x) && x >= 0 && x < n)) {
+      throw new ModelError(`${file}: повреждённые треугольники`)
+    }
+    // Точки — в пикселях модели Minecraft от точки опоры: больше 64 — явно ошибка масштаба
+    for (let k = 0; k < v.length; k += 11) {
+      if (Math.abs(v[k]) > 64 || Math.abs(v[k + 1]) > 64 || Math.abs(v[k + 2]) > 64) {
+        throw new ModelError(`${file}: модель слишком большая — уменьшите размер`)
+      }
+    }
+    triangles += i.length / 3
+    const texture = Number.isInteger(g.texture) && (g.texture as number) >= 0 && (g.texture as number) < renamed.length ? g.texture : -1
+    return { texture, v, i }
+  })
+  if (triangles > MAX_TRIANGLES) throw new ModelError(`${file}: ${triangles} треугольников, можно до ${MAX_TRIANGLES}`)
+  return { format: 1, triangles, textures: renamed, groups }
+}
+
+interface Prepared {
+  model: StoredModel
+  files: Map<string, string | Uint8Array>
+}
+
+/** Проверить присланное админом и разложить по файлам с именами этой загрузки */
+export function prepareModel(body: Record<string, unknown>, prev: StoredModel | undefined, by: string): Prepared {
+  const id = typeof body.id === 'string' ? body.id.trim() : ''
+  if (!/^[a-z_]{2,30}$/.test(id)) throw new ModelError('id: 2–30 символов, строчная латиница и _')
+  const base = BASE_CATALOG.find((c) => c.id === id)
+  const name = typeof body.name === 'string' ? body.name.trim() : ''
+  if (!base && !name) throw new ModelError('Укажите название предмета')
+  if (name.length > 40) throw new ModelError('Название — до 40 символов')
+  const slot = typeof body.slot === 'string' && SLOTS.includes(body.slot) ? body.slot : (base?.slot ?? '')
+  if (!slot) throw new ModelError(`Слот: ${SLOTS.join(', ')}`)
+  const price = Number(body.price)
+  if (!Number.isInteger(price) || price < 0 || price > 10000) throw new ModelError('Цена — целое число рублей от 0 до 10000')
+  let spot: string | undefined
+  if (typeof body.spot === 'string') {
+    if (body.spot && !SPOTS.includes(body.spot)) throw new ModelError(`Место: ${SPOTS.join(', ')} или пусто`)
+    spot = body.spot
+  }
+
+  const rev = (prev?.rev ?? 0) + 1
+  const dir = dirOf(id)
+  const files = new Map<string, string | Uint8Array>()
+  const sent = (body.files ?? {}) as Record<string, unknown>
+  if (typeof sent !== 'object' || Array.isArray(sent)) throw new ModelError('Нет файлов модели')
+  let total = 0
+
+  // Текстуры: tex<k>.png → tex<номер загрузки по кругу * 10 + k>.png (мод принимает tex + до 3 цифр)
+  const textureNames = new Map<string, string>()
+  for (const [file, data] of Object.entries(sent)) {
+    const t = /^tex(\d)\.png$/.exec(file)
+    if (!t) continue
+    if (typeof data !== 'string') throw new ModelError(`${file}: ждали PNG в base64`)
+    let bytes: Uint8Array
+    try {
+      bytes = decodeBase64(data)
+    } catch {
+      throw new ModelError(`${file}: повреждённый base64`)
+    }
+    if (bytes.length > MAX_PNG || !PNG_SIGNATURE.every((b, k) => bytes[k] === b)) throw new ModelError(`${file}: не PNG или больше 1 МБ`)
+    total += bytes.length
+    const renamed = `tex${(rev % 100) * 10 + Number(t[1])}.png`
+    textureNames.set(file, renamed)
+    files.set(renamed, bytes)
+  }
+
+  const parts = Array.isArray(body.parts) ? body.parts : []
+  if (!parts.length || parts.length > MAX_PARTS) throw new ModelError(`Деталей модели: от 1 до ${MAX_PARTS}`)
+  const meshes: MeshPart[] = parts.map((raw, k) => {
+    const p = (raw ?? {}) as Record<string, unknown>
+    const bone = BONES.find((b) => b === p.bone)
+    if (!bone) throw new ModelError(`Кость: ${BONES.join(', ')}`)
+    const anim = p.anim ? ANIMS.find((a) => a === p.anim) : undefined
+    if (p.anim && !anim) throw new ModelError(`Анимация: ${ANIMS.join(', ')}`)
+    const file = typeof p.file === 'string' ? p.file : ''
+    if (!/^mesh(-left|-right)?\.json$/.test(file) || !(file in sent)) throw new ModelError(`Деталь ${k + 1}: нет файла модели`)
+    const mesh = cleanMesh(sent[file], textureNames, file)
+    const text = JSON.stringify(mesh)
+    total += text.length
+    const renamed = `m${rev}${file.slice('mesh'.length)}`
+    files.set(renamed, text)
+    return {
+      bone,
+      pivot: vec3(p.pivot ?? [0, 0, 0], 'Точка опоры', 32),
+      ...(p.rot !== undefined && { rot: vec3(p.rot, 'Поворот', 7) }),
+      ...(anim && { anim }),
+      mesh: `cosmetics/${dir}/${renamed}`,
+    }
+  })
+  if (total > MAX_TOTAL) throw new ModelError('Модель вместе с текстурами больше 4 МБ — уменьшите текстуры или треугольники')
+
+  const model: StoredModel = {
+    id,
+    name: name || base!.name,
+    slot,
+    ...(spot !== undefined && { spot }),
+    price,
+    meshes,
+    rev,
+    files: [...files.keys()],
+    by,
+    at: Date.now(),
+  }
+  return { model, files }
+}
+
+// ── Действия админки ────────────────────────────────────────────────────────────
+
+/** Список загруженных моделей */
+export async function listModels(env: ModelsEnv) {
+  return { items: await readIndex(env) }
+}
+
+/** Сохранить модель (новую или новую версию): файлы, потом список, потом удалить старые файлы */
+export async function saveModel(env: ModelsEnv, body: Record<string, unknown>, by: string) {
+  const list = await readIndex(env)
+  const prev = list.find((m) => m.id === body.id)
+  if (!prev && list.length >= MAX_MODELS) throw new ModelError(`Загружено уже ${MAX_MODELS} моделей — удалите ненужные`)
+  const { model, files } = prepareModel(body, prev, by)
+  const dir = dirOf(model.id)
+  for (const [name, data] of files) await env.SKINS.put(`${FILE_PREFIX}${dir}/${name}`, data)
+  const next = [...list.filter((m) => m.id !== model.id), model]
+  const raw = JSON.stringify(next)
+  await env.SKINS.put(INDEX_KEY, raw)
+  apply(raw)
+  for (const name of prev?.files ?? []) {
+    if (!files.has(name)) await env.SKINS.delete(`${FILE_PREFIX}${dir}/${name}`)
+  }
+  return { items: next }
+}
+
+/** Удалить модель: новый предмет пропадает из каталога, у встроенного возвращается прежняя модель */
+export async function deleteModel(env: ModelsEnv, id: unknown) {
+  const list = await readIndex(env)
+  const prev = list.find((m) => m.id === id)
+  if (!prev) throw new ModelError('Такой модели нет', 404)
+  const next = list.filter((m) => m.id !== id)
+  const raw = JSON.stringify(next)
+  await env.SKINS.put(INDEX_KEY, raw)
+  apply(raw)
+  for (const name of prev.files) await env.SKINS.delete(`${FILE_PREFIX}${dirOf(prev.id)}/${name}`)
+  return { items: next }
+}
+
+/** Только для тестов: забыть кеш списка */
+export function resetModelsCache() {
+  cache = { at: 0, raw: null }
+  setCustomItems([])
+}
