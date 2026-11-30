@@ -12,6 +12,7 @@
  *   POST /api/account/*, POST /api/friends/*
  * Плащ (тот же владелец ника): PUT/DELETE /api/capes/{ник}   (PNG 64×32, 128×64, 256×128 или 512×256)
  * Косметика (мод Hytpotchi Cosmetics): GET /api/cosmetics/catalog, GET|PUT /api/cosmetics/{ник} (см. cosmetics.ts)
+ * Магазин (см. shop.ts): POST /api/shop/buy (лаунчер), POST /api/shop/order (сайт, по нику), вебхук /api/shop/lava
  * Скины и плащи на ванилле без модов — API Yggdrasil для authlib-injector: /yggdrasil/* (см. yggdrasil.ts)
  * Туннель «играть вместе без модов» — Durable Object TunnelRelay на каждый мир (см. tunnel.ts):
  *   GET  /api/tunnel/{hostId}/control|data|join   (WebSocket)
@@ -40,9 +41,11 @@ export interface Env {
   TUNNEL?: DONamespace
   /** Ключ подписи текстур для authlib-injector (wrangler secret put YGG_PRIVATE_KEY) */
   YGG_PRIVATE_KEY?: string
-  /** Магазин ЮKassa (wrangler secret put …): без них платные предметы не продаются */
-  YOOKASSA_SHOP_ID?: string
-  YOOKASSA_SECRET_KEY?: string
+  /** Магазин LAVA (wrangler secret put …): без них платные предметы не продаются */
+  LAVA_SHOP_ID?: string
+  LAVA_SECRET_KEY?: string
+  /** Дополнительный ключ LAVA: проверка подписи вебхуков */
+  LAVA_ADDITIONAL_KEY?: string
   /** Ники админов через запятую (wrangler secret put ADMIN_NICKS): выдача косметики из лаунчера */
   ADMIN_NICKS?: string
 }
@@ -73,6 +76,19 @@ function json(body: unknown, status = 200, cache = 'no-store'): Response {
 
 function error(message: string, status: number): Response {
   return json({ error: message }, status)
+}
+
+/**
+ * Разрешить запрос со страницы сайта (другой домен). Только для открытых методов без
+ * куки и токенов — каталога и заказа с сайта, поэтому любой Origin безопасен.
+ */
+function cors(res: Response): Response {
+  const out = new Response(res.body, res)
+  out.headers.set('access-control-allow-origin', '*')
+  out.headers.set('access-control-allow-methods', 'GET, POST, OPTIONS')
+  out.headers.set('access-control-allow-headers', 'content-type')
+  out.headers.set('access-control-max-age', '86400')
+  return out
 }
 
 /** PNG 64×64 или 64×32 */
@@ -282,8 +298,9 @@ export default {
     }
 
     // Косметика: каталог и что надето у игрока (менять — только владелец ника)
+    if (path === '/api/cosmetics/catalog' && request.method === 'OPTIONS') return cors(new Response(null, { status: 204 }))
     if (path === '/api/cosmetics/catalog' && request.method === 'GET') {
-      return json({ version: CATALOG_VERSION, shop: shopEnabled(env), items: CATALOG }, 200, 'public, max-age=300')
+      return cors(json({ version: CATALOG_VERSION, shop: shopEnabled(env), items: CATALOG }, 200, 'public, max-age=300'))
     }
     const cosMatch = /^\/api\/cosmetics\/([^/]+)$/.exec(path)
     if (cosMatch) {
@@ -339,9 +356,27 @@ export default {
         return error('Покупать может только владелец ника — войдите в аккаунт Hytpotchi', 403)
       }
       try {
-        return json(await createPayment(env, nick, item, `${url.origin}/shop/return`))
+        return json(await createPayment(env, nick, item, url.origin))
       } catch (e) {
         if (e instanceof ShopError) return error(e.message, e.status)
+        throw e
+      }
+    }
+    // Покупка с сайта: без входа, по нику. Ник должен быть зарегистрирован в Hytpotchi —
+    // иначе опечатка унесла бы предмет на ник, которого нет
+    if (path === '/api/shop/order' && request.method === 'OPTIONS') return cors(new Response(null, { status: 204 }))
+    if (path === '/api/shop/order' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { nick?: unknown; item?: unknown }
+      const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
+      const item = typeof body.item === 'string' ? body.item : ''
+      if (!NAME_RE.test(nick)) return cors(error('Ник — от 3 до 16 латинских букв, цифр или _', 400))
+      if ((await nickAccess(request, env, nick)) === 'free') {
+        return cors(error('Такого игрока нет в Hytpotchi. Проверьте ник или зарегистрируйтесь в лаунчере', 404))
+      }
+      try {
+        return cors(json(await createPayment(env, nick, item, url.origin)))
+      } catch (e) {
+        if (e instanceof ShopError) return cors(error(e.message, e.status))
         throw e
       }
     }
@@ -358,8 +393,8 @@ export default {
         throw e
       }
     }
-    if (path === '/api/shop/yookassa' && request.method === 'POST') return handleNotification(env, request)
-    if (path === '/shop/return' && request.method === 'GET') return returnPage()
+    if (path === '/api/shop/lava' && request.method === 'POST') return handleNotification(env, request)
+    if (path === '/shop/return' && request.method === 'GET') return returnPage(url.searchParams.has('fail'))
 
     // Плащ — только владелец аккаунта с этим ником
     const capeMatch = /^\/api\/capes\/([^/]+)$/.exec(path)

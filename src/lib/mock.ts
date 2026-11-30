@@ -463,7 +463,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'shop_buy': {
       const id = `demo-${Date.now().toString(16)}`
       demoPayments.set(id, { item: String(args.item), checks: 0 })
-      return r({ paymentId: id, url: 'https://yookassa.ru/' })
+      return r({ paymentId: id, url: 'https://pay.lava.ru/' })
     }
     case 'cosmetics_admin': {
       // В демо вы — админ, «игроки» хранятся в памяти

@@ -1,12 +1,6 @@
 {
   "id": "crown",
   "source": "models/crown",
-  "credit": {
-    "title": "Minecraft Crown",
-    "author": "Olaf4549",
-    "url": "https://sketchfab.com/3d-models/88db58200f4d44798adb49a9b48a5579",
-    "license": "CC BY 4.0"
-  },
   "bone": "head",
   "fit": {
     "axis": "x",

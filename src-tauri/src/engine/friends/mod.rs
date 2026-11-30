@@ -9,6 +9,7 @@
 //! или через туннель сервера Hytpotchi. Если стоит e4mc, друзьям отдаётся его адрес.
 
 pub mod direct;
+pub mod files;
 pub mod pack;
 pub mod presence;
 pub mod punch;
@@ -76,7 +77,7 @@ pub struct LocalHost {
     pub port: Option<u16>,
     /// Сколько модов друзья получат вместе со сборкой
     pub mods: Option<usize>,
-    /// Моды не с Modrinth — их друзья не получат
+    /// Моды, которые друзья не получат (слишком большие для передачи)
     pub missing: Vec<String>,
 }
 
@@ -101,6 +102,8 @@ pub struct FriendsService {
     direct: direct::DirectHost,
     /// Прямые соединения с гостями (пробитие NAT)
     punch: punch::PunchHost,
+    /// Вход лаунчера перед миром: отдаёт гостям моды не с Modrinth, остальное ведёт в игру
+    gateway: files::Gateway,
     pack: Mutex<Option<PackCache>>,
     /// Неудачных синхронизаций подряд: ошибку показываем со второй, чтобы разовый сбой сети не мигал
     failures: std::sync::atomic::AtomicU32,
@@ -189,7 +192,7 @@ impl FriendsService {
     }
 
     /// Опись сборки открытого мира: собрать (если папка mods поменялась) и выложить на сервер.
-    /// Возвращает (хеш, модов, не с Modrinth). Ошибка не мешает играть — просто без сборки.
+    /// Возвращает (хеш, модов, недоступных другу). Ошибка не мешает играть — просто без сборки.
     async fn ensure_pack(&self, http: &HttpClient, token: &str, host: &LocalHost) -> Option<(String, usize, Vec<String>)> {
         let signature = pack::mods_signature(&host.instance_id);
         if let Some(c) = self.pack.lock().as_ref() {
@@ -199,10 +202,12 @@ impl FriendsService {
         }
         let result = async {
             let inst = store::get(&host.instance_id)?;
-            let shared = pack::build(http, &inst).await?;
+            let (shared, served) = pack::build(http, &inst, Some(token)).await?;
             let reply = hytpotchi::post(http, "/api/friends/pack", Some(token), json!({ "pack": shared })).await?;
             let hash = reply["hash"].as_str().unwrap_or_default().to_string();
-            anyhow::Ok((hash, shared.files.len(), shared.missing))
+            // Моды не с Modrinth гости получат от нас — только эти файлы и ничего больше
+            self.gateway.set_served(served);
+            anyhow::Ok((hash, shared.files.len() + shared.from_host.len(), shared.unavailable()))
         }
         .await;
         match result {
@@ -268,6 +273,7 @@ impl FriendsService {
         if !cfg.friends || !configured || account.is_none() {
             self.tunnels.stop_host();
             self.punch.stop();
+            self.gateway.stop();
             self.direct.stop().await;
             let mut s = self.state.lock();
             s.syncing = false;
@@ -329,16 +335,25 @@ impl FriendsService {
                         }
                     }
                     routes.push((server, secret.to_string()));
-                    self.tunnels.ensure_host(&routes, id, port);
+                    // Гости приходят во вход лаунчера: он отдаёт моды и ведёт игру в мир
+                    let entry = match self.gateway.ensure(port).await {
+                        Ok(p) => p,
+                        Err(e) => {
+                            log::warn!("Вход для друзей не открылся, моды не с Modrinth не передаются: {e:#}");
+                            port
+                        }
+                    };
+                    self.tunnels.ensure_host(&routes, id, entry);
                     // Гости могут прийти и напрямую (пробитие NAT)
                     match Self::token(app).await {
-                        Ok((_, token)) => self.punch.ensure(&app.state::<HttpClient>(), &token, port),
+                        Ok((_, token)) => self.punch.ensure(&app.state::<HttpClient>(), &token, entry),
                         Err(_) => self.punch.stop(),
                     }
                 }
                 _ => {
                     self.tunnels.stop_host();
                     self.punch.stop();
+                    self.gateway.stop();
                 }
             }
         }
@@ -535,7 +550,30 @@ impl FriendsService {
             .and_then(|fs| fs.into_iter().find(|f| f["id"] == friend_id))
             .and_then(|f| f["nick"].as_str().map(str::to_string))
             .unwrap_or_else(|| "друга".into());
-        pack::apply(&http, friend_id, &nick, &shared, memory_mb, progress).await
+        // Моды не с Modrinth — от лаунчера друга, отдельным соединением через туннель
+        let host = (!shared.from_host.is_empty()).then(|| Self::host_connect(&http, &token, friend_id));
+        pack::apply(&http, friend_id, &nick, &shared, memory_mb, host, progress).await
+    }
+
+    /// Как открыть соединение с лаунчером друга (а не с его игрой): прямое → релей → Cloudflare
+    fn host_connect(http: &HttpClient, token: &str, friend_id: &str) -> pack::HostConnect {
+        let (http, token, friend_id) = (http.clone(), token.to_string(), friend_id.to_string());
+        Arc::new(move || {
+            let (http, token, friend_id) = (http.clone(), token.clone(), friend_id.clone());
+            Box::pin(async move {
+                let server = hytpotchi::server()?;
+                let r = hytpotchi::post(&http, "/api/friends/join", Some(&token), json!({ "id": friend_id }))
+                    .await
+                    .map_err(|e| anyhow::anyhow!("друг закрыл мир или не в сети: {e:#}"))?;
+                let host_id = r["hostId"].as_str().unwrap_or_default().to_string();
+                if host_id.is_empty() {
+                    bail!("друг не открыл мир через лаунчер");
+                }
+                let pass = tunnel::JoinPass::from_reply(&r)?;
+                let punch = Self::punch_source(&http, &token, &friend_id);
+                tunnel::side_stream(&server, &host_id, pass, Some(punch)).await
+            })
+        })
     }
 
     /// Сообщить серверу, что мы вышли (при закрытии лаунчера)
@@ -543,6 +581,7 @@ impl FriendsService {
         self.tunnels.stop_host();
         self.tunnels.stop_guest();
         self.punch.stop();
+        self.gateway.stop();
         self.direct.stop().await;
         let Ok((_, token)) = Self::token(app).await else { return };
         let http = app.state::<HttpClient>();

@@ -217,18 +217,15 @@ export function Settings() {
       <section className="settings-block">
         <div className="settings-title">
           <div>
-            <h3>Лицензии 3D-моделей</h3>
+            <h3>Источники загрузок</h3>
             <p className="muted small">
-              Некоторые модели косметики основаны на работах авторов, распространяемых по лицензии Creative Commons Attribution 4.0.
+              Если официальный сервер отвечает медленно или соединение зависает, лаунчер берёт тот же файл с зеркала. Каждый файл с зеркала сверяется по хешу (SHA-1/SHA-256/SHA-512).
             </p>
           </div>
         </div>
         <div className="service-list">
-          <span className="muted small">Hiking Backpack — Flok_ · CC BY 4.0 · <a href="https://sketchfab.com/3d-models/a49cffb713294180ae9005309922e969" target="_blank" rel="noreferrer">Источник</a></span>
-          <span className="muted small">Accessory Fox Ears — state_L · CC BY 4.0 · <a href="https://sketchfab.com/3d-models/82f5a2d637cd462795ca33168f2fe1b0" target="_blank" rel="noreferrer">Источник</a></span>
-          <span className="muted small">Minecraft Crown — Olaf4549 · CC BY 4.0 · <a href="https://sketchfab.com/3d-models/88db58200f4d44798adb49a9b48a5579" target="_blank" rel="noreferrer">Источник</a></span>
-          <span className="muted small">Horn Accessory — state_L · CC BY 4.0 · <a href="https://sketchfab.com/3d-models/4532c2f82f0d4760845c8fe4242e042c" target="_blank" rel="noreferrer">Источник</a></span>
-          <span className="muted small">Voxel top hat — Rovani · CC BY 4.0 · <a href="https://sketchfab.com/3d-models/ea9a1d9276584ebda27f3db37fe9c52e" target="_blank" rel="noreferrer">Источник</a></span>
+          <span className="muted small">Minecraft, Forge, Fabric, NeoForge — зеркало BMCLAPI (bangbang93) · <a href="https://bmclapidoc.bangbang93.com/" target="_blank" rel="noreferrer">bmclapi2.bangbang93.com</a></span>
+          <span className="muted small">Java (Eclipse Temurin) — зеркало TUNA, Университет Цинхуа · <a href="https://mirrors.tuna.tsinghua.edu.cn/" target="_blank" rel="noreferrer">mirrors.tuna.tsinghua.edu.cn</a></span>
         </div>
       </section>
     </div>

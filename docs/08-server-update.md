@@ -104,8 +104,9 @@ npx wrangler tail
 | Секрет | Для чего | Где взять |
 |---|---|---|
 | `ADMIN_NICKS` | Кто видит вкладку «Админ» в «Косметике». Ники через запятую: `gussumus,другой_ник` | Сами придумываете |
-| `YOOKASSA_SHOP_ID` | Номер магазина ЮKassa | [07-payments.md](07-payments.md), шаг 7.3 |
-| `YOOKASSA_SECRET_KEY` | Секретный ключ ЮKassa | [07-payments.md](07-payments.md), шаг 7.3 |
+| `LAVA_SHOP_ID` | id проекта LAVA Business (shopId) | [07-payments.md](07-payments.md), шаг 7.1 |
+| `LAVA_SECRET_KEY` | Секретный ключ LAVA: подпись запросов сервера | [07-payments.md](07-payments.md), шаг 7.1 |
+| `LAVA_ADDITIONAL_KEY` | Дополнительный ключ LAVA: проверка подписи уведомлений | [07-payments.md](07-payments.md), шаг 7.1 |
 | `RELAY_URL`, `RELAY_KEY` | Адрес и ключ релея в России для игры без VPN | Уже положены. Подробности — [server/relay/README.md](../server/relay/README.md) |
 | `YGG_PRIVATE_KEY` | Подпись скинов на ванилле | Уже положен, не трогайте |
 

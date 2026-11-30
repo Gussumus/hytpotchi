@@ -407,13 +407,13 @@ export function Friends() {
                 {myHost.mods !== null && (
                   <p className="muted small">
                     {myHost.mods > 0
-                      ? `Друзья получат вашу сборку: ${myHost.mods} ${plural(myHost.mods, 'мод', 'мода', 'модов')} — лаунчер поставит их сам.`
+                      ? `Друзья получат вашу сборку: ${myHost.mods} ${plural(myHost.mods, 'мод', 'мода', 'модов')} — лаунчер поставит их сам. Моды не с Modrinth друг скачает с CurseForge или получит прямо от вас, пока мир открыт.`
                       : 'Сборка без модов — друзьям ничего ставить не нужно.'}
                   </p>
                 )}
                 {myHost.missing.length > 0 && (
                   <p className="warn small" title={myHost.missing.join('\n')}>
-                    Не с Modrinth, друзьям придётся поставить вручную: {myHost.missing.slice(0, 3).join(', ')}
+                    Слишком большие, чтобы передать друзьям, — им придётся поставить вручную: {myHost.missing.slice(0, 3).join(', ')}
                     {myHost.missing.length > 3 ? ` и ещё ${myHost.missing.length - 3}` : ''}
                   </p>
                 )}

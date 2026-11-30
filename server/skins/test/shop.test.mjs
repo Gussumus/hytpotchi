@@ -1,9 +1,9 @@
-// Тест магазина косметики: покупка через ЮKassa (подменённую), выдача предмета, защита от подделок
+// Тест магазина косметики: покупка через LAVA (подменённую), выдача предмета, защита от подделок
 import assert from 'node:assert/strict'
 
 const worker = (await import(new URL('../src/index.ts', import.meta.url).href)).default
 const { CATALOG } = await import(new URL('../src/cosmetics.ts', import.meta.url).href)
-const { YOOKASSA_API } = await import(new URL('../src/shop.ts', import.meta.url).href)
+const { LAVA_API, lavaSign } = await import(new URL('../src/shop.ts', import.meta.url).href)
 
 // KV и хаб аккаунтов в памяти — как в worker.test.mjs
 const store = new Map()
@@ -38,7 +38,8 @@ const hub = new FriendsHub(
   {},
 )
 const base = { SKINS, FRIENDS: { idFromName: (n) => n, get: () => hub } }
-const env = { ...base, YOOKASSA_SHOP_ID: '123456', YOOKASSA_SECRET_KEY: 'test_secret' }
+const SHOP = '1b6e9f2d-8c4a-4b7e-9d3f-2a5c8e1b4f7d'
+const env = { ...base, LAVA_SHOP_ID: SHOP, LAVA_SECRET_KEY: 'test_secret', LAVA_ADDITIONAL_KEY: 'test_extra' }
 const call = (method, path, { body, token, e = env } = {}) =>
   worker.fetch(
     new Request(`https://skins.test${path}`, {
@@ -57,32 +58,42 @@ async function register(nick) {
 const steve = await register('Steve')
 const thief = await register('Thief')
 
-// Подменённая ЮKassa: платежи в памяти, статус меняем вручную
-const yoo = new Map()
-let yooCalls = 0
+// Подменённая LAVA: счета в памяти, статус меняем вручную; подпись каждого запроса проверяем
+const lavaInv = new Map()
+let lavaCalls = 0
 const realFetch = globalThis.fetch
 globalThis.fetch = async (input, init = {}) => {
   const url = typeof input === 'string' ? input : input.url
-  if (!url.startsWith(YOOKASSA_API)) return realFetch(input, init)
-  yooCalls++
-  assert.equal(init.headers.authorization, `Basic ${btoa('123456:test_secret')}`, 'ключи магазина')
-  if (url === `${YOOKASSA_API}/payments` && init.method === 'POST') {
-    assert.ok(init.headers['idempotence-key'], 'ключ идемпотентности')
-    const body = JSON.parse(init.body)
-    const id = `2d${String(yoo.size).padStart(6, '0')}-000f-5000-9000-1b68e7b15f3f`
-    const p = { id, status: 'pending', paid: false, amount: body.amount, metadata: body.metadata, confirmation: { type: 'redirect', confirmation_url: `https://yoomoney.test/pay/${id}` } }
-    yoo.set(id, p)
-    return Response.json(p)
+  if (!url.startsWith(LAVA_API)) return realFetch(input, init)
+  lavaCalls++
+  assert.equal(init.headers.signature, await lavaSign(init.body, 'test_secret'), 'подпись секретным ключом')
+  const body = JSON.parse(init.body)
+  assert.equal(body.shopId, SHOP)
+  if (url === `${LAVA_API}/invoice/create`) {
+    const id = `inv-${lavaInv.size}`
+    lavaInv.set(body.orderId, { id, order_id: body.orderId, shop_id: SHOP, amount: body.sum, status: 'created', sent: body })
+    return Response.json({ data: { id, url: `https://pay.lava.test/${id}`, status: 'created' }, status: 200, status_check: true })
   }
-  const m = /\/payments\/([^/]+)$/.exec(url)
-  if (m && yoo.has(m[1])) return Response.json(yoo.get(m[1]))
-  return new Response('{}', { status: 404 })
+  if (url === `${LAVA_API}/invoice/status` && lavaInv.has(body.orderId)) {
+    const { sent: _sent, ...inv } = lavaInv.get(body.orderId)
+    return Response.json({ data: inv, status: 200, status_check: true })
+  }
+  return Response.json({ error: 'not found', data: null, status: null, status_check: null }, { status: 404 })
+}
+const setInv = (orderId, patch) => lavaInv.set(orderId, { ...lavaInv.get(orderId), ...patch })
+
+// Вебхук с подписью дополнительным ключом
+const hook = async (body, key = 'test_extra') => {
+  const raw = typeof body === 'string' ? body : JSON.stringify(body)
+  return worker.fetch(
+    new Request('https://skins.test/api/shop/lava', { method: 'POST', body: raw, headers: { signature: await lavaSign(raw, key) } }),
+    env,
+  )
 }
 
 const paid = CATALOG.find((c) => c.price > 0)
 const free = CATALOG.find((c) => c.price === 0 && c.spot !== paid.spot)
 assert.ok(paid && free)
-const price = paid.price.toFixed(2)
 
 // Каталог говорит, работает ли магазин
 assert.equal((await (await call('GET', '/api/cosmetics/catalog')).json()).shop, true)
@@ -101,40 +112,47 @@ assert.equal((await call('POST', '/api/shop/buy', { token: steve, body: { nick: 
 r = await call('POST', '/api/shop/buy', { token: steve, body: { nick: 'Steve', item: paid.id } })
 assert.equal(r.status, 200)
 const { paymentId, url } = await r.json()
-assert.ok(url.startsWith('https://yoomoney.test/pay/'))
-const sent = yoo.get(paymentId)
-assert.equal(sent.amount.value, price, 'сумма — цена из каталога')
-assert.equal(sent.amount.currency, 'RUB')
-assert.deepEqual(sent.metadata, { nick: 'steve', item: paid.id })
+assert.ok(url.startsWith('https://pay.lava.test/'))
+const sent = lavaInv.get(paymentId).sent
+assert.equal(sent.sum, paid.price, 'сумма — цена из каталога')
+assert.equal(sent.hookUrl, 'https://skins.test/api/shop/lava')
+assert.equal(sent.successUrl, 'https://skins.test/shop/return')
+assert.deepEqual(JSON.parse(sent.customFields), { nick: 'steve', item: paid.id })
 
 // Пока не оплачено — предмета нет
 r = await call('GET', `/api/shop/payment/${paymentId}`, { token: steve })
 assert.equal((await r.json()).status, 'pending')
 assert.equal((await call('GET', `/api/shop/payment/${paymentId}`, { token: thief })).status, 403, 'чужой платёж')
 
-// Поддельное уведомление: в теле «оплачено», но ЮKassa говорит pending — ничего не выдаём
-r = await call('POST', '/api/shop/yookassa', { body: { event: 'payment.succeeded', object: { id: paymentId, status: 'succeeded', paid: true } } })
+// Вебхук без подписи или с чужой подписью — 401
+assert.equal((await call('POST', '/api/shop/lava', { body: { order_id: paymentId, status: 'success' } })).status, 401)
+assert.equal((await hook({ order_id: paymentId, status: 'success' }, 'wrong')).status, 401)
+
+// Подписанный вебхук «оплачено», но LAVA говорит created — ничего не выдаём
+r = await hook({ order_id: paymentId, status: 'success' })
 assert.equal(r.status, 200)
 assert.deepEqual((await (await call('GET', '/api/cosmetics/Steve')).json()).owned, [])
 
-// Оплачено, но сумма не та (подмена) — не выдаём
-yoo.set(paymentId, { ...sent, status: 'succeeded', paid: true, amount: { value: '1.00', currency: 'RUB' } })
-await call('POST', '/api/shop/yookassa', { body: { event: 'payment.succeeded', object: { id: paymentId } } })
+// Оплачено, но сумма не та или магазин чужой — не выдаём
+setInv(paymentId, { status: 'success', amount: 1 })
+await hook({ order_id: paymentId, status: 'success' })
+setInv(paymentId, { amount: paid.price, shop_id: 'other-shop' })
+await hook({ order_id: paymentId, status: 'success' })
 assert.deepEqual((await (await call('GET', '/api/cosmetics/Steve')).json()).owned, [])
 
 // Настоящая оплата — предмет навсегда у игрока, и его можно надеть
-yoo.set(paymentId, { ...sent, status: 'succeeded', paid: true })
-r = await call('POST', '/api/shop/yookassa', { body: { event: 'payment.succeeded', object: { id: paymentId } } })
+setInv(paymentId, { shop_id: SHOP })
+r = await hook({ invoice_id: 'inv-0', order_id: paymentId, status: 'success', amount: paid.price })
 assert.equal(r.status, 200)
 let cos = await (await call('GET', '/api/cosmetics/Steve')).json()
 assert.deepEqual(cos.owned, [paid.id])
 r = await call('PUT', '/api/cosmetics/Steve', { token: steve, body: { items: [paid.id, free.id] } })
 assert.deepEqual((await r.json()).items, [paid.id, free.id])
 
-// Повторное уведомление ничего не ломает и не ходит в ЮKassa заново
-const before = yooCalls
-await call('POST', '/api/shop/yookassa', { body: { event: 'payment.succeeded', object: { id: paymentId } } })
-assert.equal(yooCalls, before)
+// Повторный вебхук ничего не ломает и не ходит в LAVA заново
+const before = lavaCalls
+await hook({ order_id: paymentId, status: 'success' })
+assert.equal(lavaCalls, before)
 cos = await (await call('GET', '/api/cosmetics/Steve')).json()
 assert.deepEqual(cos.owned, [paid.id])
 assert.equal((await (await call('GET', `/api/shop/payment/${paymentId}`, { token: steve })).json()).status, 'succeeded')
@@ -142,20 +160,42 @@ assert.equal((await (await call('GET', `/api/shop/payment/${paymentId}`, { token
 // Второй раз уже купленное не продаём
 assert.equal((await call('POST', '/api/shop/buy', { token: steve, body: { nick: 'Steve', item: paid.id } })).status, 409)
 
-// Отменённый платёж — без предмета; уведомление о несуществующем платеже — просто 200
+// Просроченный счёт — без предмета; вебхук о несуществующем заказе или мусор — просто 200
 const other = CATALOG.filter((c) => c.price > 0)[1]
 r = await call('POST', '/api/shop/buy', { token: steve, body: { nick: 'Steve', item: other.id } })
 const second = (await r.json()).paymentId
-yoo.set(second, { ...yoo.get(second), status: 'canceled' })
+setInv(second, { status: 'expired' })
 assert.equal((await (await call('GET', `/api/shop/payment/${second}`, { token: steve })).json()).status, 'canceled')
 assert.deepEqual((await (await call('GET', '/api/cosmetics/Steve')).json()).owned, [paid.id])
-assert.equal((await call('POST', '/api/shop/yookassa', { body: { object: { id: 'nope' } } })).status, 200)
-assert.equal((await call('POST', '/api/shop/yookassa', { body: 'мусор' })).status, 200)
+assert.equal((await hook({ order_id: 'nope' })).status, 200)
+assert.equal((await hook('мусор')).status, 200)
+
+// Заказ с сайта: без входа, по нику; ответ разрешён для любого сайта (CORS)
+const order = (body) =>
+  worker.fetch(new Request('https://skins.test/api/shop/order', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }), env)
+r = await worker.fetch(new Request('https://skins.test/api/shop/order', { method: 'OPTIONS' }), env)
+assert.equal(r.status, 204)
+assert.equal(r.headers.get('access-control-allow-origin'), '*')
+assert.equal((await call('GET', '/api/cosmetics/catalog')).headers.get('access-control-allow-origin'), '*')
+assert.equal((await order({ nick: 'плохо', item: other.id })).status, 400)
+r = await order({ nick: 'NoSuchPlayer', item: other.id })
+assert.equal(r.status, 404, 'незарегистрированный ник')
+assert.equal(r.headers.get('access-control-allow-origin'), '*')
+assert.equal((await order({ nick: 'steve', item: paid.id })).status, 409, 'уже куплено')
+r = await order({ nick: ' thief ', item: other.id })
+assert.equal(r.status, 200)
+const siteOrder = await r.json()
+assert.ok(siteOrder.url.startsWith('https://pay.lava.test/'))
+assert.equal(lavaInv.get(siteOrder.paymentId).sent.sum, other.price)
+setInv(siteOrder.paymentId, { status: 'success' })
+await hook({ order_id: siteOrder.paymentId, status: 'success' })
+assert.deepEqual((await (await call('GET', '/api/cosmetics/Thief')).json()).owned, [other.id])
 
 // Страница возврата после оплаты
 r = await call('GET', '/shop/return')
 assert.equal(r.status, 200)
-assert.match(await r.text(), /Косметика/)
+assert.match(await r.text(), /Спасибо/)
+assert.match(await (await call('GET', '/shop/return?fail=1')).text(), /не прошла/)
 
 // Админка: без ADMIN_NICKS и не-админу — 403; админ выдаёт и забирает
 const admin = await register('Boss')

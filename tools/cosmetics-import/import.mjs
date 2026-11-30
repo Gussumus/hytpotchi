@@ -4,8 +4,8 @@
  *   node import.mjs              — пересобрать все предметы из items/*.json
  *   node import.mjs jester_hat   — только этот предмет (каталог пересобирается целиком)
  *
- * На каждый предмет — конфиг items/<id>.json (см. README.md). Модель (.glb/.gltf, например со
- * Sketchfab) упрощается до maxTriangles, переводится в координаты модели Minecraft (пиксели,
+ * На каждый предмет — конфиг items/<id>.json (см. README.md). Модель (.glb/.gltf)
+ * упрощается до maxTriangles, переводится в координаты модели Minecraft (пиксели,
  * ось Y вниз, лицо смотрит в −Z), масштабируется и садится на кость персонажа. Результат:
  *
  *   server/skins/assets/cosmetics/<id>/mesh*.json + tex*.png   — раздаёт сервер Hytpotchi
@@ -49,7 +49,6 @@ function loadConfigs() {
       if (`${c.id}.json` !== f) err('имя файла должно совпадать с id')
       if (!BONES.includes(c.bone)) err(`bone — одно из ${BONES.join(', ')}`)
       if (!c.source) err('нет source — путь к .glb')
-      if (!c.credit?.author || !c.credit?.url || !c.credit?.license) err('credit: нужны author, url, license')
       if (c.anim && !ANIMS.includes(c.anim)) err(`anim — одно из ${ANIMS.join(', ')}`)
       if (c.split && c.split !== 'x') err('split — только "x" (левая и правая половины)')
       if (!c.fit || !['x', 'y', 'z', 'max', 'scale'].includes(c.fit.axis) || !(c.fit.size > 0)) err('fit: {axis: x|y|z|max|scale, size}')
@@ -263,7 +262,7 @@ async function writeTexture(g, size, file) {
 
 // ── Предмет ─────────────────────────────────────────────────────────────────────
 
-/** Файл модели: сам .glb/.gltf или первый такой в папке (архивы Sketchfab распаковываются как есть) */
+/** Файл модели: сам .glb/.gltf или первый такой в папке (архивы распаковываются как есть) */
 function findModel(source) {
   const p = resolve(HERE, source)
   if (!existsSync(p)) return null
@@ -412,7 +411,6 @@ function writeCatalog(configs) {
       id: c.id,
       ...(c.name && { name: c.name }),
       ...(c.slot && { slot: c.slot }),
-      credit: c.credit,
       meshes: meshParts(c),
     }))
   const body = `/**

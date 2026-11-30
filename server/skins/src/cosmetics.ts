@@ -18,7 +18,7 @@
  * (z −2…2), слой куртки раздут на 0,25. Грани деталей не кладём в те же плоскости, что и слои
  * скина, иначе они мерцают.
  *
- * Меш-косметика (3D-модели, например со Sketchfab): у предмета есть meshes — детали с готовой
+ * Меш-косметика (3D-модели): у предмета есть meshes — детали с готовой
  * сеткой треугольников и текстурами (файлы — /cosmetics/<id>/*, их готовит tools/cosmetics-import).
  * Мод и лаунчер, которые умеют меши, рисуют meshes; старые их не знают и рисуют кубы из parts —
  * поэтому parts у таких предметов — упрощённая запасная модель (или пусто).
@@ -50,14 +50,6 @@ export interface MeshPart {
   mesh: string
 }
 
-/** Автор модели — показывается в лаунчере (того требуют лицензии CC BY) */
-export interface Credit {
-  title?: string
-  author: string
-  url: string
-  license: string
-}
-
 export interface CosmeticDef {
   id: string
   name: string
@@ -69,7 +61,6 @@ export interface CosmeticDef {
   price: number
   parts: CosmeticPart[]
   meshes?: MeshPart[]
-  credit?: Credit
 }
 
 /** Меш-предмет из tools/cosmetics-import: name и slot — только у новых предметов */
@@ -77,7 +68,6 @@ export interface MeshItem {
   id: string
   name?: string
   slot?: string
-  credit: Credit
   meshes: MeshPart[]
 }
 
@@ -494,8 +484,8 @@ function withMeshes(items: CosmeticDef[], meshItems: MeshItem[]): CosmeticDef[] 
   const out = items.map((c) => ({ ...c }))
   for (const m of meshItems) {
     const old = out.find((c) => c.id === m.id)
-    if (old) Object.assign(old, { meshes: m.meshes, credit: m.credit }, m.name && { name: m.name }, m.slot && { slot: m.slot })
-    else out.push({ id: m.id, name: m.name ?? m.id, slot: m.slot ?? 'head', price: 0, parts: [], meshes: m.meshes, credit: m.credit })
+    if (old) Object.assign(old, { meshes: m.meshes }, m.name && { name: m.name }, m.slot && { slot: m.slot })
+    else out.push({ id: m.id, name: m.name ?? m.id, slot: m.slot ?? 'head', price: 0, parts: [], meshes: m.meshes })
   }
   return out
 }

@@ -18,6 +18,12 @@ use crate::engine::game::manifest::VersionManifest;
 /// Прогресс установки: (этап, сделано, всего)
 pub type StageProgress<'a> = &'a (dyn Fn(&str, u64, u64) + Send + Sync);
 
+/// Сколько библиотек качать одновременно
+const LIBRARY_CONCURRENCY: usize = 24;
+/// Ресурсы — тысячи мелких файлов: на «длинных» каналах (пинг 100–250 мс до CDN/зеркала)
+/// скорость упирается в число одновременных запросов, а не в ширину канала
+const ASSET_CONCURRENCY: usize = 48;
+
 struct Job {
     url: String,
     dest: std::path::PathBuf,
@@ -35,6 +41,7 @@ async fn run_jobs(
     let total = jobs.len() as u64;
     let done = Arc::new(AtomicU64::new(0));
     progress(stage, 0, total);
+    let span = crate::engine::core::pace::Span::start(stage);
 
     let mut stream = futures::stream::iter(jobs.into_iter().map(|job| {
         let client = client.clone();
@@ -57,6 +64,7 @@ async fn run_jobs(
             progress(stage, n, total);
         }
     }
+    span.finish(total);
     Ok(())
 }
 
@@ -101,7 +109,7 @@ pub async fn ensure_version_files(
             expected: VerifiedDownload::new().sha1_opt(f.sha1.as_deref()).size_opt(f.size),
         })
         .collect();
-    run_jobs(client, jobs, 16, "libraries", progress).await?;
+    run_jobs(client, jobs, LIBRARY_CONCURRENCY, "libraries", progress).await?;
 
     // 3. Конфиг логирования (в т.ч. защита от Log4Shell для старых версий)
     if let Some(log) = manifest.logging.as_ref().and_then(|l| l.client.as_ref()) {
@@ -208,7 +216,7 @@ async fn ensure_assets(
             }
         })
         .collect();
-    run_jobs(client, jobs, 32, "assets", progress).await?;
+    run_jobs(client, jobs, ASSET_CONCURRENCY, "assets", progress).await?;
 
     // Очень старые версии (до 1.7) читают ресурсы из «виртуальной» папки
     if parsed.is_virtual || parsed.map_to_resources {

@@ -274,7 +274,7 @@ pub async fn cosmetics_set(
     crate::engine::skins::cosmetics::set_selection(&http, &vault, &server, &account, &items).await.map_err(err)
 }
 
-/// Купить предмет косметики: создаёт платёж и открывает страницу оплаты ЮKassa в браузере.
+/// Купить предмет косметики: создаёт платёж и открывает страницу оплаты LAVA в браузере.
 /// Возвращает {paymentId, url} — дальше интерфейс спрашивает статус через shop_payment.
 #[command]
 pub async fn shop_buy(

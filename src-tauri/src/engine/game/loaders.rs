@@ -209,13 +209,18 @@ async fn download_installer(http: &HttpClient, kind: ForgeKind, mc: &str, versio
             return Ok(file);
         }
         // Maven публикует .sha1 рядом с файлом — проверяем, если он есть
+        // С хешем установщик можно брать и с зеркала; без хеша — только с оригинала
         let mut expected = VerifiedDownload::new();
-        if let Ok(resp) = http.get(&format!("{url}.sha1")).await {
-            if let Ok(text) = resp.text().await {
-                let hash = text.split_whitespace().next().unwrap_or("").to_lowercase();
-                if hash.len() == 40 {
-                    expected = expected.with_sha1(hash);
-                }
+        let sha1 = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            http.get(&format!("{url}.sha1")).await.ok()?.text().await.ok()
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(text) = sha1 {
+            let hash = text.split_whitespace().next().unwrap_or("").to_lowercase();
+            if hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                expected = expected.with_sha1(hash);
             }
         }
         match http.download_verified(&url, &file, expected).await {
@@ -374,6 +379,16 @@ pub async fn install(
         tokio::fs::write(&profiles, br#"{"profiles":{}}"#).await?;
     }
 
+    // Установщик сам качает библиотеки — по одной и только с оригинала. Скачиваем их
+    // заранее параллельно (с зеркалами и проверкой SHA-1): уже лежащие он пропускает.
+    let version_value = version_json
+        .as_deref()
+        .and_then(|d| serde_json::from_slice::<serde_json::Value>(d).ok());
+    let libs = installer_libraries(&profile, version_value.as_ref());
+    if let Err(e) = prefetch_libraries(http, libs, log).await {
+        log(format!("Не удалось заранее скачать библиотеки ({e:#}) — их скачает установщик"));
+    }
+
     let mut ok = run_installer(java, &installer, "--installClient", &root, log).await?;
     if !ok {
         ok = run_installer(java, &installer, "--install-client", &root, log).await?;
@@ -385,9 +400,109 @@ pub async fn install(
     Ok((id, version))
 }
 
+/// Библиотека из install_profile.json / version.json установщика
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PrefetchLib {
+    path: String,
+    url: String,
+    sha1: String,
+    size: Option<u64>,
+}
+
+/// Библиотеки, которые установщик стал бы качать сам. Без URL (их собирают процессоры)
+/// и без SHA-1 — пропускаем: такие пусть остаются установщику.
+fn installer_libraries(profile: &serde_json::Value, version: Option<&serde_json::Value>) -> Vec<PrefetchLib> {
+    let mut out: Vec<PrefetchLib> = Vec::new();
+    for doc in std::iter::once(profile).chain(version) {
+        let Some(libs) = doc["libraries"].as_array() else { continue };
+        for lib in libs {
+            let art = &lib["downloads"]["artifact"];
+            let (Some(path), Some(url), Some(sha1)) =
+                (art["path"].as_str(), art["url"].as_str(), art["sha1"].as_str())
+            else {
+                continue;
+            };
+            let safe = !path.is_empty()
+                && std::path::Path::new(path)
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)));
+            if url.is_empty() || !url.starts_with("https://") || !safe || sha1.len() != 40 {
+                continue;
+            }
+            if out.iter().any(|l| l.path == path) {
+                continue;
+            }
+            out.push(PrefetchLib {
+                path: path.to_string(),
+                url: url.to_string(),
+                sha1: sha1.to_lowercase(),
+                size: art["size"].as_u64(),
+            });
+        }
+    }
+    out
+}
+
+async fn prefetch_libraries(
+    http: &HttpClient,
+    libs: Vec<PrefetchLib>,
+    log: &(dyn Fn(String) + Send + Sync),
+) -> Result<()> {
+    use futures::StreamExt;
+    let root = libraries_dir()?;
+    let mut todo = Vec::new();
+    for lib in libs {
+        let dest = root.join(&lib.path);
+        if !crate::engine::core::http::file_matches_size(&dest, lib.size).await {
+            todo.push((lib, dest));
+        }
+    }
+    if todo.is_empty() {
+        return Ok(());
+    }
+    log(format!("Скачиваю библиотеки загрузчика заранее: {}", todo.len()));
+    let total = todo.len() as u64;
+    let span = crate::engine::core::pace::Span::start("библиотеки загрузчика");
+    let mut stream = futures::stream::iter(todo.into_iter().map(|(lib, dest)| {
+        let http = http.clone();
+        async move {
+            let expected = VerifiedDownload::new().with_sha1(lib.sha1).size_opt(lib.size);
+            http.download_verified(&lib.url, &dest, expected).await
+        }
+    }))
+    .buffer_unordered(16);
+    let mut first_err = None;
+    while let Some(r) = stream.next().await {
+        if let Err(e) = r {
+            first_err.get_or_insert(e);
+        }
+    }
+    span.finish(total);
+    first_err.map_or(Ok(()), Err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installer_libraries_are_collected_safely() {
+        let profile = serde_json::json!({ "libraries": [
+            { "downloads": { "artifact": { "path": "net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0.jar", "url": "", "sha1": "a".repeat(40) } } },
+            { "downloads": { "artifact": { "path": "org/ow2/asm/asm/9.7/asm-9.7.jar", "url": "https://maven.minecraftforge.net/org/ow2/asm/asm/9.7/asm-9.7.jar", "sha1": "B".repeat(40), "size": 10 } } },
+            { "downloads": { "artifact": { "path": "../evil.jar", "url": "https://maven.minecraftforge.net/evil.jar", "sha1": "c".repeat(40) } } },
+            { "downloads": { "artifact": { "path": "x/no-hash.jar", "url": "https://maven.minecraftforge.net/x.jar" } } }
+        ]});
+        let version = serde_json::json!({ "libraries": [
+            { "downloads": { "artifact": { "path": "org/ow2/asm/asm/9.7/asm-9.7.jar", "url": "https://maven.minecraftforge.net/org/ow2/asm/asm/9.7/asm-9.7.jar", "sha1": "b".repeat(40) } } },
+            { "downloads": { "artifact": { "path": "cpw/mods/securejarhandler/2.1.10/securejarhandler-2.1.10.jar", "url": "https://maven.minecraftforge.net/cpw/mods/securejarhandler/2.1.10/securejarhandler-2.1.10.jar", "sha1": "d".repeat(40) } } }
+        ]});
+        let libs = installer_libraries(&profile, Some(&version));
+        let paths: Vec<_> = libs.iter().map(|l| l.path.as_str()).collect();
+        assert_eq!(paths, ["org/ow2/asm/asm/9.7/asm-9.7.jar", "cpw/mods/securejarhandler/2.1.10/securejarhandler-2.1.10.jar"]);
+        assert_eq!(libs[0].sha1, "b".repeat(40));
+        assert_eq!(libs[0].size, Some(10));
+    }
 
     #[test]
     fn neo_prefix() {

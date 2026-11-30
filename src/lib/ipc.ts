@@ -208,7 +208,7 @@ export const api = {
   cosmeticsMesh: (path: string) => call<{ mesh: CosmeticMesh; textures: string[] }>('cosmetics_mesh', { path }),
   cosmeticsGet: (accountId: string) => call<CosmeticsState>('cosmetics_get', { accountId }),
   cosmeticsSet: (accountId: string, items: string[]) => call<CosmeticsState>('cosmetics_set', { accountId, items }),
-  /** Купить предмет: открывает оплату ЮKassa в браузере */
+  /** Купить предмет: открывает оплату LAVA в браузере */
   shopBuy: (accountId: string, item: string) => call<{ paymentId: string; url: string }>('shop_buy', { accountId, item }),
   shopPayment: (accountId: string, paymentId: string) =>
     call<{ status: 'pending' | 'succeeded' | 'canceled' | null; item: string; owned: string[] }>('shop_payment', { accountId, paymentId }),

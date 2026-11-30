@@ -253,7 +253,7 @@ pub async fn set_selection(
     Ok(state(&v))
 }
 
-/// Начать покупку предмета: сервер создаёт платёж ЮKassa и отдаёт страницу оплаты
+/// Начать покупку предмета: сервер создаёт счёт LAVA и отдаёт страницу оплаты
 pub async fn buy(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, item: &str) -> Result<Value> {
     if item.is_empty() || item.len() > 32 || !item.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
         bail!("Такого предмета нет");
@@ -268,7 +268,7 @@ pub async fn buy(http: &HttpClient, vault: &SecretsVault, server: &str, account:
     Ok(v)
 }
 
-/// Статус платежа (сервер заодно перепроверяет его у ЮKassa) и что теперь куплено
+/// Статус платежа (сервер заодно перепроверяет его у LAVA) и что теперь куплено
 pub async fn payment(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, id: &str) -> Result<Value> {
     if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         bail!("Неверный номер платежа");

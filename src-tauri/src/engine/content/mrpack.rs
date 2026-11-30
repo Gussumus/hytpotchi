@@ -43,6 +43,9 @@ fn safe_relative(path: &str) -> Result<PathBuf> {
     }
 }
 
+/// Сколько файлов модпака качать одновременно
+const PACK_CONCURRENCY: usize = 16;
+
 /// Прогресс установки модпака: (подпись, сделано, всего)
 pub type PackProgress<'a> = &'a (dyn Fn(&str, u64, u64) + Send + Sync);
 
@@ -88,32 +91,40 @@ pub async fn install_mrpack(
 
     let result: Result<()> = async {
         // Файлы модпака
-        let mut jobs: Vec<(String, PathBuf, VerifiedDownload)> = Vec::new();
+        let mut jobs: Vec<(Vec<String>, PathBuf, VerifiedDownload)> = Vec::new();
         for f in &index.files {
             let client_env = f.env.as_ref().and_then(|e| e.get("client")).map(String::as_str);
             if client_env == Some("unsupported") {
                 continue;
             }
-            let url = f.downloads.first().context("У файла нет ссылки")?.clone();
+            if f.downloads.is_empty() {
+                bail!("У файла {} нет ссылки", f.path);
+            }
             let mut expected = VerifiedDownload::new().size_opt(f.file_size);
             if let Some(sha1) = f.hashes.get("sha1") {
                 expected = expected.with_sha1(sha1);
             }
-            jobs.push((url, game_dir.join(safe_relative(&f.path)?), expected));
+            if let Some(sha512) = f.hashes.get("sha512") {
+                expected = expected.with_sha512(sha512);
+            }
+            // В .mrpack у файла может быть несколько ссылок — все идут в запас
+            jobs.push((f.downloads.clone(), game_dir.join(safe_relative(&f.path)?), expected));
         }
         let total = jobs.len() as u64;
         progress("Скачиваем моды", 0, total);
+        let span = crate::engine::core::pace::Span::start("моды модпака");
         let mut done = 0u64;
-        let mut stream = futures::stream::iter(jobs.into_iter().map(|(url, dest, expected)| {
+        let mut stream = futures::stream::iter(jobs.into_iter().map(|(urls, dest, expected)| {
             let http = http.clone();
-            async move { http.download_verified(&url, &dest, expected).await }
+            async move { http.download_any(&urls, &dest, expected).await }
         }))
-        .buffer_unordered(8);
+        .buffer_unordered(PACK_CONCURRENCY);
         while let Some(r) = stream.next().await {
             r?;
             done += 1;
             progress("Скачиваем моды", done, total);
         }
+        span.finish(total);
 
         // overrides и client-overrides
         progress("Распаковываем настройки", 0, 1);
@@ -186,6 +197,9 @@ pub async fn download_from_modrinth(http: &HttpClient, project_id: &str) -> Resu
     let mut expected = VerifiedDownload::new().with_size(file.size);
     if let Some(sha1) = file.hashes.get("sha1") {
         expected = expected.with_sha1(sha1);
+    }
+    if let Some(sha512) = file.hashes.get("sha512") {
+        expected = expected.with_sha512(sha512);
     }
     http.download_verified(&file.url, &dest, expected).await?;
     Ok((dest, project.title))

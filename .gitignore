@@ -32,3 +32,10 @@ server/skins/.dev.vars
 
 # Исходные 3D-модели (скачанные со Sketchfab и т. п.) — у каждой своя лицензия, в репозиторий не кладём
 tools/cosmetics-import/models/
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example

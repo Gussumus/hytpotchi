@@ -116,8 +116,6 @@ export interface CosmeticDef {
   parts: CosmeticPart[]
   /** 3D-модель: если есть, рисуется вместо parts */
   meshes?: CosmeticMeshPart[]
-  /** Автор модели (лицензии CC BY требуют его указать) */
-  credit?: { title?: string; author: string; url: string; license: string }
 }
 
 export interface SkinProfile {

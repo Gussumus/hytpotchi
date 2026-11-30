@@ -10,12 +10,6 @@ import type { MeshItem } from './cosmetics.ts'
 export const MESH_ITEMS: MeshItem[] = [
   {
     "id": "backpack",
-    "credit": {
-      "title": "Hiking Backpack",
-      "author": "Flok_",
-      "url": "https://sketchfab.com/3d-models/a49cffb713294180ae9005309922e969",
-      "license": "CC BY 4.0"
-    },
     "meshes": [
       {
         "bone": "body",
@@ -31,12 +25,6 @@ export const MESH_ITEMS: MeshItem[] = [
   {
     "id": "cat_ears",
     "name": "Лисьи ушки",
-    "credit": {
-      "title": "Accessory Fox Ears",
-      "author": "state_L",
-      "url": "https://sketchfab.com/3d-models/82f5a2d637cd462795ca33168f2fe1b0",
-      "license": "CC BY 4.0"
-    },
     "meshes": [
       {
         "bone": "head",
@@ -51,12 +39,6 @@ export const MESH_ITEMS: MeshItem[] = [
   },
   {
     "id": "crown",
-    "credit": {
-      "title": "Minecraft Crown",
-      "author": "Olaf4549",
-      "url": "https://sketchfab.com/3d-models/88db58200f4d44798adb49a9b48a5579",
-      "license": "CC BY 4.0"
-    },
     "meshes": [
       {
         "bone": "head",
@@ -71,12 +53,6 @@ export const MESH_ITEMS: MeshItem[] = [
   },
   {
     "id": "horns",
-    "credit": {
-      "title": "Horn Accessory",
-      "author": "state_L",
-      "url": "https://sketchfab.com/3d-models/4532c2f82f0d4760845c8fe4242e042c",
-      "license": "CC BY 4.0"
-    },
     "meshes": [
       {
         "bone": "head",
@@ -91,12 +67,6 @@ export const MESH_ITEMS: MeshItem[] = [
   },
   {
     "id": "top_hat",
-    "credit": {
-      "title": "Voxel top hat",
-      "author": "Rovani",
-      "url": "https://sketchfab.com/3d-models/ea9a1d9276584ebda27f3db37fe9c52e",
-      "license": "CC BY 4.0"
-    },
     "meshes": [
       {
         "bone": "head",

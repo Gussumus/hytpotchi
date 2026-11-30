@@ -18,7 +18,7 @@ const FILTERS = [
 ] as const
 type Filter = (typeof FILTERS)[number]['id'] | 'admin'
 
-/** Сколько ждать оплату, опрашивая сервер (страница ЮKassa живёт около 10 минут) */
+/** Сколько ждать оплату, опрашивая сервер. Если игрок заплатит позже, предмет выдаст вебхук LAVA */
 const PAY_WAIT_MS = 15 * 60_000
 const PAY_POLL_MS = 3000
 
@@ -290,7 +290,7 @@ export function Cosmetics() {
                   className="btn primary"
                   disabled={busy || !shopOpen || paying !== null}
                   onClick={() => buy(current)}
-                  title={shopOpen ? 'Оплата картой или через СБП (ЮKassa)' : 'Магазин скоро откроется'}
+                  title={shopOpen ? 'Оплата картой или через СБП (LAVA)' : 'Магазин скоро откроется'}
                 >
                   <IconCrown size={16} /> {shopOpen ? `Купить за ${current.price} ₽` : 'Скоро в продаже'}
                 </button>

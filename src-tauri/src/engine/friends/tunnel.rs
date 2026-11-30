@@ -119,10 +119,16 @@ async fn connect(url: &str, credential: &str) -> Result<Ws> {
     let mut req = url.into_client_request()?;
     req.headers_mut()
         .insert("authorization", HeaderValue::from_str(&format!("Bearer {credential}"))?);
-    let (ws, _) = tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(req))
-        .await
-        .context("Сервер Hytpotchi не ответил")?
-        .context("Не удалось подключиться к туннелю")?;
+    // disable_nagle = true: Minecraft шлёт много мелких пакетов. С алгоритмом Нейгла система
+    // придерживает их до подтверждения, а Windows подтверждает с задержкой до 200 мс —
+    // отсюда периодические скачки пинга через релей и Cloudflare.
+    let (ws, _) = tokio::time::timeout(
+        Duration::from_secs(15),
+        tokio_tungstenite::connect_async_with_config(req, None, true),
+    )
+    .await
+    .context("Сервер Hytpotchi не ответил")?
+    .context("Не удалось подключиться к туннелю")?;
     Ok(ws)
 }
 
@@ -237,6 +243,35 @@ async fn guest_connection(
         Ok(ws) => pipe(ws, tcp).await,
         Err(e) => log::warn!("Туннель гостя: {e:#}"),
     }
+}
+
+/// Отдельное соединение с лаунчером хозяина (не с игрой) — например, чтобы получить моды.
+/// Путь: прямое соединение лаунчеров (если вышло) → релей в России → Cloudflare.
+/// Проброс UPnP не годится: он ведёт прямо в мир Minecraft, минуя лаунчер хозяина.
+pub async fn side_stream(server: &str, host_id: &str, pass: JoinPass, punch: Option<PunchSource>) -> Result<TcpStream> {
+    // Пара сокетов на 127.0.0.1: один конец отдаём вызывающему, другой ведём к хозяину
+    // теми же путями, что и соединения игры
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.context("Не удалось открыть локальный порт")?;
+    let addr = listener.local_addr()?;
+    let client = TcpStream::connect(addr).await?;
+    let (local, _) = listener.accept().await?;
+    let (server, host_id) = (server.to_string(), host_id.to_string());
+    tokio::spawn(async move {
+        if let Some(punch) = punch {
+            let state = tokio::sync::Mutex::new(PunchState::default());
+            if let Some(session) = punched(&punch, &state).await {
+                if let Err(e) = session.carry(local).await {
+                    log::warn!("Прямое соединение оборвалось: {e:#}");
+                }
+                return;
+            }
+        }
+        let pass = JoinPass { direct: None, ..pass };
+        let (skip_direct, skip_via) = (AtomicBool::new(true), AtomicBool::new(false));
+        guest_connection(local, &server, &host_id, pass, &skip_direct, &skip_via).await;
+    });
+    let _ = client.set_nodelay(true);
+    Ok(client)
 }
 
 #[derive(Deserialize)]
@@ -408,6 +443,23 @@ impl Tunnels {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Соединения туннеля — без алгоритма Нейгла, иначе пинг скачет
+    #[tokio::test]
+    async fn connect_disables_nagle() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (s, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(s).await.unwrap();
+            while ws.next().await.is_some() {}
+        });
+        let ws = connect(&format!("ws://127.0.0.1:{port}/api/tunnel/x/join"), "t").await.unwrap();
+        match ws.get_ref() {
+            tokio_tungstenite::MaybeTlsStream::Plain(tcp) => assert!(tcp.nodelay().unwrap()),
+            _ => panic!("ожидался обычный TCP"),
+        }
+    }
 
     #[test]
     fn urls() {

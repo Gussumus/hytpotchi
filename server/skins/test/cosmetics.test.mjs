@@ -31,7 +31,6 @@ for (const c of CATALOG) {
 const { readFileSync, existsSync } = await import('node:fs')
 const assets = new URL('../assets/', import.meta.url)
 for (const c of CATALOG.filter((c) => c.meshes)) {
-  assert.ok(c.credit?.author && c.credit.url.startsWith('https://') && c.credit.license, `${c.id}: автор модели`)
   assert.ok(c.meshes.length > 0)
   for (const m of c.meshes) {
     assert.ok(['head', 'body', 'left_arm', 'right_arm'].includes(m.bone), `${c.id}: кость`)

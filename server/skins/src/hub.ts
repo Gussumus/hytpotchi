@@ -26,6 +26,7 @@
  *   punch/wait   {nonce}                → {answer: {addr, cert} | null}     гость: ответ хозяина
  *   pack     {pack}                      → {hash}   (опись модов сборки хозяина, до 1 МБ)
  *   pack/get {id}                        → {pack, hash}   (опись сборки друга — только друзьям)
+ *   cf/fingerprints {fingerprints}       → {enabled, matches}   (моды на CurseForge по murmur2)
  *
  * Ник уникален без учёта регистра и совпадает с ником в игре — поэтому скины
  * других игроков не путаются. Пароль хранится как PBKDF2-SHA256 (100 000 итераций, соль),
@@ -33,6 +34,7 @@
  */
 
 import { signRelay } from './relaytoken.ts'
+import { cleanFingerprints, lookupFingerprints, type CfMatch } from './curseforge.ts'
 
 export interface StorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>
@@ -271,12 +273,32 @@ export class Hub {
   private tunnels: TunnelControl | null
   private now: () => number
   private via: RelayVia | null
+  /** Поиск модов на CurseForge (ключ API на сервере); null — не настроен */
+  private curseforge: ((fingerprints: number[]) => Promise<CfMatch[]>) | null
 
-  constructor(storage: StorageLike, tunnels: TunnelControl | null, now: () => number = Date.now, via: RelayVia | null = null) {
+  constructor(
+    storage: StorageLike,
+    tunnels: TunnelControl | null,
+    now: () => number = Date.now,
+    via: RelayVia | null = null,
+    curseforge: ((fingerprints: number[]) => Promise<CfMatch[]>) | null = null,
+  ) {
     this.storage = storage
     this.tunnels = tunnels
     this.now = now
     this.via = via
+    this.curseforge = curseforge
+  }
+
+  /** Моды хозяина на CurseForge по fingerprint — чтобы друзья качали их с CDN CurseForge */
+  private async cfFingerprints(body: Record<string, unknown>) {
+    const fingerprints = cleanFingerprints(body.fingerprints)
+    if (!this.curseforge || fingerprints.length === 0) return { enabled: !!this.curseforge, matches: [] }
+    try {
+      return { enabled: true, matches: await this.curseforge(fingerprints) }
+    } catch {
+      throw new HttpError(502, 'CurseForge недоступен')
+    }
   }
 
   // ---------- Хранилище ----------
@@ -762,7 +784,8 @@ export class Hub {
       if (request.method !== 'POST') throw new HttpError(405, 'Только POST')
       const text = await request.text()
       // Опись сборки бывает большой; остальные запросы — маленькие
-      if (text.length > (path === '/api/friends/pack' ? MAX_PACK : MAX_BODY)) throw new HttpError(413, 'Слишком большой запрос')
+      const limit = path === '/api/friends/pack' ? MAX_PACK : path === '/api/friends/cf/fingerprints' ? 64 * 1024 : MAX_BODY
+      if (text.length > limit) throw new HttpError(413, 'Слишком большой запрос')
       let body: Record<string, unknown> = {}
       if (text) {
         try {
@@ -837,6 +860,8 @@ export class Hub {
           return json(await this.putPack(me, text))
         case '/api/friends/pack/get':
           return json(await this.getPack(me, body))
+        case '/api/friends/cf/fingerprints':
+          return json(await this.cfFingerprints(body))
         default:
           throw new HttpError(404, 'Нет такого действия')
       }
@@ -891,8 +916,13 @@ export function relayVia(env: { RELAY_URL?: string; RELAY_KEY?: string } | undef
 export class FriendsHub {
   private hub: Hub
 
-  constructor(state: { storage: StorageLike }, env: { TUNNEL?: DONamespace; RELAY_URL?: string; RELAY_KEY?: string }) {
-    this.hub = new Hub(state.storage, tunnelControl(env?.TUNNEL), Date.now, relayVia(env))
+  constructor(
+    state: { storage: StorageLike },
+    env: { TUNNEL?: DONamespace; RELAY_URL?: string; RELAY_KEY?: string; CURSEFORGE_API_KEY?: string },
+  ) {
+    const cfKey = env?.CURSEFORGE_API_KEY?.trim()
+    const curseforge = cfKey ? (fp: number[]) => lookupFingerprints(cfKey, fp) : null
+    this.hub = new Hub(state.storage, tunnelControl(env?.TUNNEL), Date.now, relayVia(env), curseforge)
   }
 
   fetch(request: Request): Promise<Response> {

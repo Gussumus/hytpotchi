@@ -229,6 +229,9 @@ async fn install_version(
     if let Some(sha1) = file.hashes.get("sha1") {
         expected = expected.with_sha1(sha1);
     }
+    if let Some(sha512) = file.hashes.get("sha512") {
+        expected = expected.with_sha512(sha512);
+    }
     http.download_verified(&file.url, &dir.join(&filename), expected).await?;
 
     // Старый файл этого же проекта убираем, чтобы не было дубликатов
