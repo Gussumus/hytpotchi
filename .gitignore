@@ -30,7 +30,7 @@ src-tauri/tauri.release.json
 server/skins/.wrangler
 server/skins/.dev.vars
 
-# Исходные 3D-модели (скачанные со Sketchfab и т. п.) — у каждой своя лицензия, в репозиторий не кладём
+# Исходные 3D-модели в репозиторий не кладём
 tools/cosmetics-import/models/
 
 # wrangler files
