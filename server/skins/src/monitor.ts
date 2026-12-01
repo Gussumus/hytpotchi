@@ -4,8 +4,8 @@
  * Сервер на Cloudflare не может сам постучаться на VPS по IP, поэтому наоборот: VPS раз в 5 минут
  * (server/relay/monitor.sh) проверяет свой релей и этот сервер и присылает «я жив»:
  *   POST /api/monitor/beat {relay: true|false}   [Bearer RELAY_KEY] → {ok, chat}
- * Сервер не отвечает — VPS пишет в Telegram сам; VPS молчит больше SILENT_MS — пишет этот сервер
- * (крон раз в 5 минут, wrangler.toml).
+ * VPS молчит больше SILENT_MS — пишет этот сервер (крон раз в 5 минут, wrangler.toml); релей не отвечает —
+ * тоже этот сервер, по сигналу. Из России Telegram недоступен: если упадёт сам сервер, VPS написать не сможет.
  *
  * Telegram: ключ бота — секрет TELEGRAM_TOKEN (wrangler secret put TELEGRAM_TOKEN). Куда писать,
  * сервер узнаёт сам: владелец пишет боту любое сообщение, сервер находит этот чат (getUpdates)
@@ -25,6 +25,8 @@ export interface MonitorState {
   relayOk: boolean | null
   /** Уже написали, что VPS молчит (чтобы не повторять каждые 5 минут) */
   vpsDown: boolean
+  /** Уже написали, что релей не отвечает */
+  relayDown?: boolean
   /** Чат владельца в Telegram */
   chat: { id: number; name: string } | null
 }
@@ -72,14 +74,7 @@ export async function findChat(env: MonitorEnv): Promise<MonitorState['chat']> {
  * Возвращает новое состояние (сообщения уже отправлены).
  */
 export async function cronCheck(env: MonitorEnv, state: MonitorState, now = Date.now()): Promise<MonitorState> {
-  let next = state
-  if (env.TELEGRAM_TOKEN && !next.chat) {
-    const chat = await findChat(env)
-    if (chat) {
-      next = { ...next, chat }
-      await telegram(env, chat.id, '✅ Оповещения Hytpotchi включены. Сюда придёт сообщение, если сервер или релей на VPS перестанут отвечать, и ещё одно — когда всё заработает.')
-    }
-  }
+  let next = await ensureChat(env, state)
   // VPS ещё ни разу не присылал сигнал — следить не за чем
   if (next.beatAt !== null && !next.vpsDown && now - next.beatAt > SILENT_MS) {
     const sent = await telegram(
@@ -93,10 +88,28 @@ export async function cronCheck(env: MonitorEnv, state: MonitorState, now = Date
   return next
 }
 
-/** Сигнал от VPS. Возвращает новое состояние; если VPS «вернулся» — пишет об этом */
+/** Найти чат владельца, если ещё не знаем, и поздороваться */
+async function ensureChat(env: MonitorEnv, state: MonitorState): Promise<MonitorState> {
+  if (!env.TELEGRAM_TOKEN || state.chat) return state
+  const chat = await findChat(env)
+  if (!chat) return state
+  await telegram(env, chat.id, '✅ Оповещения Hytpotchi включены. Сюда придёт сообщение, если сервер или релей на VPS перестанут отвечать, и ещё одно — когда всё заработает. Новые обращения игроков и модели на рассмотрение тоже придут сюда.')
+  return { ...state, chat }
+}
+
+/**
+ * Сигнал от VPS (раз в 5 минут). Из России VPS не достучится до Telegram, поэтому о релее пишет
+ * этот сервер: «не отвечает» — один раз, «снова работает» — когда заработал. Заодно ищет чат владельца.
+ */
 export async function onBeat(env: MonitorEnv, state: MonitorState, relay: boolean, now = Date.now()): Promise<MonitorState> {
-  if (state.vpsDown) await telegram(env, state.chat?.id, `✅ Hytpotchi: VPS снова на связи${relay ? '' : ', но релей не отвечает'}.`)
-  return { ...state, beatAt: now, relayOk: relay, vpsDown: false }
+  let next = await ensureChat(env, state)
+  const chat = next.chat?.id
+  if (next.vpsDown) await telegram(env, chat, `✅ Hytpotchi: VPS снова на связи${relay ? '' : ', но релей не отвечает'}.`)
+  else if (!relay && !next.relayDown) {
+    await telegram(env, chat, '⚠️ Hytpotchi: релей на VPS не отвечает — сторож его перезапускает. Игра с друзьями без VPN может не работать.')
+  } else if (relay && next.relayDown) await telegram(env, chat, '✅ Hytpotchi: релей на VPS снова работает.')
+  next = { ...next, beatAt: now, relayOk: relay, vpsDown: false, relayDown: !relay }
+  return next
 }
 
 /** Ключ VPS совпадает с RELAY_KEY (сравнение без утечки времени) */

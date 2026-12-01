@@ -2,10 +2,12 @@
 # Сторож Hytpotchi на VPS — запускается раз в 5 минут (hytpotchi-monitor.timer).
 #
 #  1. Проверяет релей здесь же (http://127.0.0.1:$PORT/). Не отвечает два раза подряд —
-#     перезапускает службу hytpotchi-relay и пишет владельцу в Telegram.
-#  2. Шлёт серверу Hytpotchi на Cloudflare сигнал «я жив» (POST /api/monitor/beat, ключ RELAY_KEY).
-#     Сервер в ответ сообщает чат владельца в Telegram. Если VPS замолчит, напишет уже сервер.
-#  3. Сервер не отвечает два раза подряд — пишет владельцу сам; заработал — пишет, что заработал.
+#     перезапускает службу hytpotchi-relay.
+#  2. Шлёт серверу Hytpotchi на Cloudflare сигнал «я жив» (POST /api/monitor/beat, ключ RELAY_KEY)
+#     с состоянием релея — владельцу в Telegram пишет сервер (из России Telegram с VPS недоступен).
+#     Если VPS замолчит, сервер тоже напишет.
+#  3. Сервер не отвечает два раза подряд — пробует написать владельцу сам (сработает, только если
+#     Telegram доступен с VPS, например через прокси в TELEGRAM_API).
 #
 # Настройки — в /etc/hytpotchi-relay.env (те же, что у релея): RELAY_KEY, PORT, TELEGRAM_TOKEN,
 # необязательно WORKER_URL. Состояние — в /var/lib/hytpotchi-monitor.
@@ -30,7 +32,7 @@ say() {
   local chat
   chat=$(get chat "")
   [ -n "${TELEGRAM_TOKEN:-}" ] && [ -n "$chat" ] || return 0
-  curl -fsS -m 15 "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
+  curl -fsS -m 8 "${TELEGRAM_API:-https://api.telegram.org}/bot${TELEGRAM_TOKEN}/sendMessage" \
     -d "chat_id=${chat}" --data-urlencode "text=$1" >/dev/null || true
 }
 
