@@ -15,6 +15,12 @@
  *       parts — [{bone, pivot, rot?, anim?, file}], file — имя mesh-файла из files;
  *       files — {"mesh.json": {...}, "tex0.png": "<base64>"}
  *   models/delete {id}                    → {items}
+ *
+ * 3D-модельер (роль из вкладки «Админ» → «Админы») загружает только черновики: их нет в магазине,
+ * в каталоге они видны только моду в игре, надеть черновик может только автор (models/wear).
+ * Готовый черновик модельер отправляет на рассмотрение (models/submit), админ одобряет
+ * (models/approve — предмет уходит в магазин, автору выдаётся бесплатно) или отклоняет с
+ * комментарием (models/reject). Модельер видит и меняет только свои черновики.
  */
 import { BASE_CATALOG, setCustomItems, type CustomItem, type MeshPart } from './cosmetics.ts'
 
@@ -28,6 +34,18 @@ export interface StoredModel extends CustomItem {
   files: string[]
   by: string
   at: number
+  /** Черновик модельера и где он сейчас; нет — опубликован (в магазине) */
+  status?: ModelStatus
+  /** Почему админ отклонил */
+  note?: string
+}
+
+export type ModelStatus = 'draft' | 'review' | 'rejected'
+
+/** Кто действует: админ/владелец (staff) или 3D-модельер */
+export interface ModelActor {
+  nick: string
+  staff: boolean
 }
 
 export class ModelError extends Error {
@@ -50,6 +68,8 @@ const MAX_TRIANGLES = 6000
 const MAX_PNG = 1024 * 1024
 const MAX_TOTAL = 4 * 1024 * 1024
 const MAX_MODELS = 100
+/** Черновиков у одного модельера */
+const MAX_DRAFTS = 10
 /** Как часто сервер перечитывает список из KV (другие копии Worker'а могли его поменять) */
 const REFRESH_MS = 30_000
 
@@ -87,6 +107,7 @@ const toItem = (m: StoredModel): CustomItem => ({
   ...(m.spot !== undefined && { spot: m.spot }),
   price: m.price,
   meshes: m.meshes,
+  ...(m.status && { draft: true, author: m.author ?? '' }),
 })
 
 /** Подтянуть загруженные модели в каталог (не чаще раза в REFRESH_MS). Зовётся перед запросами API */
@@ -265,40 +286,135 @@ export function prepareModel(body: Record<string, unknown>, prev: StoredModel | 
 
 // ── Действия админки ────────────────────────────────────────────────────────────
 
-/** Список загруженных моделей */
-export async function listModels(env: ModelsEnv) {
-  return { items: await readIndex(env) }
+async function writeIndex(env: ModelsEnv, next: StoredModel[]) {
+  const raw = JSON.stringify(next)
+  await env.SKINS.put(INDEX_KEY, raw)
+  apply(raw)
+}
+
+const STAFF: ModelActor = { nick: '', staff: true }
+
+const mine = (m: StoredModel, actor: ModelActor) => !!m.status && m.author === actor.nick.toLowerCase()
+
+/** Модель, которую этот человек может менять: админ — любую, модельер — свой черновик */
+async function editable(env: ModelsEnv, id: unknown, actor: ModelActor) {
+  const list = await readIndex(env)
+  const model = list.find((m) => m.id === id)
+  if (!model || (!actor.staff && !mine(model, actor))) throw new ModelError('Такой модели нет', 404)
+  return { list, model }
+}
+
+/** Список загруженных моделей: админу — все, модельеру — свои черновики */
+export async function listModels(env: ModelsEnv, actor: ModelActor = STAFF) {
+  const items = await readIndex(env)
+  return { items: actor.staff ? items : items.filter((m) => mine(m, actor)) }
 }
 
 /** Сохранить модель (новую или новую версию): файлы, потом список, потом удалить старые файлы */
-export async function saveModel(env: ModelsEnv, body: Record<string, unknown>, by: string) {
+export async function saveModel(env: ModelsEnv, body: Record<string, unknown>, actor: ModelActor | string) {
+  const who: ModelActor = typeof actor === 'string' ? { nick: actor, staff: true } : actor
+  const me = who.nick.toLowerCase()
   const list = await readIndex(env)
   const prev = list.find((m) => m.id === body.id)
+  if (!who.staff) {
+    if (prev && !prev.status) throw new ModelError('Предмет с таким id уже в магазине — выберите другой id', 409)
+    if (prev && prev.author !== me) throw new ModelError('Этот id уже занят другим модельером — выберите другой', 409)
+    if (!prev && BASE_CATALOG.some((c) => c.id === body.id)) throw new ModelError('Этот id занят встроенным предметом — выберите другой', 409)
+    if (!prev && list.filter((m) => m.status && m.author === me).length >= MAX_DRAFTS) {
+      throw new ModelError(`У вас уже ${MAX_DRAFTS} черновиков — удалите ненужные`)
+    }
+  }
   if (!prev && list.length >= MAX_MODELS) throw new ModelError(`Загружено уже ${MAX_MODELS} моделей — удалите ненужные`)
-  const { model, files } = prepareModel(body, prev, by)
+  const { model, files } = prepareModel(body, prev, who.nick)
+  if (!who.staff) {
+    // Изменённый черновик заново ждёт отправки на рассмотрение
+    model.status = 'draft'
+    model.author = me
+  } else if (prev?.status) {
+    // Админ поправил чужой черновик — он остаётся черновиком того же автора
+    model.status = prev.status
+    model.author = prev.author
+    if (prev.note) model.note = prev.note
+  }
   const dir = dirOf(model.id)
   for (const [name, data] of files) await env.SKINS.put(`${FILE_PREFIX}${dir}/${name}`, data)
-  const next = [...list.filter((m) => m.id !== model.id), model]
-  const raw = JSON.stringify(next)
-  await env.SKINS.put(INDEX_KEY, raw)
-  apply(raw)
+  await writeIndex(env, [...list.filter((m) => m.id !== model.id), model])
   for (const name of prev?.files ?? []) {
     if (!files.has(name)) await env.SKINS.delete(`${FILE_PREFIX}${dir}/${name}`)
   }
-  return { items: next }
+  return listModels(env, who)
 }
 
 /** Удалить модель: новый предмет пропадает из каталога, у встроенного возвращается прежняя модель */
-export async function deleteModel(env: ModelsEnv, id: unknown) {
-  const list = await readIndex(env)
-  const prev = list.find((m) => m.id === id)
-  if (!prev) throw new ModelError('Такой модели нет', 404)
-  const next = list.filter((m) => m.id !== id)
-  const raw = JSON.stringify(next)
-  await env.SKINS.put(INDEX_KEY, raw)
-  apply(raw)
+export async function deleteModel(env: ModelsEnv, id: unknown, actor: ModelActor = STAFF) {
+  const { list, model: prev } = await editable(env, id, actor)
+  await writeIndex(
+    env,
+    list.filter((m) => m.id !== id),
+  )
   for (const name of prev.files) await env.SKINS.delete(`${FILE_PREFIX}${dirOf(prev.id)}/${name}`)
-  return { items: next }
+  return listModels(env, actor)
+}
+
+/** Модельер: отправить черновик на рассмотрение */
+export async function submitModel(env: ModelsEnv, id: unknown, actor: ModelActor) {
+  const { list, model } = await editable(env, id, actor)
+  if (!model.status) throw new ModelError('Эта модель уже в магазине')
+  if (model.status === 'review') throw new ModelError('Модель уже на рассмотрении')
+  const { note: _note, ...rest } = model
+  await writeIndex(
+    env,
+    list.map((m) => (m.id === model.id ? { ...rest, status: 'review' as const } : m)),
+  )
+  return listModels(env, actor)
+}
+
+/** Админ: одобрить черновик — он уходит в магазин. Название и цену можно поправить */
+export async function approveModel(env: ModelsEnv, body: Record<string, unknown>, actor: ModelActor) {
+  const { list, model } = await editable(env, body.id, actor)
+  if (model.status !== 'review') throw new ModelError('Одобрить можно только модель, отправленную на рассмотрение')
+  const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : model.name
+  if (name.length > 40) throw new ModelError('Название — до 40 символов')
+  const price = body.price === undefined ? model.price : Number(body.price)
+  if (!Number.isInteger(price) || price < 0 || price > 10000) throw new ModelError('Цена — целое число рублей от 0 до 10000')
+  const { status: _s, note: _n, ...rest } = model
+  await writeIndex(
+    env,
+    list.map((m) => (m.id === model.id ? { ...rest, name, price } : m)),
+  )
+  return { ...(await listModels(env, actor)), author: model.author ?? '' }
+}
+
+/** Админ: вернуть модель автору с комментарием, что исправить */
+export async function rejectModel(env: ModelsEnv, body: Record<string, unknown>, actor: ModelActor) {
+  const { list, model } = await editable(env, body.id, actor)
+  if (model.status !== 'review') throw new ModelError('Отклонить можно только модель, отправленную на рассмотрение')
+  const note = typeof body.note === 'string' ? body.note.replace(/\s+/g, ' ').trim().slice(0, 300) : ''
+  if (!note) throw new ModelError('Напишите автору, что исправить')
+  await writeIndex(
+    env,
+    list.map((m) => (m.id === model.id ? { ...model, status: 'rejected' as const, note } : m)),
+  )
+  return listModels(env, actor)
+}
+
+/** Свой черновик модельера — для примерки в игре */
+export async function ownDraft(env: ModelsEnv, id: unknown, actor: ModelActor) {
+  const { model } = await editable(env, id, actor)
+  if (!mine(model, actor)) throw new ModelError('Примерить в игре можно только свой черновик')
+  return model
+}
+
+/** Аккаунт переименовали — его черновики остаются за ним */
+export async function renameAuthor(env: ModelsEnv, from: string, to: string) {
+  const a = from.toLowerCase()
+  const b = to.toLowerCase()
+  const list = await readIndex(env)
+  if (a === b || !list.some((m) => m.author === a)) return
+  await writeIndex(
+    env,
+    list.map((m) => (m.author === a ? { ...m, author: b } : m)),
+  )
 }
 
 /** Только для тестов: забыть кеш списка */

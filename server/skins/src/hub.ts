@@ -40,7 +40,7 @@
 
 import { signRelay } from './relaytoken.ts'
 import { cleanFingerprints, lookupFingerprints, type CfMatch } from './curseforge.ts'
-import { AdminStore, MAX_MESSAGE, type JoinPath } from './admin.ts'
+import { AdminStore, MAX_MESSAGE, STAFF_LISTS, type JoinPath, type StaffList } from './admin.ts'
 import type { SalesConfig } from './sales.ts'
 
 export interface StorageLike {
@@ -412,10 +412,12 @@ export class Hub {
     user.nick = to
     user.aliases = (user.aliases ?? []).filter((a) => a.toLowerCase() !== to.toLowerCase())
     await this.storage.put(`acc:${user.id}`, user)
-    // Права админа и переписка поддержки записаны по нику — переносим на новый
-    const admins = await this.admin.admins()
-    if (admins.includes(nick.toLowerCase())) {
-      await this.admin.setAdmins(admins.map((a) => (a === nick.toLowerCase() ? to.toLowerCase() : a)))
+    // Роли (админ, поддержка, модельер) и переписка поддержки записаны по нику — переносим на новый
+    for (const role of STAFF_LISTS) {
+      const list = await this.admin.roleList(role)
+      if (list.includes(nick.toLowerCase())) {
+        await this.admin.setRoleList(role, list.map((a) => (a === nick.toLowerCase() ? to.toLowerCase() : a)))
+      }
     }
     const thread = await this.admin.thread(user.id)
     if (thread) await this.storage.put(`sup:${user.id}`, { ...thread, nick: to })
@@ -442,6 +444,14 @@ export class Hub {
         return { admins: await this.admin.admins() }
       case 'admins/set':
         return { admins: await this.admin.setAdmins(Array.isArray(body.admins) ? body.admins : []) }
+      case 'roles':
+        return await this.admin.roles()
+      case 'roles/set': {
+        const role = STAFF_LISTS.find((r) => r === body.role) as StaffList | undefined
+        if (!role) throw new HttpError(400, 'Нет такой роли')
+        await this.admin.setRoleList(role, Array.isArray(body.list) ? body.list : [])
+        return await this.admin.roles()
+      }
       case 'support/status': {
         // Игрок: сколько админов в сети и его переписка (прочитанная)
         const me = await this.supportUser(token, body)

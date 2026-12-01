@@ -61,6 +61,10 @@ export interface CosmeticDef {
   price: number
   parts: CosmeticPart[]
   meshes?: MeshPart[]
+  /** Черновик 3D-модельера: не продаётся, в каталоге — только для мода, надеть может только автор */
+  draft?: boolean
+  /** Ник автора черновика (строчными) */
+  author?: string
 }
 
 /** Меш-предмет из tools/cosmetics-import: name и slot — только у новых предметов */
@@ -525,6 +529,9 @@ export interface CustomItem {
   spot?: string
   price: number
   meshes: MeshPart[]
+  /** Черновик модельера (автор — ник строчными); не заменяет встроенные предметы */
+  author?: string
+  draft?: boolean
 }
 
 /**
@@ -535,19 +542,32 @@ export let CATALOG: CosmeticDef[] = BASE_CATALOG
 let SPOT = new Map<string, string | undefined>()
 let IDS = new Set<string>()
 let PRICE = new Map<string, number>()
+/** Черновики: id → автор */
+let DRAFTS = new Map<string, string>()
 indexCatalog()
 
 function indexCatalog() {
   SPOT = new Map(CATALOG.map((c) => [c.id, c.spot]))
   IDS = new Set(CATALOG.map((c) => c.id))
   PRICE = new Map(CATALOG.map((c) => [c.id, c.price]))
+  DRAFTS = new Map(CATALOG.filter((c) => c.draft).map((c) => [c.id, c.author ?? '']))
 }
+
+/** Черновик модельера: не продаётся, не выдаётся, не попадает в акции */
+export const isDraft = (id: string) => DRAFTS.has(id)
 
 /** Пересобрать каталог с загруженными моделями */
 export function setCustomItems(custom: CustomItem[]) {
   const out = BASE_CATALOG.map((c) => ({ ...c }))
   for (const m of custom) {
     const old = out.find((c) => c.id === m.id)
+    if (m.draft) {
+      // Черновик не трогает встроенные и опубликованные предметы
+      if (old) continue
+      const spot = m.spot ?? SLOT_SPOT[m.slot]
+      out.push({ id: m.id, name: m.name, slot: m.slot, price: m.price, parts: [], meshes: m.meshes, ...(spot && { spot }), draft: true, author: m.author ?? '' })
+      continue
+    }
     if (old) {
       // Встроенный предмет: новая модель вместо прежней, цена и название — как настроил админ
       Object.assign(old, { meshes: m.meshes, name: m.name || old.name, price: m.price })
@@ -568,15 +588,20 @@ const MAX_ITEMS = 10
 
 /**
  * Оставить только существующие предметы, без повторов и без двух предметов на одном месте
- * (из спорящих побеждает последний в списке — его надели позже)
+ * (из спорящих побеждает последний в списке — его надели позже).
+ * nick — чей это набор: свой черновик модельер может надеть для проверки в игре.
  */
-export function cleanSelection(raw: unknown, owned: string[] = []): string[] {
+export function cleanSelection(raw: unknown, owned: string[] = [], nick = ''): string[] {
   if (!Array.isArray(raw)) return []
   const out: string[] = []
   const spots = new Set<string>()
+  const me = nick.toLowerCase()
   for (const id of [...raw].reverse()) {
-    // Надеть можно бесплатное или купленное
-    const mine = typeof id === 'string' && IDS.has(id) && (PRICE.get(id) === 0 || owned.includes(id))
+    // Надеть можно бесплатное или купленное; черновик — только автору
+    const mine =
+      typeof id === 'string' &&
+      IDS.has(id) &&
+      (DRAFTS.has(id) ? !!me && DRAFTS.get(id) === me : PRICE.get(id) === 0 || owned.includes(id))
     if (!mine || out.includes(id)) continue
     const spot = SPOT.get(id)
     if (spot && spots.has(spot)) continue

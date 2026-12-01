@@ -8,12 +8,16 @@
  *   POST /api/support/status           [🔑] → {adminsOnline, thread}   «Написать админу»
  *   POST /api/support/send {text, crashId?} [🔑] → {thread}
  *
- * Только админам (POST /api/admin/<действие>, токен аккаунта Hytpotchi):
- *   me                                 → {admin, owner, nick, unread}   unread — непрочитанные в поддержке
+ * Админке (POST /api/admin/<действие>, токен аккаунта Hytpotchi). Роли:
+ *   владелец (ADMIN_NICKS) и админ — всё; «Поддержка» — обращения игроков и карточка игрока
+ *   (только смотреть); 3D-модельер — свои черновики моделей (models*, кроме approve/reject).
+ *   me                                 → {admin, owner, role, access, nick, unread, review}
+ *       access — разделы вкладки «Админ», которые ему видны; review — модели на рассмотрении
  *   support                            → {threads}                переписки игроков
  *   support/thread {userId}            → {thread}                 (отмечается прочитанной)
  *   support/reply {userId, text}       → {thread}
- *   admins {add?, remove?}             → {owners, admins}         менять — только владельцам (ADMIN_NICKS)
+ *   admins {add?, remove?, role?}      → {owners, admins, support, modelers}
+ *       role: admin (по умолчанию; менять — только владельцам) | support | modeler (владельцы и админы)
  *   stats                              → {players, day, week, month, chart}
  *   crashes {id?, limit?}              → {crashes} | {crash}
  *   player {nick}                      → карточка игрока: аккаунт, купленное, счета
@@ -25,14 +29,30 @@
  *   sales/holiday {id, enabled}        → {holidays, custom}       включить / отключить праздник
  *   cosmetics …                        — см. index.ts (выдача и изъятие предметов)
  *   models, models/save, models/delete — 3D-модели косметики из лаунчера (см. cosmetics-custom.ts)
+ *   models/submit {id}                 — модельер отправляет черновик на рассмотрение
+ *   models/approve {id, name?, price?} — админ: в магазин, автору — бесплатно
+ *   models/reject {id, note}           — админ: вернуть автору с комментарием
+ *   models/wear {id, on}               → {items}   модельер надевает свой черновик, чтобы проверить в игре
  *
  * Владельцы — ники из секрета ADMIN_NICKS, их нельзя убрать из лаунчера. Остальных админов
  * добавляют владельцы; список хранится в хабе.
  */
 import { summarize, type DayStats, type JoinPath } from './admin.ts'
-import { deleteModel, listModels, ModelError, saveModel } from './cosmetics-custom.ts'
+import { cleanSelection } from './cosmetics.ts'
+import {
+  approveModel,
+  deleteModel,
+  listModels,
+  ModelError,
+  ownDraft,
+  rejectModel,
+  renameAuthor,
+  saveModel,
+  submitModel,
+  type ModelActor,
+} from './cosmetics-custom.ts'
 import { activeSales, cleanCustomSale, EMPTY_SALES, salesOverview, type SalesConfig } from './sales.ts'
-import { owned, paymentRecord, paymentsOf, settle, ShopError, type ShopEnv } from './shop.ts'
+import { owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, type ShopEnv } from './shop.ts'
 
 interface DONamespace {
   idFromName(name: string): unknown
@@ -134,8 +154,35 @@ const owners = (env: AdminEnv) =>
     .map((n) => n.trim().toLowerCase())
     .filter(Boolean)
 
-/** Роль владельца токена: owner — из ADMIN_NICKS, admin — добавлен в лаунчере */
-export async function adminRole(request: Request, env: AdminEnv): Promise<{ nick: string; owner: boolean } | null> {
+interface Roles {
+  admins: string[]
+  support: string[]
+  modelers: string[]
+}
+
+export type RoleName = 'owner' | 'admin' | 'support' | 'modeler'
+
+/** Кто во вкладке «Админ»: staff — владелец или админ (всё), support и modeler — свои разделы */
+export interface StaffRole {
+  nick: string
+  role: RoleName
+  owner: boolean
+  staff: boolean
+  support: boolean
+  modeler: boolean
+}
+
+/** Разделы вкладки «Админ» */
+const ALL_TABS = ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce']
+/** Действия «Поддержки»: обращения, карточка игрока (смотреть) и отчёт о вылете из обращения */
+const SUPPORT_OPS = ['support', 'support/thread', 'support/reply', 'player', 'crashes']
+/** Действия 3D-модельера: только свои черновики */
+const MODELER_OPS = ['models', 'models/save', 'models/delete', 'models/submit', 'models/wear']
+
+const ROLE_LISTS = { admin: 'admins', support: 'support', modeler: 'modelers' } as const
+
+/** Роль владельца токена: owner — из ADMIN_NICKS, остальные — из списков в хабе. null — никто */
+export async function adminRole(request: Request, env: AdminEnv): Promise<StaffRole | null> {
   if (!env.FRIENDS) return null
   const who = await env.FRIENDS.get(env.FRIENDS.idFromName('hub')).fetch(
     new Request('https://hub/internal/whoami', {
@@ -146,9 +193,27 @@ export async function adminRole(request: Request, env: AdminEnv): Promise<{ nick
   if (!who.ok) return null
   const { user } = (await who.json()) as { user: { nick: string } }
   const nick = user.nick.toLowerCase()
-  if (owners(env).includes(nick)) return { nick: user.nick, owner: true }
-  const { admins } = await hubAdmin<{ admins: string[] }>(env, 'admins')
-  return admins.includes(nick) ? { nick: user.nick, owner: false } : null
+  const owner = owners(env).includes(nick)
+  const roles = owner ? null : await hubAdmin<Roles>(env, 'roles')
+  const admin = owner || !!roles?.admins.includes(nick)
+  const support = admin || !!roles?.support.includes(nick)
+  const modeler = admin || !!roles?.modelers.includes(nick)
+  if (!support && !modeler) return null
+  const role: RoleName = owner ? 'owner' : admin ? 'admin' : support ? 'support' : 'modeler'
+  return { nick: user.nick, role, owner, staff: admin, support, modeler }
+}
+
+/** Какие разделы вкладки «Админ» видны */
+function accessOf(role: StaffRole): string[] {
+  if (role.staff) return ALL_TABS
+  return [...(role.support ? ['support', 'players'] : []), ...(role.modeler ? ['models'] : [])]
+}
+
+function mayRun(role: StaffRole, op: string, body: Record<string, unknown>) {
+  if (op === 'me' || role.staff) return true
+  // «Поддержка» открывает отчёт о вылете из обращения, но не весь список вылетов
+  if (role.support && SUPPORT_OPS.includes(op)) return op !== 'crashes' || typeof body.id === 'string'
+  return role.modeler && MODELER_OPS.includes(op)
 }
 
 /** Ответ на запросы админки и служебные запросы лаунчера; null — путь не наш */
@@ -177,9 +242,10 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
     // mcToken — игрок с лицензией без аккаунта Hytpotchi (ник занят): пишет в поддержку по токену Minecraft
     if (path === '/api/support/status' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
-      const { admins } = await hubAdmin<{ admins: string[] }>(env, 'admins')
+      // «В сети» — все, кто отвечает игрокам: владельцы, админы и «Поддержка»
+      const { admins, support } = await hubAdmin<Roles>(env, 'roles')
       return json(
-        await hubAdmin(env, 'support/status', { admins: [...new Set([...owners(env), ...admins])], mcToken: body.mcToken }, request),
+        await hubAdmin(env, 'support/status', { admins: [...new Set([...owners(env), ...admins, ...support])], mcToken: body.mcToken }, request),
       )
     }
     if (path === '/api/support/send' && request.method === 'POST') {
@@ -192,11 +258,18 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
     if (!role) return json({ error: 'Нет доступа' }, 403)
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
     const op = path.slice('/api/admin/'.length)
+    if (!mayRun(role, op, body)) return json({ error: 'Этот раздел вашей роли недоступен' }, 403)
+    const actor: ModelActor = { nick: role.nick, staff: role.staff }
 
     switch (op) {
       case 'me': {
-        const { threads } = await hubAdmin<{ threads: { unreadAdmin: number }[] }>(env, 'support/threads')
-        return json({ admin: true, owner: role.owner, nick: role.nick, unread: threads.reduce((n, t) => n + (t.unreadAdmin ? 1 : 0), 0) })
+        let unread = 0
+        if (role.support) {
+          const { threads } = await hubAdmin<{ threads: { unreadAdmin: number }[] }>(env, 'support/threads')
+          unread = threads.reduce((n, t) => n + (t.unreadAdmin ? 1 : 0), 0)
+        }
+        const review = role.staff ? (await listModels(env)).items.filter((m) => m.status === 'review').length : 0
+        return json({ admin: true, owner: role.owner, role: role.role, access: accessOf(role), nick: role.nick, unread, review })
       }
 
       case 'support':
@@ -207,21 +280,26 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
         return json(await hubAdmin(env, 'support/reply', { userId: body.userId, text: body.text, by: role.nick }))
 
       case 'admins': {
-        let { admins } = await hubAdmin<{ admins: string[] }>(env, 'admins')
+        let roles = await hubAdmin<Roles>(env, 'roles')
         const add = typeof body.add === 'string' ? body.add.trim() : ''
         const remove = typeof body.remove === 'string' ? body.remove.trim().toLowerCase() : ''
+        const which = body.role === undefined ? 'admin' : body.role
+        if (which !== 'admin' && which !== 'support' && which !== 'modeler') return json({ error: 'Нет такой роли' }, 400)
         if (add || remove) {
-          if (!role.owner) return json({ error: 'Добавлять и убирать админов могут только владельцы' }, 403)
+          // Админов назначают владельцы; «Поддержку» и модельеров — владельцы и админы
+          if (which === 'admin' && !role.owner) return json({ error: 'Добавлять и убирать админов могут только владельцы' }, 403)
+          const key = ROLE_LISTS[which]
+          let list = roles[key]
           if (add) {
             if (!NAME_RE.test(add)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
             const info = await hubAdmin<{ registered: boolean }>(env, 'player', { nick: add })
             if (!info.registered) return json({ error: 'Такого игрока нет в Hytpotchi' }, 404)
-            admins = [...admins, add.toLowerCase()]
+            list = [...list, add.toLowerCase()]
           }
-          if (remove) admins = admins.filter((n) => n !== remove)
-          admins = (await hubAdmin<{ admins: string[] }>(env, 'admins/set', { admins })).admins
+          if (remove) list = list.filter((n) => n !== remove)
+          roles = await hubAdmin<Roles>(env, 'roles/set', { role: key, list })
         }
-        return json({ owners: owners(env), admins })
+        return json({ owners: owners(env), admins: roles.admins, support: roles.support, modelers: roles.modelers })
       }
 
       case 'stats': {
@@ -264,6 +342,7 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
         }
         const r = await hubAdmin<{ from: string; to: string }>(env, 'player/rename', { nick, to })
         await moveNickData(env, r.from, r.to)
+        await renameAuthor(env, r.from, r.to)
         // Закреплённые ники лицензии теперь ведут на новый ник
         const info = await hubAdmin<{ aliases?: string[] }>(env, 'player', { nick: r.to })
         await saveAliases(env, r.to, info.aliases)
@@ -307,11 +386,33 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
 
       // 3D-модели косметики, загруженные из лаунчера (cosmetics-custom.ts)
       case 'models':
-        return json(await listModels(env))
+        return json(await listModels(env, actor))
       case 'models/save':
-        return json(await saveModel(env, body, role.nick))
+        return json(await saveModel(env, body, actor))
       case 'models/delete':
-        return json(await deleteModel(env, body.id))
+        return json(await deleteModel(env, body.id, actor))
+      case 'models/submit':
+        return json(await submitModel(env, body.id, actor))
+      case 'models/reject':
+        return json(await rejectModel(env, body, actor))
+      case 'models/approve': {
+        const { author, ...r } = await approveModel(env, body, actor)
+        // Автору — его предмет бесплатно
+        if (author) {
+          const list = await owned(env, author)
+          if (!list.includes(String(body.id))) await setOwned(env, author, [...list, String(body.id)])
+        }
+        return json(r)
+      }
+      case 'models/wear': {
+        const model = await ownDraft(env, body.id, actor)
+        const key = `cos:${role.nick.toLowerCase()}`
+        const prev = JSON.parse((await env.SKINS.get(key)) ?? '[]') as string[]
+        const next = body.on === false ? prev.filter((id) => id !== model.id) : [...prev.filter((id) => id !== model.id), model.id]
+        const items = cleanSelection(next, await owned(env, role.nick), role.nick)
+        await env.SKINS.put(key, JSON.stringify(items))
+        return json({ items })
+      }
 
       default:
         return json({ error: 'Нет такого действия' }, 404)

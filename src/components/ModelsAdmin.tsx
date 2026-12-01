@@ -5,7 +5,7 @@ import type { CosmeticDef, CosmeticMeshPart } from '../lib/types'
 import { buildCosmetic, DEFAULT_SETTINGS, loadModel, type ImportResult, type ImportSettings, type LoadedModel } from '../lib/meshImport'
 import { ConfirmButton, Empty, Failed, Loading, PanelHead, RefreshButton } from './AdminUi'
 import { SkinViewer3D } from './SkinViewer3D'
-import { IconCheck, IconPackage, IconPencil, IconPlus, IconTrash, IconUpload } from './Icons'
+import { IconCheck, IconPackage, IconPencil, IconPlus, IconSend, IconShirt, IconTrash, IconUpload, IconX } from './Icons'
 import '../styles-models.css'
 
 /** Загруженная модель, как её хранит сервер (cosmetics-custom.ts) */
@@ -19,6 +19,18 @@ interface StoredModel {
   rev: number
   by: string
   at: number
+  /** Черновик 3D-модельера: draft — у автора, review — ждёт админа, rejected — вернули; нет — в магазине */
+  status?: 'draft' | 'review' | 'rejected'
+  /** Автор черновика (ник строчными) */
+  author?: string
+  /** Что исправить — комментарий админа при отклонении */
+  note?: string
+}
+
+const STATUS: Record<NonNullable<StoredModel['status']>, { label: string; cls: string }> = {
+  draft: { label: 'черновик', cls: 'pending' },
+  review: { label: 'на рассмотрении', cls: 'pending' },
+  rejected: { label: 'отклонён', cls: 'canceled' },
 }
 
 type V3 = [number, number, number]
@@ -88,8 +100,12 @@ async function filesFromServer(m: StoredModel) {
   return { files, parts }
 }
 
-/** Вкладка «Админ» → «3D-модели»: свои модели косметики из .glb / .gltf */
-export function ModelsAdmin({ accountId }: { accountId: string }) {
+/**
+ * Вкладка «Админ» → «3D-модели»: свои модели косметики из .glb / .gltf.
+ * staff — владелец или админ: модели сразу в магазине, черновики модельеров одобряет или отклоняет.
+ * Иначе 3D-модельер: только свои черновики — проверить в игре и отправить на рассмотрение.
+ */
+export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: boolean }) {
   const toast = useStore((s) => s.toast)
   const [items, setItems] = useState<StoredModel[] | null>(null)
   const [listError, setListError] = useState<string | null>(null)
@@ -103,6 +119,11 @@ export function ModelsAdmin({ accountId }: { accountId: string }) {
   const [buildError, setBuildError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+  // Модельер: какие черновики сейчас надеты (видны в игре)
+  const [worn, setWorn] = useState<string[]>([])
+  // Админ: решение по модели на рассмотрении
+  const [review, setReview] = useState<{ id: string; mode: 'approve' | 'reject'; name: string; price: number; note: string } | null>(null)
+  const checkAdmin = useStore((s) => s.checkAdmin)
 
   async function loadList() {
     setListBusy(true)
@@ -121,6 +142,7 @@ export function ModelsAdmin({ accountId }: { accountId: string }) {
   useEffect(() => {
     void loadList()
     void loadCatalog()
+    if (!staff) api.cosmeticsGet(accountId).then((c) => setWorn(c.items)).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps -- один раз при открытии
   }, [accountId])
 
@@ -210,7 +232,8 @@ export function ModelsAdmin({ accountId }: { accountId: string }) {
   }
 
   const base = draft ? catalog.find((c) => c.id === draft.id && !items?.some((m) => m.id === c.id)) : undefined
-  const idTaken = !!draft && !draft.existing && !!items?.some((m) => m.id === draft.id)
+  // Модельер не заменяет встроенные и опубликованные предметы — только новые id
+  const idTaken = !!draft && !draft.existing && (!!items?.some((m) => m.id === draft.id) || (!staff && !!base))
   const idOk = !!draft && /^[a-z_]{2,30}$/.test(draft.id)
   const hasModel = !!result || (!!draft?.existing && !model)
   const problem = !draft
@@ -218,7 +241,9 @@ export function ModelsAdmin({ accountId }: { accountId: string }) {
     : !idOk
       ? 'id: 2–30 символов, строчная латиница и _'
       : idTaken
-        ? 'Модель с таким id уже есть — нажмите «Изменить» у неё'
+        ? staff
+          ? 'Модель с таким id уже есть — нажмите «Изменить» у неё'
+          : 'Такой id уже занят — придумайте другой'
         : !base && !draft.existing && !draft.name.trim()
           ? 'Введите название'
           : !hasModel
@@ -243,7 +268,12 @@ export function ModelsAdmin({ accountId }: { accountId: string }) {
         ...payload,
       }
       setItems((await api.adminCall<{ items: StoredModel[] }>(accountId, 'models/save', body)).items)
-      toast('success', 'Модель сохранена. Лаунчер и игра подхватят её в течение минуты')
+      toast(
+        'success',
+        staff && !draft.existing?.status
+          ? 'Модель сохранена. Лаунчер и игра подхватят её в течение минуты'
+          : 'Черновик сохранён. В магазине его нет — проверьте в игре и отправьте на рассмотрение',
+      )
       setDraft(null)
       setModel(null)
       setResult(null)
@@ -261,6 +291,35 @@ export function ModelsAdmin({ accountId }: { accountId: string }) {
       setItems((await api.adminCall<{ items: StoredModel[] }>(accountId, 'models/delete', { id: m.id })).items)
       toast('success', catalog.some((c) => c.id === m.id && c.parts.length > 0) ? 'Модель удалена — у предмета снова прежний вид' : 'Предмет удалён')
       void loadCatalog()
+    } catch (e) {
+      toast('error', (e as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** Действие над моделью из списка: отправить, одобрить, отклонить */
+  async function act(action: string, body: Record<string, unknown>, done: string) {
+    setSaving(true)
+    try {
+      setItems((await api.adminCall<{ items: StoredModel[] }>(accountId, action, body)).items)
+      toast('success', done)
+      setReview(null)
+      void loadCatalog()
+      void checkAdmin()
+    } catch (e) {
+      toast('error', (e as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /** Модельер: надеть или снять свой черновик — он сразу виден в игре */
+  async function wear(m: StoredModel, on: boolean) {
+    setSaving(true)
+    try {
+      setWorn((await api.adminCall<{ items: string[] }>(accountId, 'models/wear', { id: m.id, on })).items)
+      toast('success', on ? `«${m.name}» надет — зайдите в игру (обновится в течение минуты)` : `«${m.name}» снят`)
     } catch (e) {
       toast('error', (e as Error).message)
     } finally {
@@ -289,8 +348,12 @@ export function ModelsAdmin({ accountId }: { accountId: string }) {
     <section className="settings-block">
       <PanelHead
         icon={<IconPackage size={18} />}
-        title="3D-модели косметики"
-        hint="Загрузите модель .glb или .gltf (например, из Blockbench: File → Export → glTF). Можно добавить новый предмет или заменить модель у существующего."
+        title={staff ? '3D-модели косметики' : 'Мои 3D-модели'}
+        hint={
+          staff
+            ? 'Загрузите модель .glb или .gltf (например, из Blockbench: File → Export → glTF). Можно добавить новый предмет или заменить модель у существующего. Модели 3D-модельеров приходят сюда на рассмотрение.'
+            : 'Загрузите модель .glb или .gltf (например, из Blockbench: File → Export → glTF). Это черновик: в магазине его нет, но вы можете надеть его и проверить в игре. Готово — нажмите «Отправить на рассмотрение», админ одобрит или вернёт с комментарием.'
+        }
       >
         <RefreshButton busy={listBusy} onClick={() => void loadList()} />
         <button className="btn primary sm" onClick={startNew} disabled={!!draft}>
@@ -349,11 +412,11 @@ export function ModelsAdmin({ accountId }: { accountId: string }) {
               value={draft.id}
               maxLength={30}
               disabled={!!draft.existing}
-              list="models-catalog-ids"
+              list={staff ? 'models-catalog-ids' : undefined}
               placeholder="например, cool_hat"
               onChange={(e) => {
                 const id = e.target.value.toLowerCase()
-                const known = catalog.find((c) => c.id === id)
+                const known = staff ? catalog.find((c) => c.id === id) : undefined
                 setDraft({ ...draft, id, ...(known && { name: known.name, slot: known.slot, price: known.basePrice ?? known.price }) })
               }}
             />
@@ -370,7 +433,7 @@ export function ModelsAdmin({ accountId }: { accountId: string }) {
             <input value={draft.name} maxLength={40} placeholder={base?.name ?? 'Например, «Ледяная корона»'} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
           </label>
           <label className="field">
-            <span>Цена, ₽ (0 — бесплатно)</span>
+            <span>{staff ? 'Цена, ₽ (0 — бесплатно)' : 'Предлагаемая цена, ₽ (0 — бесплатно)'}</span>
             <input type="number" min={0} max={10000} value={draft.price} onChange={(e) => setDraft({ ...draft, price: Number(e.target.value) })} />
           </label>
           <label className="field">
@@ -383,7 +446,7 @@ export function ModelsAdmin({ accountId }: { accountId: string }) {
               ))}
             </select>
           </label>
-          {base && <div className="muted small admin-form-wide">Это встроенный предмет «{base.name}»: модель заменит прежнюю, старые версии игры покажут его кубами, как раньше.</div>}
+          {base && staff && <div className="muted small admin-form-wide">Это встроенный предмет «{base.name}»: модель заменит прежнюю, старые версии игры покажут его кубами, как раньше.</div>}
 
           {draft.existing && !model ? (
             <div className="muted small admin-form-wide">Сохраним с новыми названием, ценой и местом. Чтобы поменять саму модель или её посадку — выберите файл заново.</div>
@@ -531,29 +594,57 @@ export function ModelsAdmin({ accountId }: { accountId: string }) {
       {!items ? (
         listError && !listBusy ? <Failed error={listError} onRetry={() => void loadList()} /> : <Loading />
       ) : items.length === 0 && !draft ? (
-        <Empty icon={<IconPackage size={20} />} title="Своих моделей пока нет" text="Нажмите «Новая модель» и выберите файл .glb." />
+        <Empty icon={<IconPackage size={20} />} title={staff ? 'Своих моделей пока нет' : 'Черновиков пока нет'} text="Нажмите «Новая модель» и выберите файл .glb." />
       ) : (
         <div className="admin-list">
-          {items.map((m) => {
+          {/* Сначала то, что ждёт решения */}
+          {[...items].sort((a, b) => Number(b.status === 'review') - Number(a.status === 'review')).map((m) => {
             const builtIn = catalog.find((c) => c.id === m.id && c.parts.length > 0)
+            const st = m.status ? STATUS[m.status] : null
+            const deciding = review?.id === m.id ? review : null
             return (
-              <div key={m.id} className="admin-item">
+              <div key={m.id} className="admin-item models-item">
                 <div className="admin-item-main">
                   <div className="admin-item-title">
                     <strong>{m.name}</strong>
                     <span className="tag">{m.price > 0 ? `${m.price} ₽` : 'бесплатно'}</span>
+                    {st ? <span className={`admin-status ${st.cls}`}>{st.label}</span> : staff && <span className="admin-status succeeded">в магазине</span>}
                     {builtIn && <span className="tag">замена модели</span>}
                   </div>
                   <div className="muted small">
-                    <span className="admin-mono">{m.id}</span> · {SLOTS.find((x) => x.id === m.slot)?.label ?? m.slot} · версия {m.rev} · {m.by}, {date(m.at)}
+                    <span className="admin-mono">{m.id}</span> · {SLOTS.find((x) => x.id === m.slot)?.label ?? m.slot} · версия {m.rev}
+                    {m.author && staff && <> · автор {m.author}</>} · {m.by}, {date(m.at)}
                   </div>
+                  {m.status === 'rejected' && m.note && <div className="small models-note">Что исправить: {m.note}</div>}
                 </div>
                 <div className="admin-item-actions">
-                  <button className="btn ghost sm" disabled={saving || !!draft} onClick={() => startEdit(m)}>
-                    <IconPencil size={14} /> Изменить
-                  </button>
+                  {staff && m.status === 'review' && !deciding && (
+                    <>
+                      <button className="btn primary sm" disabled={saving || !!draft} onClick={() => setReview({ id: m.id, mode: 'approve', name: m.name, price: m.price, note: '' })}>
+                        <IconCheck size={14} /> Одобрить
+                      </button>
+                      <button className="btn ghost sm" disabled={saving || !!draft} onClick={() => setReview({ id: m.id, mode: 'reject', name: m.name, price: m.price, note: '' })}>
+                        <IconX size={14} /> Отклонить
+                      </button>
+                    </>
+                  )}
+                  {!staff && (m.status === 'draft' || m.status === 'rejected') && (
+                    <button className="btn primary sm" disabled={saving || !!draft} onClick={() => void act('models/submit', { id: m.id }, 'Отправлено на рассмотрение — админ увидит модель во вкладке «3D-модели»')}>
+                      <IconSend size={14} /> На рассмотрение
+                    </button>
+                  )}
+                  {!staff && m.status && (
+                    <button className="btn ghost sm" disabled={saving} onClick={() => void wear(m, !worn.includes(m.id))}>
+                      <IconShirt size={14} /> {worn.includes(m.id) ? 'Снять' : 'Надеть в игре'}
+                    </button>
+                  )}
+                  {(staff || m.status) && (
+                    <button className="btn ghost sm" disabled={saving || !!draft} onClick={() => startEdit(m)}>
+                      <IconPencil size={14} /> Изменить
+                    </button>
+                  )}
                   <ConfirmButton
-                    question={builtIn ? 'Вернуть прежнюю модель?' : 'Удалить предмет? Купившие его потеряют предмет'}
+                    question={m.status ? 'Удалить черновик?' : builtIn ? 'Вернуть прежнюю модель?' : 'Удалить предмет? Купившие его потеряют предмет'}
                     yes="Удалить"
                     disabled={saving}
                     onConfirm={() => void remove(m)}
@@ -561,6 +652,46 @@ export function ModelsAdmin({ accountId }: { accountId: string }) {
                     <IconTrash size={14} /> Удалить
                   </ConfirmButton>
                 </div>
+                {deciding && (
+                  <form
+                    className="admin-form models-decide"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      if (deciding.mode === 'approve') {
+                        void act('models/approve', { id: m.id, name: deciding.name.trim(), price: Math.max(0, Math.round(deciding.price) || 0) }, `«${deciding.name.trim() || m.name}» теперь в магазине`)
+                      } else void act('models/reject', { id: m.id, note: deciding.note }, 'Модель возвращена автору')
+                    }}
+                  >
+                    {deciding.mode === 'approve' ? (
+                      <>
+                        <label className="field">
+                          <span>Название в магазине</span>
+                          <input value={deciding.name} maxLength={40} onChange={(e) => setReview({ ...deciding, name: e.target.value })} />
+                        </label>
+                        <label className="field">
+                          <span>Цена, ₽ (автор предложил {m.price})</span>
+                          <input type="number" min={0} max={10000} value={deciding.price} onChange={(e) => setReview({ ...deciding, price: Number(e.target.value) })} />
+                        </label>
+                        <div className="muted small admin-form-wide">Предмет сразу появится в магазине, автору {m.author} он выдаётся бесплатно.</div>
+                      </>
+                    ) : (
+                      <label className="field admin-form-wide">
+                        <span>Что исправить — автор увидит этот текст</span>
+                        <textarea rows={2} maxLength={300} value={deciding.note} autoFocus onChange={(e) => setReview({ ...deciding, note: e.target.value })} />
+                      </label>
+                    )}
+                    <div className="admin-form-foot admin-form-wide">
+                      <span className="spacer" />
+                      <button className="btn ghost sm" type="button" onClick={() => setReview(null)}>
+                        Отмена
+                      </button>
+                      <button className="btn primary sm" type="submit" disabled={saving || (deciding.mode === 'reject' && !deciding.note.trim())}>
+                        {saving ? <span className="spinner xs dark" /> : deciding.mode === 'approve' ? <IconCheck size={15} /> : <IconX size={15} />}
+                        {deciding.mode === 'approve' ? 'Одобрить и выложить' : 'Вернуть автору'}
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
             )
           })}

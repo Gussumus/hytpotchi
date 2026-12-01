@@ -9,7 +9,7 @@
  * Если предмет сразу в нескольких акциях — действует самая большая скидка.
  * Бесплатные предметы в акции не входят.
  */
-import { CATALOG } from './cosmetics.ts'
+import { CATALOG, isDraft } from './cosmetics.ts'
 
 export interface Holiday {
   id: string
@@ -111,7 +111,7 @@ const discounted = (price: number, discount: number) => Math.max(1, Math.round((
 /** Цена предмета с учётом акций (undefined — нет такого) */
 export function salePrice(id: string, sales: ActiveSale[]): number | undefined {
   const item = CATALOG.find((c) => c.id === id)
-  if (!item) return undefined
+  if (!item || item.draft) return undefined
   if (item.price <= 0) return item.price
   const best = Math.max(0, ...sales.filter((s) => s.items.includes(id)).map((s) => s.discount))
   return best > 0 ? discounted(item.price, best) : item.price
@@ -126,9 +126,13 @@ export function bundleFor(saleId: string, owned: string[], sales: ActiveSale[]):
   return { name: sale.name, items, price }
 }
 
-/** Каталог для лаунчера и сайта: цены с учётом акций и сами акции */
-export function catalogWithSales(sales: ActiveSale[]) {
-  const items = CATALOG.map((c) => {
+/**
+ * Каталог для лаунчера и сайта: цены с учётом акций и сами акции.
+ * Черновики модельеров — только для мода в игре (drafts), в магазин они не попадают.
+ */
+export function catalogWithSales(sales: ActiveSale[], drafts = false) {
+  const items = CATALOG.filter((c) => drafts || !c.draft).map((c) => {
+    if (c.draft) return c
     const price = salePrice(c.id, sales) ?? c.price
     return price === c.price ? c : { ...c, price, basePrice: c.price }
   })
@@ -147,7 +151,7 @@ export function cleanCustomSale(raw: Record<string, unknown>, by: string, now = 
   const discount = Math.round(Number(raw.discount))
   if (!(discount >= 1 && discount <= MAX_DISCOUNT)) throw new Error(`Скидка — от 1 до ${MAX_DISCOUNT}%`)
   const items = Array.isArray(raw.items) ? [...new Set(raw.items.filter((x): x is string => typeof x === 'string'))] : []
-  const unknown = items.filter((id) => !CATALOG.some((c) => c.id === id))
+  const unknown = items.filter((id) => isDraft(id) || !CATALOG.some((c) => c.id === id))
   if (unknown.length) throw new Error(`Нет такого предмета: ${unknown.join(', ')}`)
   if (paidItems(items).length === 0) throw new Error('Выберите хотя бы один платный предмет')
   const from = Number(raw.from)

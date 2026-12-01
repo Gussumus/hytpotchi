@@ -122,6 +122,7 @@ export function NickSearch({
   busy,
   label = 'Найти',
   placeholder = 'Ник игрока',
+  children,
 }: {
   value: string
   onChange: (v: string) => void
@@ -129,6 +130,8 @@ export function NickSearch({
   busy: boolean
   label?: string
   placeholder?: string
+  /** Между полем и кнопкой — например, выбор роли */
+  children?: ReactNode
 }) {
   return (
     <form
@@ -142,6 +145,7 @@ export function NickSearch({
         <IconSearch size={15} />
         <input placeholder={placeholder} value={value} maxLength={16} onChange={(e) => onChange(e.target.value)} aria-label={placeholder} spellCheck={false} />
       </div>
+      {children}
       <button className="btn primary sm" type="submit" disabled={busy || !value.trim()}>
         {busy && <span className="spinner xs dark" />}
         {label}

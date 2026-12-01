@@ -26,7 +26,7 @@
 export { FriendsHub } from './hub.ts'
 export { TunnelRelay } from './tunnel.ts'
 import { handleYggdrasil, rememberUuid, type YggHub } from './yggdrasil.ts'
-import { CATALOG, CATALOG_VERSION, cleanSelection } from './cosmetics.ts'
+import { CATALOG, CATALOG_VERSION, cleanSelection, isDraft } from './cosmetics.ts'
 import { adminRole, cosmeticsNick, currentSales, handleAdmin, saveAliases } from './admin-routes.ts'
 import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
@@ -147,8 +147,9 @@ function yggHub(env: Env): YggHub {
 
 /** Кто может менять скин ника: владелец аккаунта, никто (ник занят) или старый ключ (ник свободен) */
 /** Админ ли владелец токена: владельцы из ADMIN_NICKS и админы, добавленные в лаунчере */
+/** Владелец или админ (не «Поддержка» и не модельер) */
 async function isAdmin(request: Request, env: Env): Promise<boolean> {
-  return !!(await adminRole(request, env))
+  return !!(await adminRole(request, env))?.staff
 }
 
 async function nickAccess(request: Request, env: Env, nick: string): Promise<'owner' | 'taken' | 'free'> {
@@ -301,8 +302,12 @@ export default {
     // Косметика: каталог и что надето у игрока (менять — только владелец ника)
     if (path === '/api/cosmetics/catalog' && request.method === 'OPTIONS') return cors(new Response(null, { status: 204 }))
     if (path === '/api/cosmetics/catalog' && request.method === 'GET') {
-      const { items, sales, sale } = catalogWithSales(await currentSales(env))
-      return cors(json({ version: CATALOG_VERSION, shop: shopEnabled(env), items, sales, sale }, 200, 'public, max-age=60'))
+      // Мод в игре получает и черновики модельеров — чтобы автор увидел свой на себе (и другие на нём)
+      const forMod = (request.headers.get('user-agent') ?? '').startsWith('HytpotchiCosmetics/')
+      const { items, sales, sale } = catalogWithSales(await currentSales(env), forMod)
+      const res = json({ version: CATALOG_VERSION, shop: shopEnabled(env), items, sales, sale }, 200, 'public, max-age=60')
+      res.headers.set('vary', 'user-agent')
+      return cors(res)
     }
     const cosMatch = /^\/api\/cosmetics\/([^/]+)$/.exec(path)
     if (cosMatch) {
@@ -314,7 +319,7 @@ export default {
         const real = await cosmeticsNick(env, name)
         const raw = await env.SKINS.get(`cos:${real.toLowerCase()}`)
         const own = await owned(env, real)
-        return json({ items: cleanSelection(raw ? JSON.parse(raw) : [], own), owned: own }, 200, 'public, max-age=30')
+        return json({ items: cleanSelection(raw ? JSON.parse(raw) : [], own, real), owned: own }, 200, 'public, max-age=30')
       }
       if (request.method === 'PUT') {
         if ((await nickAccess(request, env, name)) !== 'owner') {
@@ -322,7 +327,11 @@ export default {
         }
         const body = (await request.json().catch(() => ({}))) as { items?: unknown }
         const own = await owned(env, name)
-        const items = cleanSelection(body.items, own)
+        // Надетый черновик (его нет в каталоге лаунчера) не снимаем, пока автор сам не снимет
+        const prev = JSON.parse((await env.SKINS.get(key)) ?? '[]') as unknown[]
+        const sent = Array.isArray(body.items) ? body.items : []
+        const keep = prev.filter((id) => typeof id === 'string' && isDraft(id) && !sent.includes(id))
+        const items = cleanSelection([...keep, ...sent], own, name)
         await env.SKINS.put(key, JSON.stringify(items))
         return json({ items, owned: own })
       }
@@ -340,7 +349,7 @@ export default {
       const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
       const grant = ids(body.grant)
       const revoke = ids(body.revoke)
-      const unknown = [...grant, ...revoke].filter((id) => !CATALOG.some((c) => c.id === id))
+      const unknown = [...grant, ...revoke].filter((id) => isDraft(id) || !CATALOG.some((c) => c.id === id))
       if (unknown.length) return error(`Нет такого предмета: ${unknown.join(', ')}`, 400)
       let list = await owned(env, nick)
       if (grant.length || revoke.length) {

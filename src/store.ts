@@ -28,6 +28,21 @@ export type Modal =
   | { type: 'login'; mode?: 'hytpotchi' | 'microsoft'; replace?: { id: string; nick: string } }
   | null
 
+/** Роль во вкладке «Админ»: владелец и админ — всё, «Поддержка» — обращения и игроки, модельер — свои 3D-модели */
+export type AdminRole = 'owner' | 'admin' | 'support' | 'modeler'
+export const ALL_ADMIN_TABS = ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce']
+
+export interface AdminAccess {
+  owner: boolean
+  role: AdminRole
+  /** Разделы вкладки «Админ», которые видны */
+  access: string[]
+  /** Непрочитанные обращения в поддержке */
+  unread: number
+  /** Модели, ждущие рассмотрения (у админов) */
+  review: number
+}
+
 export interface Toast {
   id: number
   kind: 'info' | 'success' | 'error'
@@ -75,8 +90,8 @@ interface State {
   backgrounds: CustomBackground[]
   friends: FriendsState | null
   loaded: boolean
-  /** Права в админке у активного аккаунта (null — не админ) */
-  admin: { owner: boolean; unread: number } | null
+  /** Права в админке у активного аккаунта (null — нет доступа) */
+  admin: AdminAccess | null
   /** Объявление от админов для всех лаунчеров */
   announcement: { text: string; at: number } | null
   /** Последний вылет сборки: можно отправить отчёт */
@@ -186,10 +201,12 @@ export const useStore = create<State>((set, get) => ({
       return
     }
     try {
-      const r = await api.adminCall<{ admin?: boolean; owner?: boolean; unread?: number }>(acc.id, 'me')
+      const r = await api.adminCall<{ admin?: boolean; owner?: boolean; role?: AdminRole; access?: string[]; unread?: number; review?: number }>(acc.id, 'me')
       const before = get().admin?.unread
       const unread = r.unread ?? 0
-      set({ admin: r.admin ? { owner: !!r.owner, unread } : null })
+      // Старый сервер без ролей — админ со всеми разделами
+      const role: AdminRole = r.role ?? (r.owner ? 'owner' : 'admin')
+      set({ admin: r.admin ? { owner: !!r.owner, role, access: r.access ?? ALL_ADMIN_TABS, unread, review: r.review ?? 0 } : null })
       // Новое обращение (не при первом запуске — тогда только счётчик). На вкладке «Админ» его и так видно.
       if (r.admin && before !== undefined && unread > before && get().screen !== 'admin') {
         notifySound()

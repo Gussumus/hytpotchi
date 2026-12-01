@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { activeAccount, useStore } from '../store'
+import { activeAccount, useStore, type AdminRole } from '../store'
 import { api } from '../lib/ipc'
 import type { CosmeticDef } from '../lib/types'
 import { CosmeticsAdmin } from '../components/CosmeticsAdmin'
@@ -40,15 +40,28 @@ const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: 'models', label: '3D-модели', icon: <IconPackage size={15} /> },
   { id: 'players', label: 'Игроки', icon: <IconUsers size={15} /> },
   { id: 'crashes', label: 'Вылеты', icon: <IconBug size={15} /> },
-  { id: 'admins', label: 'Админы', icon: <IconShield size={15} /> },
+  { id: 'admins', label: 'Команда', icon: <IconShield size={15} /> },
   { id: 'announce', label: 'Объявление', icon: <IconMegaphone size={15} /> },
 ]
 
-/** Вкладка «Админ»: видна владельцам (ADMIN_NICKS) и админам, которых они добавили */
+const ROLES: Record<AdminRole, { label: string; icon: ReactNode; strong?: boolean }> = {
+  owner: { label: 'владелец', icon: <IconCrown size={13} />, strong: true },
+  admin: { label: 'админ', icon: <IconShield size={13} /> },
+  support: { label: 'поддержка', icon: <IconMessage size={13} /> },
+  modeler: { label: '3D-модельер', icon: <IconPackage size={13} /> },
+}
+
+/**
+ * Вкладка «Админ»: владельцы (ADMIN_NICKS) и админы видят всё, «Поддержка» — обращения и карточку
+ * игрока, 3D-модельер — только свои модели
+ */
 export function Admin() {
   const account = useStore(activeAccount)
   const admin = useStore((s) => s.admin)
-  const [tab, setTab] = useState<Tab>('support')
+  const tabs = TABS.filter((t) => admin?.access.includes(t.id))
+  const [picked, setTab] = useState<Tab | null>(null)
+  const tab = picked && tabs.some((t) => t.id === picked) ? picked : (tabs[0]?.id ?? 'support')
+  const staff = admin?.role === 'owner' || admin?.role === 'admin'
   // Ник, который надо открыть во вкладке «Игроки» (переход из поддержки)
   const [playerNick, setPlayerNick] = useState<{ nick: string } | null>(null)
 
@@ -59,7 +72,7 @@ export function Admin() {
           <h1>Админ</h1>
         </div>
         <section className="settings-block">
-          <Empty icon={<IconShield size={20} />} title="Нет доступа" text="Войдите аккаунтом Hytpotchi, который владелец сделал админом." />
+          <Empty icon={<IconShield size={20} />} title="Нет доступа" text="Войдите аккаунтом Hytpotchi, которому владелец или админ дал роль." />
         </section>
       </div>
     )
@@ -72,19 +85,24 @@ export function Admin() {
           <h1>Админ</h1>
           <p className="muted admin-who">
             {account.username}
-            <span className={`tag ${admin.owner ? 'strong' : ''}`}>
-              {admin.owner ? <IconCrown size={13} /> : <IconShield size={13} />}
-              {admin.owner ? 'владелец' : 'админ'}
+            <span className={`tag ${ROLES[admin.role].strong ? 'strong' : ''}`}>
+              {ROLES[admin.role].icon}
+              {ROLES[admin.role].label}
             </span>
           </p>
         </div>
       </div>
       <div className="segmented admin-nav" role="tablist" aria-label="Разделы админки">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
             {t.icon}
             {t.label}
             {t.id === 'support' && admin.unread > 0 && <span className="nav-badge">{admin.unread}</span>}
+            {t.id === 'models' && admin.review > 0 && (
+              <span className="nav-badge" title="Ждут рассмотрения">
+                {admin.review}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -102,10 +120,10 @@ export function Admin() {
         {tab === 'sales' && <SalesPanel accountId={account.id} />}
         {tab === 'models' && (
           <Suspense fallback={<Loading />}>
-            <ModelsAdmin accountId={account.id} />
+            <ModelsAdmin accountId={account.id} staff={staff} />
           </Suspense>
         )}
-        {tab === 'players' && <PlayersPanel accountId={account.id} open={playerNick} />}
+        {tab === 'players' && <PlayersPanel accountId={account.id} open={playerNick} readOnly={!staff} />}
         {tab === 'crashes' && <CrashesPanel accountId={account.id} />}
         {tab === 'admins' && <AdminsPanel accountId={account.id} owner={admin.owner} />}
         {tab === 'announce' && <AnnouncePanel accountId={account.id} />}
@@ -754,7 +772,8 @@ interface PlayerView {
 
 const STATUS: Record<string, string> = { pending: 'ждёт оплаты', succeeded: 'оплачен', canceled: 'отменён' }
 
-function PlayersPanel({ accountId, open }: { accountId: string; open: { nick: string } | null }) {
+/** readOnly — роль «Поддержка»: смотреть карточку, но ничего не менять */
+function PlayersPanel({ accountId, open, readOnly }: { accountId: string; open: { nick: string } | null; readOnly: boolean }) {
   const toast = useStore((s) => s.toast)
   const catalog = useCatalog()
   const [query, setQuery] = useState(open?.nick ?? '')
@@ -819,7 +838,7 @@ function PlayersPanel({ accountId, open }: { accountId: string; open: { nick: st
               )}
             </div>
             {!!player.aliases?.length && <div className="muted small">Прежние ники: {player.aliases.join(', ')}</div>}
-            {player.microsoft === false && player.nick && (
+            {player.microsoft === false && player.nick && !readOnly && (
               <NickConflict
                 key={player.nick}
                 accountId={accountId}
@@ -853,7 +872,7 @@ function PlayersPanel({ accountId, open }: { accountId: string; open: { nick: st
                         </div>
                       </div>
                       <strong className="admin-sum">{rub(p.sum)}</strong>
-                      {p.status === 'pending' && (
+                      {p.status === 'pending' && !readOnly && (
                         <div className="admin-item-actions">
                           <button className="btn ghost sm" disabled={checking !== null} onClick={() => void recheck(p.id)}>
                             {checking === p.id && <span className="spinner xs" />}
@@ -869,10 +888,12 @@ function PlayersPanel({ accountId, open }: { accountId: string; open: { nick: st
           </>
         )}
       </section>
-      <section className="settings-block">
-        <PanelHead icon={<IconShirt size={18} />} title="Выдать или забрать косметику" hint="Платные предметы. Изменения сразу видны игроку." />
-        <CosmeticsAdmin accountId={accountId} catalog={catalog} />
-      </section>
+      {!readOnly && (
+        <section className="settings-block">
+          <PanelHead icon={<IconShirt size={18} />} title="Выдать или забрать косметику" hint="Платные предметы. Изменения сразу видны игроку." />
+          <CosmeticsAdmin accountId={accountId} catalog={catalog} />
+        </section>
+      )}
     </>
   )
 }
@@ -1065,11 +1086,31 @@ function CrashesPanel({ accountId }: { accountId: string }) {
 
 // ---------- Админы ----------
 
+type TeamRole = 'admin' | 'support' | 'modeler'
+
+interface Team {
+  owners: string[]
+  admins: string[]
+  /** Старый сервер присылает только админов */
+  support?: string[]
+  modelers?: string[]
+}
+
+const TEAM: { role: TeamRole; key: 'admins' | 'support' | 'modelers'; label: string; icon: ReactNode; about: string }[] = [
+  { role: 'admin', key: 'admins', label: 'админ', icon: <IconShield size={13} />, about: 'всё, кроме назначения админов' },
+  { role: 'support', key: 'support', label: 'поддержка', icon: <IconMessage size={13} />, about: 'отвечает игрокам, смотрит карточку игрока' },
+  { role: 'modeler', key: 'modelers', label: '3D-модельер', icon: <IconPackage size={13} />, about: 'загружает свои модели и отправляет на рассмотрение' },
+]
+
+/** Команда: владельцы, админы, «Поддержка» и 3D-модельеры */
 function AdminsPanel({ accountId, owner }: { accountId: string; owner: boolean }) {
   const toast = useStore((s) => s.toast)
-  const { data, setData, busy, error, load } = useAdmin<{ owners: string[]; admins: string[] }>(accountId, 'admins')
+  const { data, setData, busy, error, load } = useAdmin<Team>(accountId, 'admins')
   const [nick, setNick] = useState('')
+  // Админов назначает только владелец — остальным по умолчанию «Поддержка»
+  const [role, setRole] = useState<TeamRole>(owner ? 'admin' : 'support')
   const [saving, setSaving] = useState(false)
+  const roles = TEAM.filter((t) => owner || t.role !== 'admin')
 
   async function change(body: Record<string, unknown>, done: string) {
     setSaving(true)
@@ -1084,12 +1125,14 @@ function AdminsPanel({ accountId, owner }: { accountId: string; owner: boolean }
     }
   }
 
+  const label = (r: TeamRole) => TEAM.find((t) => t.role === r)!.label
+
   return (
     <section className="settings-block">
       <PanelHead
         icon={<IconShield size={18} />}
-        title="Админы"
-        hint="Админы видят эту вкладку: статистику, вылеты, скидки, игроков и объявление. Добавлять и убирать админов могут только владельцы — их ники заданы на сервере (секрет ADMIN_NICKS)."
+        title="Команда"
+        hint="Админ видит всю вкладку. «Поддержка» отвечает игрокам и смотрит карточку игрока. 3D-модельер загружает свои модели как черновики и отправляет их вам на рассмотрение. Админов назначают только владельцы (их ники заданы на сервере, секрет ADMIN_NICKS), «Поддержку» и модельеров — владельцы и админы."
       />
       {!data && <Pending busy={busy} error={error} onRetry={() => void load()} />}
       {data && (
@@ -1103,30 +1146,51 @@ function AdminsPanel({ accountId, owner }: { accountId: string; owner: boolean }
               </span>
             </div>
           ))}
-          {data.admins.map((n) => (
-            <div key={n} className="admin-item">
-              <Avatar nick={n} />
-              <strong className="admin-item-main">{n}</strong>
-              <span className="tag">
-                <IconShield size={13} /> админ
-              </span>
-              {owner && (
-                <div className="admin-item-actions">
-                  <ConfirmButton question={`Убрать ${n} из админов?`} yes="Убрать" disabled={saving} onConfirm={() => void change({ remove: n }, `${n} больше не админ`)}>
-                    <IconX size={14} /> Убрать
-                  </ConfirmButton>
+          {TEAM.flatMap((t) =>
+            (data[t.key] ?? []).map((n) => (
+              <div key={`${t.role}:${n}`} className="admin-item">
+                <Avatar nick={n} />
+                <div className="admin-item-main">
+                  <strong>{n}</strong>
+                  <div className="muted small">{t.about}</div>
                 </div>
-              )}
-            </div>
-          ))}
-          {data.admins.length === 0 && <p className="muted small admin-list-note">Других админов пока нет.</p>}
+                <span className="tag">
+                  {t.icon} {t.label}
+                </span>
+                {(owner || t.role !== 'admin') && (
+                  <div className="admin-item-actions">
+                    <ConfirmButton
+                      question={`Снять с ${n} роль «${t.label}»?`}
+                      yes="Снять"
+                      disabled={saving}
+                      onConfirm={() => void change({ remove: n, role: t.role }, `${n} больше не ${t.label}`)}
+                    >
+                      <IconX size={14} /> Снять
+                    </ConfirmButton>
+                  </div>
+                )}
+              </div>
+            )),
+          )}
+          {TEAM.every((t) => !(data[t.key] ?? []).length) && <p className="muted small admin-list-note">Кроме владельцев, в команде пока никого.</p>}
         </div>
       )}
-      {owner ? (
-        <NickSearch value={nick} onChange={setNick} onSubmit={() => void change({ add: nick.trim() }, `${nick.trim()} теперь админ`)} busy={saving} label="Сделать админом" placeholder="Ник нового админа" />
-      ) : (
-        <p className="muted small">Добавлять и убирать админов может только владелец.</p>
-      )}
+      <NickSearch
+        value={nick}
+        onChange={setNick}
+        onSubmit={() => void change({ add: nick.trim(), role }, `${nick.trim()} теперь ${label(role)}`)}
+        busy={saving}
+        label="Назначить"
+        placeholder="Ник игрока"
+      >
+        <select className="admin-role-select" value={role} onChange={(e) => setRole(e.target.value as TeamRole)} aria-label="Роль">
+          {roles.map((t) => (
+            <option key={t.role} value={t.role}>
+              {t.label}
+            </option>
+          ))}
+        </select>
+      </NickSearch>
     </section>
   )
 }

@@ -553,6 +553,10 @@
 .admin-search input {
   min-width: 0;
 }
+.admin-role-select {
+  flex: none;
+  width: auto;
+}
 .admin-profile {
   display: flex;
   align-items: center;

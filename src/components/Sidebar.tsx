@@ -29,7 +29,7 @@ export function Sidebar() {
   const friendsBadge = (snapshot?.requests.length ?? 0) + (snapshot?.invites.length ?? 0)
   const onlineFriends = snapshot?.friends.filter((f) => f.online).length ?? 0
   const isAdmin = useStore((s) => !!s.admin)
-  const adminUnread = useStore((s) => s.admin?.unread ?? 0)
+  const adminUnread = useStore((s) => (s.admin?.unread ?? 0) + (s.admin?.review ?? 0))
 
   return (
     <aside className="sidebar">

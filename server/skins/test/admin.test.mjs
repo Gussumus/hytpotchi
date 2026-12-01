@@ -1,4 +1,4 @@
-// Тест админки: доступ, админы, акции и наборы, отчёты о вылетах, объявление, статистика
+// Тест админки: доступ, админы, роли «Поддержка» и 3D-модельер, акции и наборы, отчёты о вылетах, объявление, статистика
 import assert from 'node:assert/strict'
 
 const worker = (await import(new URL('../src/index.ts', import.meta.url).href)).default
@@ -122,12 +122,12 @@ globalThis.fetch = async (input, init = {}) => {
 
 // Доступ: не-админу — 403, владельцу — owner
 assert.equal((await call('POST', '/api/admin/me', { token: player, body: {} })).status, 403)
-assert.deepEqual((await call('POST', '/api/admin/me', { token: boss, body: {} })).body, { admin: true, owner: true, nick: 'Boss', unread: 0 })
+assert.deepEqual((await call('POST', '/api/admin/me', { token: boss, body: {} })).body, { admin: true, owner: true, role: 'owner', access: ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce'], nick: 'Boss', unread: 0, review: 0 })
 
 // Админы: добавляет владелец; добавленный — админ, но не владелец и не может добавлять других
 assert.equal((await call('POST', '/api/admin/admins', { token: boss, body: { add: 'NoSuchUser' } })).status, 404)
 let r = await call('POST', '/api/admin/admins', { token: boss, body: { add: 'Helper' } })
-assert.deepEqual(r.body, { owners: ['boss'], admins: ['helper'] })
+assert.deepEqual(r.body, { owners: ['boss'], admins: ['helper'], support: [], modelers: [] })
 assert.deepEqual((await call('POST', '/api/admin/me', { token: helper, body: {} })).body.owner, false)
 assert.equal((await call('POST', '/api/admin/admins', { token: helper, body: { add: 'Player' } })).status, 403)
 // Добавленный админ может выдавать косметику
@@ -334,6 +334,110 @@ assert.deepEqual(r.body.items, [])
 assert.equal(await catalogItem('test_orb'), undefined)
 assert.equal((await worker.fetch(new Request('https://skins.test/cosmetics/u_test_orb/m2.json'), env)).status, 404)
 assert.equal((await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'test_orb' } })).status, 404)
+
+// ---------- Роли: «Поддержка» и 3D-модельер ----------
+const supp = await register('Supp')
+const maker = await register('Maker')
+const maker2 = await register('Maker2')
+const status = async (token, op, body = {}) => (await call('POST', `/api/admin/${op}`, { token, body })).status
+// Админ (не владелец) назначает «Поддержку» и модельеров, но не админов
+assert.equal(await status(helper, 'admins', { add: 'Supp', role: 'admin' }), 403)
+assert.equal(await status(helper, 'admins', { add: 'Supp', role: 'boss' }), 400)
+r = await call('POST', '/api/admin/admins', { token: helper, body: { add: 'Supp', role: 'support' } })
+assert.deepEqual(r.body.support, ['supp'])
+await call('POST', '/api/admin/admins', { token: helper, body: { add: 'Maker', role: 'modeler' } })
+r = await call('POST', '/api/admin/admins', { token: boss, body: { add: 'Maker2', role: 'modeler' } })
+assert.deepEqual(r.body, { owners: ['boss'], admins: ['helper'], support: ['supp'], modelers: ['maker', 'maker2'] })
+let me = (await call('POST', '/api/admin/me', { token: supp, body: {} })).body
+assert.equal(me.role, 'support')
+assert.equal(me.owner, false)
+assert.deepEqual(me.access, ['support', 'players'])
+me = (await call('POST', '/api/admin/me', { token: maker, body: {} })).body
+assert.equal(me.role, 'modeler')
+assert.deepEqual(me.access, ['models'])
+assert.equal(me.unread, 0)
+assert.equal((await call('POST', '/api/admin/me', { token: helper, body: {} })).body.access.length, 8, 'админу — все разделы')
+// «Поддержка» в сети считается для игрока
+await call('POST', '/api/friends/sync', { token: boss, body: { status: 'invisible' } })
+await call('POST', '/api/friends/sync', { token: supp, body: { status: 'online' } })
+assert.equal((await call('POST', '/api/support/status', { token: player, body: {} })).body.adminsOnline, 1)
+// «Поддержка»: обращения, ответ, карточка игрока и вылет из обращения — да; остальное — нет
+assert.equal(await status(supp, 'support'), 200)
+assert.equal(await status(supp, 'support/reply', { userId, text: 'Сейчас посмотрим' }), 200)
+assert.equal(await status(supp, 'player', { nick: 'Player' }), 200)
+assert.equal(await status(supp, 'crashes', { id: crashId }), 200)
+for (const op of ['crashes', 'stats', 'sales', 'sales/save', 'models', 'announce', 'admins', 'player/rename', 'player/link-microsoft', 'payment/recheck', 'models/approve']) {
+  assert.equal(await status(supp, op, { nick: 'Player', to: 'Player9' }), 403, `поддержке нельзя ${op}`)
+}
+assert.equal((await call('POST', '/api/admin/cosmetics', { token: supp, body: {} })).status, 403, 'поддержка не выдаёт косметику')
+// Модельер: только свои модели
+for (const op of ['support', 'player', 'stats', 'admins', 'models/approve', 'models/reject']) {
+  assert.equal(await status(maker, op, { nick: 'Player', id: 'x' }), 403, `модельеру нельзя ${op}`)
+}
+assert.equal((await call('POST', '/api/admin/cosmetics', { token: maker, body: {} })).status, 403)
+
+// Черновик модельера
+r = await call('POST', '/api/admin/models/save', { token: maker, body: orb({ id: 'maker_orb', price: 99 }) })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+assert.equal(r.body.items.length, 1)
+assert.equal(r.body.items[0].status, 'draft')
+assert.equal(r.body.items[0].author, 'maker')
+assert.equal(await status(maker, 'models/save', orb({ id: 'crown' })), 409, 'встроенный предмет не заменить')
+assert.equal(await status(maker2, 'models/save', orb({ id: 'maker_orb' })), 409, 'чужой id')
+assert.deepEqual((await call('POST', '/api/admin/models', { token: maker2, body: {} })).body.items, [], 'чужие черновики не видны')
+assert.equal(await status(maker2, 'models/delete', { id: 'maker_orb' }), 404)
+// В магазине его нет, купить и выдать нельзя; мод в игре его знает
+assert.equal(await catalogItem('maker_orb'), undefined)
+const modCatalog = await (await worker.fetch(new Request('https://skins.test/api/cosmetics/catalog', { headers: { 'user-agent': 'HytpotchiCosmetics/4' } }), env)).json()
+assert.equal(modCatalog.items.find((c) => c.id === 'maker_orb')?.draft, true)
+assert.equal((await call('POST', '/api/shop/buy', { token: player, body: { nick: 'Player', item: 'maker_orb' } })).status, 404)
+assert.equal((await call('POST', '/api/admin/cosmetics', { token: boss, body: { nick: 'Player', grant: ['maker_orb'] } })).status, 400)
+assert.throws(() => sales.cleanCustomSale({ name: 'А', discount: 10, items: ['maker_orb'], from: 0, to: Date.now() + 1e6 }, 'x'), /Нет такого/)
+// Надеть может только автор; лаунчер, не знающий черновика, его не снимает
+assert.deepEqual((await call('PUT', '/api/cosmetics/Player', { token: player, body: { items: ['maker_orb'] } })).body.items, [])
+assert.equal(await status(maker2, 'models/wear', { id: 'maker_orb' }), 404)
+assert.deepEqual((await call('POST', '/api/admin/models/wear', { token: maker, body: { id: 'maker_orb' } })).body.items, ['maker_orb'])
+assert.deepEqual((await call('GET', '/api/cosmetics/Maker')).body.items, ['maker_orb'])
+assert.deepEqual((await call('PUT', '/api/cosmetics/Maker', { token: maker, body: { items: [] } })).body.items, ['maker_orb'])
+assert.deepEqual((await call('POST', '/api/admin/models/wear', { token: maker, body: { id: 'maker_orb', on: false } })).body.items, [])
+// Рассмотрение: отправить → отклонить с комментарием → исправить → снова отправить → одобрить
+assert.equal(await status(boss, 'models/approve', { id: 'maker_orb' }), 400, 'ещё не отправлен')
+r = await call('POST', '/api/admin/models/submit', { token: maker, body: { id: 'maker_orb' } })
+assert.equal(r.body.items[0].status, 'review')
+assert.equal(await status(maker, 'models/submit', { id: 'maker_orb' }), 400, 'уже на рассмотрении')
+assert.equal((await call('POST', '/api/admin/me', { token: boss, body: {} })).body.review, 1)
+assert.equal(await status(boss, 'models/reject', { id: 'maker_orb', note: '  ' }), 400)
+r = await call('POST', '/api/admin/models/reject', { token: boss, body: { id: 'maker_orb', note: 'Слишком крупная' } })
+r = await call('POST', '/api/admin/models', { token: maker, body: {} })
+assert.equal(r.body.items[0].status, 'rejected')
+assert.equal(r.body.items[0].note, 'Слишком крупная')
+r = await call('POST', '/api/admin/models/save', { token: maker, body: orb({ id: 'maker_orb', price: 99 }) })
+assert.equal(r.body.items[0].status, 'draft')
+await call('POST', '/api/admin/models/submit', { token: maker, body: { id: 'maker_orb' } })
+r = await call('POST', '/api/admin/models/approve', { token: helper, body: { id: 'maker_orb', name: 'Сфера мастера', price: 79 } })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+item = await catalogItem('maker_orb')
+assert.equal(item.name, 'Сфера мастера')
+assert.equal(item.price, 79)
+assert.equal(item.draft, undefined)
+assert.ok((await call('GET', '/api/cosmetics/Maker')).body.owned.includes('maker_orb'), 'автору — бесплатно')
+// Опубликованное модельер больше не трогает
+assert.deepEqual((await call('POST', '/api/admin/models', { token: maker, body: {} })).body.items, [])
+assert.equal(await status(maker, 'models/save', orb({ id: 'maker_orb' })), 409)
+assert.equal(await status(maker, 'models/delete', { id: 'maker_orb' }), 404)
+// Переименование: роль и черновики остаются за аккаунтом
+await call('POST', '/api/admin/models/save', { token: maker2, body: orb({ id: 'second_orb' }) })
+await call('POST', '/api/admin/player/rename', { token: boss, body: { nick: 'Maker2', to: 'Maker3' } })
+await call('POST', '/api/admin/player/rename', { token: boss, body: { nick: 'Supp', to: 'Supp2' } })
+r = await call('POST', '/api/admin/admins', { token: boss, body: {} })
+assert.deepEqual(r.body.support, ['supp2'])
+assert.deepEqual(r.body.modelers, ['maker', 'maker3'])
+assert.equal((await call('POST', '/api/admin/models', { token: maker2, body: {} })).body.items[0].id, 'second_orb')
+// Снять роль — доступ пропадает
+await call('POST', '/api/admin/admins', { token: helper, body: { remove: 'supp2', role: 'support' } })
+assert.equal((await call('POST', '/api/admin/me', { token: supp, body: {} })).status, 403)
+await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'maker_orb' } })
+await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'second_orb' } })
 
 // Владелец убирает админа — доступ пропадает
 await call('POST', '/api/admin/admins', { token: boss, body: { remove: 'helper' } })

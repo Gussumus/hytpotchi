@@ -705,10 +705,49 @@ const demoMsThread = () => ({
 const demoMsMessages: typeof demoSupport = [
   { from: 'player', by: 'Notch', text: 'Вошёл с лицензией, а лаунчер пишет, что ник Notch уже занят. Это мой ник!', at: Date.now() - 120_000, crashId: null },
 ]
+// Роль в демо: localStorage.setItem('hytpotchi-demo-role', 'support' | 'modeler' | 'admin'), по умолчанию владелец
+const demoRole = () => (localStorage.getItem('hytpotchi-demo-role') ?? 'owner') as 'owner' | 'admin' | 'support' | 'modeler'
+const demoTeam = { admins: ['helper'], support: ['answerer'], modelers: ['blockmaster'] }
+type DemoModel = { id: string; name: string; slot: string; price: number; meshes: unknown[]; rev: number; by: string; at: number; status?: 'draft' | 'review' | 'rejected'; author?: string; note?: string }
+let demoModels: DemoModel[] = [
+  { id: 'frost_orb', name: 'Ледяная сфера', slot: 'float', price: 0, meshes: [], rev: 2, by: 'Hytpotchi', at: Date.now() - 86_400_000 },
+  { id: 'fox_ears', name: 'Лисьи ушки', slot: 'head', price: 59, meshes: [], rev: 1, by: 'BlockMaster', at: Date.now() - 3600_000, status: 'review', author: 'blockmaster' },
+  { id: 'wolf_tail', name: 'Волчий хвост', slot: 'tail', price: 79, meshes: [], rev: 3, by: 'BlockMaster', at: Date.now() - 7200_000, status: 'rejected', author: 'blockmaster', note: 'Хвост торчит из спины — сдвиньте ниже' },
+]
+const demoStaff = () => demoRole() === 'owner' || demoRole() === 'admin'
+const demoModelList = () => ({ items: demoStaff() ? demoModels : demoModels.filter((m) => m.author === 'blockmaster') })
+let demoWorn: string[] = []
 function demoAdmin(action: string, body: Record<string, unknown>) {
+  const role = demoRole()
   switch (action) {
-    case 'me':
-      return { admin: true, owner: true, nick: 'Hytpotchi', unread: 1 }
+    case 'me': {
+      const access = demoStaff() ? ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce'] : role === 'support' ? ['support', 'players'] : ['models']
+      return { admin: true, owner: role === 'owner', role, access, nick: 'Hytpotchi', unread: role === 'modeler' ? 0 : 1, review: demoStaff() ? demoModels.filter((m) => m.status === 'review').length : 0 }
+    }
+    case 'models':
+      return demoModelList()
+    case 'models/save': {
+      const prev = demoModels.find((m) => m.id === body.id)
+      const m: DemoModel = { id: String(body.id), name: String(body.name || prev?.name || body.id), slot: String(body.slot), price: Number(body.price), meshes: [], rev: (prev?.rev ?? 0) + 1, by: 'Hytpotchi', at: Date.now(), ...(!demoStaff() && { status: 'draft' as const, author: 'blockmaster' }) }
+      demoModels = [...demoModels.filter((x) => x.id !== m.id), m]
+      return demoModelList()
+    }
+    case 'models/delete':
+      demoModels = demoModels.filter((m) => m.id !== body.id)
+      return demoModelList()
+    case 'models/submit':
+      demoModels = demoModels.map((m) => (m.id === body.id ? { ...m, status: 'review' as const, note: undefined } : m))
+      return demoModelList()
+    case 'models/approve':
+      demoModels = demoModels.map((m) => (m.id === body.id ? { ...m, status: undefined, note: undefined, name: String(body.name || m.name), price: Number(body.price) } : m))
+      return demoModelList()
+    case 'models/reject':
+      if (!String(body.note ?? '').trim()) throw new Error('Напишите автору, что исправить')
+      demoModels = demoModels.map((m) => (m.id === body.id ? { ...m, status: 'rejected' as const, note: String(body.note) } : m))
+      return demoModelList()
+    case 'models/wear':
+      demoWorn = body.on === false ? demoWorn.filter((x) => x !== body.id) : [...demoWorn, String(body.id)]
+      return { items: demoWorn }
     case 'stats':
       return {
         players: { total: 128, week: 17, day: 41, online: 6 },
@@ -750,8 +789,12 @@ function demoAdmin(action: string, body: Record<string, unknown>) {
           { id: 'demo1', at: Date.now() - 600_000, nick: 'Steve', launcher: '1.6.0', instance: 'Выживание', game: '1.20.1', loader: 'fabric 0.16.9', os: 'windows x86_64', cause: 'Не хватило памяти', exitCode: 1, comment: '' },
         ],
       }
-    case 'admins':
-      return { owners: ['hytpotchi'], admins: ['helper'] }
+    case 'admins': {
+      const key = body.role === 'support' ? 'support' : body.role === 'modeler' ? 'modelers' : 'admins'
+      if (typeof body.add === 'string' && body.add) demoTeam[key] = [...demoTeam[key], body.add.toLowerCase()]
+      if (typeof body.remove === 'string') demoTeam[key] = demoTeam[key].filter((n) => n !== body.remove)
+      return { owners: ['hytpotchi'], ...demoTeam }
+    }
     case 'player/link-microsoft': {
       const nick = String(body.nick).toLowerCase()
       if (!demoLicenses.has(nick)) throw new Error(`Лицензии с ником ${body.nick} нет`)

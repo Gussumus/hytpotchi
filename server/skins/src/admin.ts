@@ -20,7 +20,11 @@ export const MAX_CRASH_LOG = 60_000
 /** Отчётов с одного адреса в час */
 export const CRASH_PER_HOUR = 10
 
-export type JoinPath = 'direct' | 'punch' | 'relay' | 'cloudflare' | 'failed'
+/** Списки ролей в хабе: админы, «Поддержка» (только обращения и карточка игрока), 3D-модельеры */
+export type StaffList = 'admins' | 'support' | 'modelers'
+export const STAFF_LISTS: StaffList[] = ['admins', 'support', 'modelers']
+
+export type JoinPath ='direct' | 'punch' | 'relay' | 'cloudflare' | 'failed'
 export const JOIN_PATHS: JoinPath[] = ['direct', 'punch', 'relay', 'cloudflare', 'failed']
 
 export interface DayStats {
@@ -128,6 +132,24 @@ export class AdminStore {
     const clean = cleanNickList(list)
     await this.storage.put('admins', clean)
     return clean
+  }
+
+  /** Список ников с ролью: админы, «Поддержка» или 3D-модельеры */
+  async roleList(role: StaffList): Promise<string[]> {
+    if (role === 'admins') return this.admins()
+    return (await this.storage.get<string[]>(`role:${role}`)) ?? []
+  }
+
+  async setRoleList(role: StaffList, list: string[]): Promise<string[]> {
+    if (role === 'admins') return this.setAdmins(list)
+    const clean = cleanNickList(list)
+    await this.storage.put(`role:${role}`, clean)
+    return clean
+  }
+
+  /** Все списки ролей разом */
+  async roles(): Promise<Record<StaffList, string[]>> {
+    return { admins: await this.admins(), support: await this.roleList('support'), modelers: await this.roleList('modelers') }
   }
 
   // ---------- Поддержка: переписка игрока с админами ----------
