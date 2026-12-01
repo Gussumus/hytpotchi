@@ -19,6 +19,7 @@ import { Friends } from './screens/Friends'
 import { Admin } from './screens/Admin'
 import { Support } from './components/Support'
 import { UpdateBar } from './components/UpdateBar'
+import { WhatsNew } from './components/WhatsNew'
 
 export default function App() {
   const screen = useStore((s) => s.screen)
@@ -52,6 +53,7 @@ export default function App() {
       {modal?.type === 'edit' && <EditInstance id={modal.id} />}
       {modal?.type === 'login' && <LoginModal />}
       <PackProgress />
+      <WhatsNew />
       <Toasts />
       <Support />
     </div>

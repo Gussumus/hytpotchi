@@ -953,3 +953,75 @@
   flex-wrap: wrap;
   gap: 8px 10px;
 }
+
+/* «Написать админу»: обращение закрыто / игрок заблокирован */
+.support-closed,
+.support-blocked {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.support-closed {
+  background: rgba(var(--mint-rgb), 0.1);
+  border: 1px solid rgba(var(--mint-rgb), 0.3);
+}
+.support-blocked {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  color: var(--danger);
+}
+
+/* Обращения: вкладки статусов, кнопки решения, блокировка, прошлые обращения */
+.admin-support-tabs {
+  margin-bottom: 12px;
+}
+.admin-tab-count {
+  margin-left: 5px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 16px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.admin-tab-count.warn {
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
+  color: var(--warn);
+}
+.admin-thread-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.admin-block-form {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.admin-block-form select {
+  flex: none;
+  width: auto;
+}
+.admin-block-form input {
+  flex: 1;
+  min-width: 0;
+}
+.admin-block-note {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  color: var(--danger);
+}
+.admin-blocked-mark {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+.admin-history .link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--mint, inherit);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+}

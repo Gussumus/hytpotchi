@@ -16,7 +16,20 @@ export interface SupportThread {
   updated: number
   unreadAdmin: number
   unreadPlayer: number
+  /** «Поддержка» передала админу */
+  status?: 'escalated'
+  escalatedBy?: string
+  /** Решено или закрыто: переписка в архиве поддержки, игрок видит только надпись */
+  closed?: { status: 'resolved' | 'closed'; at: number; by: string }
 }
+
+/** Игроку запрещено писать в поддержку (until null — навсегда) */
+export interface SupportBlockInfo {
+  until: number | null
+  reason: string
+}
+
+type Status = { adminsOnline: number; thread: SupportThread | null; blocked?: SupportBlockInfo | null }
 
 const time = (ms: number) => new Date(ms).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
@@ -63,6 +76,7 @@ export function Support() {
   const [open, setOpen] = useState(false)
   const [online, setOnline] = useState<number | null>(null)
   const [thread, setThread] = useState<SupportThread | null>(null)
+  const [blocked, setBlocked] = useState<SupportBlockInfo | null>(null)
   const [unread, setUnread] = useState(0)
   const [text, setText] = useState('')
   const [attach, setAttach] = useState(true)
@@ -77,9 +91,10 @@ export function Support() {
   const refresh = useCallback(async () => {
     if (!accountId) return
     try {
-      const r = await api.supportCall<{ adminsOnline: number; thread: SupportThread | null }>(accountId, 'status')
+      const r = await api.supportCall<Status>(accountId, 'status')
       setOnline(r.adminsOnline)
       setThread(r.thread)
+      setBlocked(r.blocked ?? null)
       setUnread(0)
     } catch {
       /* сервер недоступен — покажем позже */
@@ -93,7 +108,7 @@ export function Support() {
     const tick = async () => {
       if (open) return refresh()
       try {
-        const r = await api.supportCall<{ adminsOnline: number; thread: SupportThread | null }>(accountId, 'status')
+        const r = await api.supportCall<Status>(accountId, 'status')
         if (!alive) return
         setOnline(r.adminsOnline)
         // Пока окно закрыто, ответ не отмечаем прочитанным у себя: считаем новые сообщения админа
@@ -128,6 +143,8 @@ export function Support() {
       setText('')
     } catch (e) {
       toast('error', (e as Error).message)
+      // Заблокировали, пока окно было открыто — покажем почему
+      void refresh()
     } finally {
       setBusy(false)
     }
@@ -157,9 +174,20 @@ export function Support() {
               </span>
               {thread && thread.messages.length > 0 ? (
                 <Thread messages={thread.messages} mineFrom="player" />
+              ) : thread?.closed ? (
+                <p className="support-closed">
+                  {thread.closed.status === 'resolved' ? 'Ваше обращение решено.' : 'Ваше обращение закрыто.'} Если проблема осталась — напишите снова.
+                </p>
               ) : (
                 <p className="muted small">Опишите проблему: что делали и что пошло не так. Ответ придёт сюда.</p>
               )}
+              {blocked ? (
+                <p className="support-blocked">
+                  Вам запрещено писать в поддержку {blocked.until === null ? 'навсегда' : `до ${time(blocked.until)}`}.
+                  {blocked.reason && ` Причина: ${blocked.reason}`}
+                </p>
+              ) : (
+              <>
               <textarea rows={3} maxLength={2000} placeholder="Сообщение" value={text} onChange={(e) => setText(e.target.value)} />
               {crashedId && (
                 <label className="support-attach">
@@ -173,6 +201,8 @@ export function Support() {
                   {busy ? 'Отправляем…' : 'Отправить'}
                 </button>
               </div>
+              </>
+              )}
             </>
           )}
         </div>

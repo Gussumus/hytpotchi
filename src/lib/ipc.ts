@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import type { HolidayInfo } from './holiday'
 import { listen } from '@tauri-apps/api/event'
 import type {
   ActiveSale,
@@ -232,6 +233,8 @@ export const api = {
   supportCall: <T = Record<string, unknown>>(accountId: string, action: 'status' | 'send', body: Record<string, unknown> = {}) =>
     call<T>('support_call', { accountId, action, body }),
   announcement: () => call<{ announcement: { text: string; at: number } | null }>('announcement_get'),
+  holiday: () => call<{ holiday: HolidayInfo | null }>('holiday_get'),
+  holidayGift: (accountId: string) => call<{ gift: { item: string; name: string } | null; granted: boolean }>('holiday_gift', { accountId }),
   sharedSkinsGet: () => call<SharedSkins>('shared_skins_get'),
   sharedSkinsSet: (enabled: boolean, server: string | null) => call<SharedSkins>('shared_skins_set', { enabled, server }),
   skinPublish: (accountId: string) => call<SharedStatus>('skin_publish', { accountId }),

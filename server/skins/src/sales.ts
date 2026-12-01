@@ -67,12 +67,12 @@ export const MAX_CUSTOM_SALES = 30
 /** Самая большая скидка, которую можно поставить */
 export const MAX_DISCOUNT = 90
 
-const MSK = 3 * 3600_000
-const DAY = 86_400_000
+export const MSK = 3 * 3600_000
+export const DAY = 86_400_000
 
 const ord = ([m, d]: [number, number]) => m * 100 + d
 
-function inRange(day: [number, number], from: [number, number], to: [number, number]): boolean {
+export function inRange(day: [number, number], from: [number, number], to: [number, number]): boolean {
   const x = ord(day)
   const a = ord(from)
   const b = ord(to)
@@ -80,7 +80,7 @@ function inRange(day: [number, number], from: [number, number], to: [number, num
 }
 
 /** Момент окончания праздника (конец последнего дня по Москве), мс */
-export function holidayEnds(h: Holiday, now = Date.now()): number {
+export function holidayEnds(h: Pick<Holiday, 'from' | 'to'>, now = Date.now()): number {
   const d = new Date(now + MSK)
   let year = d.getUTCFullYear()
   // Праздник через Новый год: если сейчас его первая половина, конец — в следующем году

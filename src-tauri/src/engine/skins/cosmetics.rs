@@ -148,6 +148,16 @@ pub async fn catalog(http: &HttpClient, server: &str) -> Result<Value> {
     get_json(http, &format!("{server}/api/cosmetics/catalog")).await
 }
 
+/// Праздничное оформление: {holiday: {id, name, until, countdownTo, sale, gift} | null}
+pub async fn holiday(http: &HttpClient, server: &str) -> Result<Value> {
+    get_json(http, &format!("{server}/api/holiday")).await
+}
+
+/// Подарок праздника аккаунту Hytpotchi: {gift: {item, name} | null, granted}
+pub async fn holiday_gift(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account) -> Result<Value> {
+    authed(http, vault, account, |c| c.post(format!("{server}/api/holiday/gift")).json(&serde_json::json!({}))).await
+}
+
 /// Объявление админов для всех лаунчеров: {announcement: {text, at} | null}
 pub async fn announcement(http: &HttpClient, server: &str) -> Result<Value> {
     get_json(http, &format!("{server}/api/announcement")).await

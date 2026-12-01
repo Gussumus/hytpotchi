@@ -19,6 +19,7 @@ import {
   type Appearance,
   type CustomBackground,
 } from './lib/appearance'
+import { festive, themeOf, type HolidayInfo } from './lib/holiday'
 
 export type Screen = 'home' | 'instance' | 'content' | 'friends' | 'skins' | 'cosmetics' | 'accounts' | 'settings' | 'admin'
 
@@ -58,14 +59,23 @@ export interface LogLine {
 export interface Prefs {
   hideOnLaunch: boolean
   discord: boolean
+  /** Праздничное оформление (снег, фон, цвет), когда идёт праздник */
+  holiday: boolean
 }
+
+const DEFAULT_PREFS: Prefs = { hideOnLaunch: false, discord: true, holiday: true }
 
 function loadPrefs(): Prefs {
   try {
-    return { hideOnLaunch: false, discord: true, ...JSON.parse(localStorage.getItem('hyt.prefs') ?? '{}') }
+    return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem('hyt.prefs') ?? '{}') }
   } catch {
-    return { hideOnLaunch: false, discord: true }
+    return DEFAULT_PREFS
   }
+}
+
+/** Применить оформление игрока, с праздничным цветом поверх, если идёт праздник */
+function paint(s: { appearance: Appearance; holiday: HolidayInfo | null; prefs: Prefs }) {
+  applyAppearance(festive(s.appearance, themeOf(s.holiday, s.prefs.holiday)))
 }
 
 interface State {
@@ -94,6 +104,9 @@ interface State {
   admin: AdminAccess | null
   /** Объявление от админов для всех лаунчеров */
   announcement: { text: string; at: number } | null
+  /** Праздник, который идёт сейчас (с сервера); оформление — если игрок его не выключил */
+  holiday: HolidayInfo | null
+  loadHoliday: () => Promise<void>
   /** Последний вылет сборки: можно отправить отчёт */
   crashes: Record<string, { exitCode: number | null; sent?: string } | undefined>
   /** Вышла новая версия лаунчера: плашка сверху. installing — уже скачиваем */
@@ -190,6 +203,7 @@ export const useStore = create<State>((set, get) => ({
   loaded: false,
   admin: null,
   announcement: null,
+  holiday: null,
   crashes: {},
   update: null,
   dismissUpdate: () => set({ update: null }),
@@ -217,6 +231,39 @@ export const useStore = create<State>((set, get) => ({
       }
     } catch {
       set({ admin: null, screen: get().screen === 'admin' ? 'home' : get().screen })
+    }
+  },
+
+  loadHoliday: async () => {
+    try {
+      set({ holiday: (await api.holiday()).holiday })
+    } catch {
+      /* сервер недоступен — обычный вид */
+      return
+    }
+    paint(get())
+    // Подарок праздника: сервер выдаёт его аккаунту один раз, повторный запрос ничего не даст
+    const { holiday } = get()
+    const acc = get().accounts.find((a) => a.active)
+    if (!holiday?.gift || !acc || (acc.kind === 'microsoft' && !acc.hytpotchi)) return
+    const key = `hyt.gift.${holiday.id}.${holiday.until}.${acc.id}`
+    try {
+      if (localStorage.getItem(key)) return
+    } catch {
+      /* ignore */
+    }
+    try {
+      const r = await api.holidayGift(acc.id)
+      try {
+        localStorage.setItem(key, '1')
+      } catch {
+        /* ignore */
+      }
+      if (r.granted && r.gift) {
+        get().toast('success', `🎁 Подарок к празднику: «${r.gift.name}» — уже в «Косметике»`, { label: 'Надеть', run: () => get().setScreen('cosmetics') })
+      }
+    } catch {
+      /* попробуем при следующей проверке */
     }
   },
 
@@ -249,6 +296,7 @@ export const useStore = create<State>((set, get) => ({
   setPrefs: (p) => {
     const prefs = { ...get().prefs, ...p }
     set({ prefs })
+    paint(get())
     try {
       localStorage.setItem('hyt.prefs', JSON.stringify(prefs))
     } catch {
@@ -258,7 +306,7 @@ export const useStore = create<State>((set, get) => ({
   setAppearance: (patch) => {
     const appearance = { ...get().appearance, ...patch }
     set({ appearance })
-    applyAppearance(appearance)
+    paint(get())
     saveAppearance(appearance)
   },
   loadBackgrounds: async () => {
@@ -355,7 +403,7 @@ export const useStore = create<State>((set, get) => ({
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
   init: async () => {
-    applyAppearance(get().appearance)
+    paint(get())
     get().loadBackgrounds()
     events.progress((p) => {
       set((s) => ({ progress: { ...s.progress, [p.instanceId]: p } }))
@@ -431,8 +479,10 @@ export const useStore = create<State>((set, get) => ({
     set({ selectedId, loaded: true })
     void get().checkAdmin()
     void get().loadAnnouncement()
-    // Объявление — раз в 5 минут; новые сообщения админам — раз в минуту
+    void get().loadHoliday()
+    // Объявление — раз в 5 минут, праздник — раз в 30; новые сообщения админам — раз в минуту
     setInterval(() => void get().loadAnnouncement(), 5 * 60_000)
+    setInterval(() => void get().loadHoliday(), 30 * 60_000)
     setInterval(() => {
       if (get().admin) void get().checkAdmin()
     }, 60_000)

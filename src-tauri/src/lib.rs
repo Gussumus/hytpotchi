@@ -169,6 +169,8 @@ pub fn run() {
             commands::skins::admin_call,
             commands::skins::crash_send,
             commands::skins::announcement_get,
+            commands::skins::holiday_get,
+            commands::skins::holiday_gift,
             commands::skins::support_call,
             commands::skins::cosmetics_get,
             commands::skins::cosmetics_set,

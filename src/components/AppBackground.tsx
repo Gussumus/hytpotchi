@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { PRESETS, bgFor, customSrc, motionReduced, type BgRef, type CustomBackground } from '../lib/appearance'
+import { themeOf } from '../lib/holiday'
+import { Snow } from './Snow'
 
 interface Layer {
   key: number
@@ -60,7 +62,9 @@ export function AppBackground() {
   const appearance = useStore((s) => s.appearance)
   const backgrounds = useStore((s) => s.backgrounds)
   const gameRunning = useStore((s) => s.instances.some((i) => i.running))
-  const ref = bgFor(appearance, screen)
+  // Праздник: зимний фон и снег поверх фона игрока (его настройки не меняются)
+  const theme = useStore((s) => themeOf(s.holiday, s.prefs.holiday))
+  const ref = theme ? 'holiday' : bgFor(appearance, screen)
   const [layers, setLayers] = useState<Layer[]>([{ key: 0, ref }])
   const seq = useRef(0)
   const host = useRef<HTMLDivElement>(null)
@@ -109,16 +113,21 @@ export function AppBackground() {
 
   return (
     <div ref={host} className="app-bg" aria-hidden="true">
-      {layers.map((l, i) => (
-        <BackgroundView
-          key={l.key}
-          bgRef={l.ref}
-          backgrounds={backgrounds}
-          paused={paused}
-          className={i === layers.length - 1 && layers.length > 1 ? 'bg-enter' : ''}
-        />
-      ))}
+      {layers.map((l, i) =>
+        l.ref === 'holiday' && theme ? (
+          <div key={l.key} className={`bg-media bg-preset drift ${i === layers.length - 1 && layers.length > 1 ? 'bg-enter' : ''}`} style={{ background: theme.background }} />
+        ) : (
+          <BackgroundView
+            key={l.key}
+            bgRef={l.ref}
+            backgrounds={backgrounds}
+            paused={paused}
+            className={i === layers.length - 1 && layers.length > 1 ? 'bg-enter' : ''}
+          />
+        ),
+      )}
       <div className="bg-dim" />
+      {theme?.snow && <Snow paused={gameRunning} />}
     </div>
   )
 }

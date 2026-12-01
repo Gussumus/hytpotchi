@@ -315,6 +315,26 @@ pub async fn announcement_get(http: State<'_, HttpClient>) -> CmdResult<serde_js
     crate::engine::skins::cosmetics::announcement(&http, &server).await.map_err(err)
 }
 
+/// Праздничное оформление (снег, фон, плашка). Без сервера — обычный вид
+#[command]
+pub async fn holiday_get(http: State<'_, HttpClient>) -> CmdResult<serde_json::Value> {
+    let Some(server) = settings::skin_server() else { return Ok(serde_json::json!({ "holiday": null })) };
+    crate::engine::skins::cosmetics::holiday(&http, &server).await.map_err(err)
+}
+
+/// Забрать подарок праздника (один раз за праздник, только аккаунт Hytpotchi)
+#[command]
+pub async fn holiday_gift(
+    http: State<'_, HttpClient>,
+    vault: State<'_, TokenVault>,
+    store: State<'_, AccountStore>,
+    account_id: String,
+) -> CmdResult<serde_json::Value> {
+    let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    crate::engine::skins::cosmetics::holiday_gift(&http, &vault, &server, &account).await.map_err(err)
+}
+
 /// Вкладка «Админ»: любое действие админки на сервере (me, admins, stats, crashes, player, sales…)
 #[command]
 pub async fn admin_call(

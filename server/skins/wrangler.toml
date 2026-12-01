@@ -8,6 +8,17 @@ compatibility_date = "2025-01-01"
 binding = "SKINS"
 id = "6c8b559bedd140e797da62329c134440"
 
+# Ежедневные копии данных (src/backup.ts) — отдельное хранилище, чтобы ошибка в коде не задела копии.
+# Создано:  npx wrangler kv namespace create BACKUP
+[[kv_namespaces]]
+binding = "BACKUP"
+id = "0879827460fc4a62ba92aaab225f7279"
+
+# Крон: копия данных в 03:30 по Москве (00:30 UTC) и проверка VPS с релеем раз в 5 минут (src/monitor.ts).
+# Оповещения в Telegram: npx wrangler secret put TELEGRAM_TOKEN
+[triggers]
+crons = ["30 0 * * *", "*/5 * * * *"]
+
 # Друзья: заявки, статусы и приглашения в игру. Один Durable Object на весь сервер,
 # хранилище SQLite (есть на бесплатном тарифе). Создаётся сам при wrangler deploy.
 [[durable_objects.bindings]]

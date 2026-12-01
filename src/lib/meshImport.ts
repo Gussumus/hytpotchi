@@ -266,6 +266,33 @@ export async function loadModel(files: File[]): Promise<LoadedModel> {
   return { name: main.name, nodes: [...nodes].map(([path, triangles]) => ({ path, triangles })), prims }
 }
 
+/** Габарит модели (по всем узлам) в единицах файла */
+export function modelSize(model: LoadedModel): V3 {
+  const lo: V3 = [Infinity, Infinity, Infinity]
+  const hi: V3 = [-Infinity, -Infinity, -Infinity]
+  for (const p of model.prims) {
+    for (const v of p.verts) {
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k], v.p[k])
+        hi[k] = Math.max(hi[k], v.p[k])
+      }
+    }
+  }
+  return [0, 1, 2].map((k) => (hi[k] > lo[k] ? hi[k] - lo[k] : 0)) as V3
+}
+
+/**
+ * Множитель «родного» размера для моделей, сделанных под Minecraft (Blockbench, ItemsAdder):
+ * у них 1 единица = 1 блок = 16 пикселей модели игрока. Тогда маленький хвост остаётся маленьким,
+ * длинный — длинным, а уши — по размеру головы. null — модель не похожа на Minecraft-модель
+ * (получилась бы меньше 2 или больше 24 пикселей) — размер подгоняется под место.
+ */
+export const MC_SCALE = 16
+export function naturalScale(model: LoadedModel): number | null {
+  const px = Math.max(...modelSize(model)) * MC_SCALE
+  return px >= 2 && px <= 24 ? MC_SCALE : null
+}
+
 // ── Сборка предмета ─────────────────────────────────────────────────────────────
 
 interface Group {

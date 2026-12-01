@@ -10,6 +10,7 @@
  */
 import type { StorageLike } from './hub.ts'
 import { EMPTY_SALES, HOLIDAYS, MAX_CUSTOM_SALES, type SalesConfig } from './sales.ts'
+import { EMPTY_HOLIDAY, type HolidayConfig } from './holiday.ts'
 
 export const MAX_ADMINS = 20
 export const MAX_ANNOUNCE = 300
@@ -73,7 +74,42 @@ export interface SupportThread {
   updated: number
   unreadAdmin: number
   unreadPlayer: number
+  /** escalated — «Поддержка» передала админу; нет — открыто */
+  status?: 'escalated'
+  escalatedBy?: string
+  /**
+   * Обращение решено или закрыто: переписка ушла в архив, у игрока вместо неё — надпись.
+   * Новое сообщение игрока начинает новое обращение
+   */
+  closed?: { status: ClosedStatus; at: number; by: string }
 }
+
+/** resolved — решено, closed — закрыто без решения (например, игрок не отвечает) */
+export type ClosedStatus = 'resolved' | 'closed'
+
+/** Обращение в архиве: у игрока его больше нет, у поддержки — остаётся */
+export interface ArchivedTicket {
+  id: string
+  userId: string
+  nick: string
+  status: ClosedStatus
+  by: string
+  at: number
+  messages: SupportMessage[]
+}
+
+/** Строка архива в списке (без сообщений) */
+export type ArchivedRow = Omit<ArchivedTicket, 'messages'> & { count: number; last: string }
+
+/** Игроку запрещено писать в поддержку. until — до какого времени (null — навсегда) */
+export interface SupportBlock {
+  by: string
+  at: number
+  until: number | null
+  reason: string
+}
+
+export const MAX_ARCHIVE = 1000
 
 export interface Announcement {
   text: string
@@ -165,7 +201,9 @@ export class AdminStore {
     if (rate && rate.hour === hour && rate.n >= SUPPORT_PER_HOUR) return null
     this.supportRate.set(userId, { hour, n: rate && rate.hour === hour ? rate.n + 1 : 1 })
     if (this.supportRate.size > 10_000) this.supportRate.clear()
-    const t = (await this.thread(userId)) ?? { userId, nick, messages: [], updated: 0, unreadAdmin: 0, unreadPlayer: 0 }
+    const old = await this.thread(userId)
+    // После «решено» / «закрыто» — новое обращение с чистого листа
+    const t: SupportThread = old && !old.closed ? old : { userId, nick, messages: [], updated: 0, unreadAdmin: 0, unreadPlayer: 0 }
     t.nick = nick
     t.messages = [...t.messages, { from: 'player' as const, by: nick, text, at: this.now(), crashId }].slice(-MAX_THREAD)
     t.updated = this.now()
@@ -176,7 +214,7 @@ export class AdminStore {
 
   async adminReply(userId: string, by: string, text: string): Promise<SupportThread | null> {
     const t = await this.thread(userId)
-    if (!t) return null
+    if (!t || t.closed) return null
     t.messages = [...t.messages, { from: 'admin' as const, by, text, at: this.now(), crashId: null }].slice(-MAX_THREAD)
     t.updated = this.now()
     t.unreadAdmin = 0
@@ -196,15 +234,15 @@ export class AdminStore {
     return t
   }
 
-  /** Переписки для админов, свежие первыми (без сообщений) */
-  async threads(): Promise<(Omit<SupportThread, 'messages'> & { last: string })[]> {
+  /** Открытые переписки для поддержки, свежие первыми (без сообщений; решённые и закрытые — в архиве) */
+  async threads(): Promise<(Omit<SupportThread, 'messages'> & { last: string; blocked: boolean })[]> {
     const index = (await this.storage.get<string[]>('sup:index')) ?? []
     const out = []
     for (const id of index) {
       const t = await this.thread(id)
-      if (t) {
+      if (t && !t.closed && t.messages.length) {
         const { messages, ...rest } = t
-        out.push({ ...rest, last: messages.at(-1)?.text.slice(0, 80) ?? '' })
+        out.push({ ...rest, last: messages.at(-1)?.text.slice(0, 80) ?? '', blocked: !!(await this.block(id)) })
       }
     }
     return out
@@ -217,7 +255,86 @@ export class AdminStore {
     await this.storage.put('sup:index', index)
   }
 
+  /** «Поддержка» передаёт обращение админу (on) или возвращает в открытые */
+  async escalate(userId: string, on: boolean, by: string): Promise<SupportThread | null> {
+    const t = await this.thread(userId)
+    if (!t || t.closed || !t.messages.length) return null
+    if (on) {
+      t.status = 'escalated'
+      t.escalatedBy = by
+    } else {
+      delete t.status
+      delete t.escalatedBy
+    }
+    await this.storage.put(`sup:${userId}`, t)
+    return t
+  }
+
+  /**
+   * Решено / закрыто: переписка уходит в архив поддержки, у игрока остаётся только надпись.
+   * null — открытого обращения нет
+   */
+  async closeTicket(userId: string, status: ClosedStatus, by: string): Promise<ArchivedRow | null> {
+    const t = await this.thread(userId)
+    if (!t || t.closed || !t.messages.length) return null
+    const at = this.now()
+    const ticket: ArchivedTicket = { id: `${userId}:${at.toString(36)}`, userId, nick: t.nick, status, by, at, messages: t.messages }
+    await this.storage.put(`supArch:${ticket.id}`, ticket)
+    const row: ArchivedRow = { id: ticket.id, userId, nick: t.nick, status, by, at, count: t.messages.length, last: t.messages.at(-1)?.text.slice(0, 80) ?? '' }
+    const index = [row, ...((await this.storage.get<ArchivedRow[]>('sup:archive')) ?? [])]
+    for (const old of index.splice(MAX_ARCHIVE)) await this.storage.delete(`supArch:${old.id}`)
+    await this.storage.put('sup:archive', index)
+    await this.storage.put(`sup:${userId}`, { userId, nick: t.nick, messages: [], updated: at, unreadAdmin: 0, unreadPlayer: 0, closed: { status, at, by } })
+    return row
+  }
+
+  /** Архив обращений, новые первыми; status — только решённые или только закрытые; userId — одного игрока */
+  async archive(filter: { status?: ClosedStatus; userId?: string } = {}): Promise<ArchivedRow[]> {
+    const index = (await this.storage.get<ArchivedRow[]>('sup:archive')) ?? []
+    return index.filter((r) => (!filter.status || r.status === filter.status) && (!filter.userId || r.userId === filter.userId))
+  }
+
+  async archived(id: string): Promise<ArchivedTicket | null> {
+    return (await this.storage.get<ArchivedTicket>(`supArch:${id}`)) ?? null
+  }
+
+  /** Блокировка в поддержке (истёкшая — как нет) */
+  async block(userId: string): Promise<SupportBlock | null> {
+    const b = await this.storage.get<SupportBlock>(`supBlock:${userId}`)
+    if (!b) return null
+    if (b.until !== null && b.until <= this.now()) {
+      await this.storage.delete(`supBlock:${userId}`)
+      return null
+    }
+    return b
+  }
+
+  /** Заблокировать на days дней (null — навсегда) или снять блокировку (block: false) */
+  async setBlock(userId: string, block: { days: number | null; reason: string; by: string } | false): Promise<SupportBlock | null> {
+    if (!block) {
+      await this.storage.delete(`supBlock:${userId}`)
+      return null
+    }
+    const b: SupportBlock = {
+      by: block.by,
+      at: this.now(),
+      until: block.days === null ? null : this.now() + block.days * 86_400_000,
+      reason: block.reason.replace(/\s+/g, ' ').trim().slice(0, 200),
+    }
+    await this.storage.put(`supBlock:${userId}`, b)
+    return b
+  }
+
   // ---------- Акции ----------
+
+  async holidayConfig(): Promise<HolidayConfig> {
+    return { ...EMPTY_HOLIDAY, ...(await this.storage.get<HolidayConfig>('holiday')) }
+  }
+
+  async setHolidayConfig(config: HolidayConfig): Promise<HolidayConfig> {
+    await this.storage.put('holiday', config)
+    return config
+  }
 
   async salesConfig(): Promise<SalesConfig> {
     return { ...EMPTY_SALES, ...(await this.storage.get<SalesConfig>('sales')) }

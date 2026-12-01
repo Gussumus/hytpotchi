@@ -16,6 +16,11 @@
  *   support                            → {threads}                переписки игроков
  *   support/thread {userId}            → {thread}                 (отмечается прочитанной)
  *   support/reply {userId, text}       → {thread}
+ *   support/escalate {userId, on?}     → {thread}                 «Поддержка» передаёт админу (on: false — вернуть)
+ *   support/close {userId, status}     → {ticket}                 resolved | closed: в архив, у игрока — надпись
+ *   support/archive {status?, userId?} → {tickets}                решённые и закрытые обращения
+ *   support/archived {id}              → {ticket}
+ *   support/block {userId, on?, days?, reason?} → {block}         запрет писать в поддержку (days нет — навсегда)
  *   admins {add?, remove?, role?}      → {owners, admins, support, modelers}
  *       role: admin (по умолчанию; менять — только владельцам) | support | modeler (владельцы и админы)
  *   stats                              → {players, day, week, month, chart}
@@ -27,6 +32,12 @@
  *   sales/save {sale}                  → {holidays, custom}       создать или изменить свою акцию
  *   sales/delete {id}                  → {holidays, custom}
  *   sales/holiday {id, enabled}        → {holidays, custom}       включить / отключить праздник
+ *   holiday                            → {config, active}         праздничное оформление (см. holiday.ts)
+ *   holiday/set {mode?, gift?}         → {config, active}
+ *   server                             → {backups, monitor, telegram, backupReady}   только владельцу
+ *   server/backup                      → {snapshot}               сделать копию сейчас
+ *   server/link {date}                 → {url}                    одноразовая ссылка на скачивание (10 мин)
+ *   server/test                        → {sent}                   пробное сообщение в Telegram
  *   cosmetics …                        — см. index.ts (выдача и изъятие предметов)
  *   models, models/save, models/delete — 3D-модели косметики из лаунчера (см. cosmetics-custom.ts)
  *   models/submit {id}                 — модельер отправляет черновик на рассмотрение
@@ -52,6 +63,9 @@ import {
   type ModelActor,
 } from './cosmetics-custom.ts'
 import { activeSales, cleanCustomSale, EMPTY_SALES, salesOverview, type SalesConfig } from './sales.ts'
+import { activeHoliday, cleanHolidayConfig, EMPTY_HOLIDAY, type HolidayConfig } from './holiday.ts'
+import { downloadToken, listSnapshots, runBackup, type BackupEnv } from './backup.ts'
+import { EMPTY_MONITOR, telegram, type MonitorEnv, type MonitorState } from './monitor.ts'
 import { owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, type ShopEnv } from './shop.ts'
 
 interface DONamespace {
@@ -59,7 +73,7 @@ interface DONamespace {
   get(id: unknown): { fetch(req: Request): Promise<Response> }
 }
 
-export interface AdminEnv extends ShopEnv {
+export interface AdminEnv extends ShopEnv, BackupEnv, MonitorEnv {
   FRIENDS?: DONamespace
   ADMIN_NICKS?: string
 }
@@ -113,6 +127,34 @@ export async function currentSales(env: AdminEnv) {
     }
   }
   return activeSales(config)
+}
+
+/** Праздник, который идёт сейчас (с настройками админа) — для лаунчера и сайта */
+export async function currentHoliday(env: AdminEnv) {
+  let config: HolidayConfig = EMPTY_HOLIDAY
+  if (env.FRIENDS) {
+    try {
+      config = (await hubAdmin<{ config: HolidayConfig }>(env, 'holiday')).config
+    } catch (e) {
+      console.error('Праздник: настройки недоступны', e)
+    }
+  }
+  return activeHoliday(config, await currentSales(env))
+}
+
+/** Копия данных сейчас: всё хранилище хаба + KV (backup.ts) */
+export async function backupNow(env: AdminEnv) {
+  const { entries } = await hubAdmin<{ entries: Record<string, unknown> }>(env, 'backup/dump')
+  return runBackup(env, entries)
+}
+
+export async function monitorState(env: AdminEnv): Promise<MonitorState> {
+  if (!env.FRIENDS) return EMPTY_MONITOR
+  return (await hubAdmin<{ state: MonitorState }>(env, 'monitor')).state
+}
+
+export async function saveMonitorState(env: AdminEnv, state: MonitorState) {
+  if (env.FRIENDS) await hubAdmin(env, 'monitor/set', { state })
 }
 
 /** Данные игрока в KV, привязанные к нику: скин, плащ, право на ник, косметика, покупки */
@@ -175,7 +217,18 @@ export interface StaffRole {
 /** Разделы вкладки «Админ» */
 const ALL_TABS = ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce']
 /** Действия «Поддержки»: обращения, карточка игрока (смотреть) и отчёт о вылете из обращения */
-const SUPPORT_OPS = ['support', 'support/thread', 'support/reply', 'player', 'crashes']
+const SUPPORT_OPS = [
+  'support',
+  'support/thread',
+  'support/reply',
+  'support/escalate',
+  'support/close',
+  'support/archive',
+  'support/archived',
+  'support/block',
+  'player',
+  'crashes',
+]
 /** Действия 3D-модельера: только свои черновики */
 const MODELER_OPS = ['models', 'models/save', 'models/delete', 'models/submit', 'models/wear']
 
@@ -205,6 +258,8 @@ export async function adminRole(request: Request, env: AdminEnv): Promise<StaffR
 
 /** Какие разделы вкладки «Админ» видны */
 function accessOf(role: StaffRole): string[] {
+  // «Сервер» (копии данных, оповещения) — только владельцу: в копии все аккаунты
+  if (role.owner) return [...ALL_TABS, 'server']
   if (role.staff) return ALL_TABS
   return [...(role.support ? ['support', 'players'] : []), ...(role.modeler ? ['models'] : [])]
 }
@@ -278,6 +333,13 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
         return json(await hubAdmin(env, 'support/thread', { userId: body.userId }))
       case 'support/reply':
         return json(await hubAdmin(env, 'support/reply', { userId: body.userId, text: body.text, by: role.nick }))
+      case 'support/escalate':
+      case 'support/close':
+      case 'support/block':
+        return json(await hubAdmin(env, op, { ...body, by: role.nick }))
+      case 'support/archive':
+      case 'support/archived':
+        return json(await hubAdmin(env, op, body))
 
       case 'admins': {
         let roles = await hubAdmin<Roles>(env, 'roles')
@@ -382,6 +444,54 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
         }
         if (op !== 'sales') config = (await hubAdmin<{ config: SalesConfig }>(env, 'sales/set', { config })).config
         return json(salesOverview(config))
+      }
+
+      case 'server':
+      case 'server/backup':
+      case 'server/link':
+      case 'server/test': {
+        if (!role.owner) return json({ error: 'Только для владельца' }, 403)
+        if (op === 'server/backup') {
+          try {
+            return json({ snapshot: await backupNow(env) })
+          } catch (e) {
+            return json({ error: (e as Error).message }, 500)
+          }
+        }
+        if (op === 'server/link') {
+          try {
+            const token = await downloadToken(env, String(body.date ?? ''))
+            return json({ url: `${new URL(request.url).origin}/api/backup/download?t=${token}` })
+          } catch (e) {
+            return json({ error: (e as Error).message }, 400)
+          }
+        }
+        const state = await monitorState(env)
+        if (op === 'server/test') {
+          if (!env.TELEGRAM_TOKEN) return json({ error: 'Telegram не подключён: нет секрета TELEGRAM_TOKEN' }, 400)
+          if (!state.chat) return json({ error: 'Напишите боту в Telegram любое сообщение — сервер найдёт чат в течение 5 минут' }, 400)
+          return json({ sent: await telegram(env, state.chat.id, `🔔 Пробное сообщение Hytpotchi от ${role.nick}: оповещения работают.`) })
+        }
+        return json({
+          backupReady: !!env.BACKUP,
+          backups: await listSnapshots(env),
+          telegram: !!env.TELEGRAM_TOKEN,
+          monitor: { beatAt: state.beatAt, relayOk: state.relayOk, vpsDown: state.vpsDown, chat: state.chat?.name ?? null },
+        })
+      }
+
+      case 'holiday':
+      case 'holiday/set': {
+        let { config } = await hubAdmin<{ config: HolidayConfig }>(env, 'holiday')
+        if (op === 'holiday/set') {
+          try {
+            config = cleanHolidayConfig(body, config)
+          } catch (e) {
+            return json({ error: (e as Error).message }, 400)
+          }
+          config = (await hubAdmin<{ config: HolidayConfig }>(env, 'holiday/set', { config })).config
+        }
+        return json({ config, active: activeHoliday(config, await currentSales(env)) })
       }
 
       // 3D-модели косметики, загруженные из лаунчера (cosmetics-custom.ts)

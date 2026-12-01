@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { activeAccount, useStore } from '../store'
 import { Announcement } from '../components/CrashReport'
+import { HolidayBanner } from '../components/HolidayBanner'
 import { api, openExternal } from '../lib/ipc'
 import { formatDate, formatPlaytime, greeting, loaderName, timeAgo } from '../lib/format'
 import type { Instance, NewsItem } from '../lib/types'
@@ -174,6 +175,7 @@ export function Home() {
   return (
     <div className="screen">
       <Announcement />
+      <HolidayBanner />
       <div className="page-head">
         <div>
           <h1>

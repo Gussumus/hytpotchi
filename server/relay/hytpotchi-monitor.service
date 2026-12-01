@@ -1,0 +1,7 @@
+[Unit]
+Description=Hytpotchi monitor (relay + Cloudflare server, alerts to Telegram)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/hytpotchi/server/relay/monitor.sh

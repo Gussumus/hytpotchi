@@ -64,6 +64,9 @@ export function AppearanceSettings() {
   const backgrounds = useStore((s) => s.backgrounds)
   const setBackgrounds = useStore((s) => s.setBackgrounds)
   const toast = useStore((s) => s.toast)
+  const prefs = useStore((s) => s.prefs)
+  const setPrefs = useStore((s) => s.setPrefs)
+  const holidayName = useStore((s) => s.holiday?.name)
   const [target, setTarget] = useState<Target>('all')
   const [adding, setAdding] = useState(false)
 
@@ -211,6 +214,18 @@ export function AppearanceSettings() {
           </div>
           <label className="switch">
             <input type="checkbox" checked={a.pauseVideoInGame} onChange={(e) => set({ pauseVideoInGame: e.target.checked })} />
+            <span />
+          </label>
+        </div>
+        <div className="setting-row">
+          <div>
+            <h3>Праздничное оформление</h3>
+            <p className="muted small">
+              {holidayName ? `Сейчас: ${holidayName} — снег, зимний фон и цвет.` : 'В праздники — снег, зимний фон и цвет.'} Ваши фон и цвет не меняются и вернутся после праздника.
+            </p>
+          </div>
+          <label className="switch">
+            <input type="checkbox" checked={prefs.holiday} onChange={(e) => setPrefs({ holiday: e.target.checked })} />
             <span />
           </label>
         </div>

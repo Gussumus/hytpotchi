@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { api } from '../lib/ipc'
 import type { CosmeticDef, CosmeticMeshPart } from '../lib/types'
-import { buildCosmetic, DEFAULT_SETTINGS, loadModel, type ImportResult, type ImportSettings, type LoadedModel } from '../lib/meshImport'
+import { buildCosmetic, DEFAULT_SETTINGS, loadModel, naturalScale, type ImportResult, type ImportSettings, type LoadedModel } from '../lib/meshImport'
 import { ConfirmButton, Empty, Failed, Loading, PanelHead, RefreshButton } from './AdminUi'
 import { SkinViewer3D } from './SkinViewer3D'
 import { IconCheck, IconPackage, IconPencil, IconPlus, IconSend, IconShirt, IconTrash, IconUpload, IconX } from './Icons'
@@ -56,12 +56,14 @@ const SPOTS: { id: string; label: string }[] = [
 ]
 
 /** Готовые посадки: куда и какой стороной сажать модель */
-const PRESETS: { id: string; label: string; slot: string; set: Pick<ImportSettings, 'bone' | 'anchor' | 'at' | 'fit'> }[] = [
-  { id: 'hat', label: 'На голову', slot: 'head', set: { bone: 'head', anchor: [0.5, 1, 0.5], at: [0, -8, 0], fit: { axis: 'x', size: 9 } } },
-  { id: 'face', label: 'На лицо', slot: 'face', set: { bone: 'head', anchor: [0.5, 0.5, 1], at: [0, -4, -4.3], fit: { axis: 'x', size: 8.4 } } },
-  { id: 'back', label: 'На спину', slot: 'back', set: { bone: 'body', anchor: [0.5, 0.5, 0], at: [0, 5, 2.1], fit: { axis: 'y', size: 8.5 } } },
-  { id: 'tail', label: 'Хвост', slot: 'tail', set: { bone: 'body', anchor: [0.5, 0, 0], at: [0, 10.5, 2], fit: { axis: 'max', size: 9 } } },
-  { id: 'float', label: 'Над головой', slot: 'float', set: { bone: 'head', anchor: [0.5, 0.5, 0.5], at: [0, -13, 0], fit: { axis: 'max', size: 6 } } },
+const PRESETS: { id: string; label: string; slot: string; spot?: string; words: RegExp; set: Pick<ImportSettings, 'bone' | 'anchor' | 'at' | 'fit'> }[] = [
+  { id: 'hat', label: 'На голову', slot: 'head', words: /^(hats?|caps?|crowns?|helmets?|hoods?)$|^(шап|корон|шлем)/, set: { bone: 'head', anchor: [0.5, 1, 0.5], at: [0, -8, 0], fit: { axis: 'x', size: 9 } } },
+  // Уши и рога чуть утоплены в голову, спорят с другими ушами и рогами
+  { id: 'ears', label: 'Уши / рога', slot: 'head', spot: 'ears', words: /^(ears?|horns?|antlers?|уш|рог)/, set: { bone: 'head', anchor: [0.5, 1, 0.5], at: [0, -7.5, 0], fit: { axis: 'x', size: 9 } } },
+  { id: 'face', label: 'На лицо', slot: 'face', words: /^(glass|mask|eyes?|beard|mustache|очк|маск|бород)/, set: { bone: 'head', anchor: [0.5, 0.5, 1], at: [0, -4, -4.3], fit: { axis: 'x', size: 8.4 } } },
+  { id: 'back', label: 'На спину', slot: 'back', words: /^(wings?|back|cape|bag|sword|крыл|рюкз|спин)/, set: { bone: 'body', anchor: [0.5, 0.5, 0], at: [0, 5, 2.1], fit: { axis: 'y', size: 8.5 } } },
+  { id: 'tail', label: 'Хвост', slot: 'tail', words: /^(tails?|хвост)/, set: { bone: 'body', anchor: [0.5, 0, 0], at: [0, 10.5, 2], fit: { axis: 'max', size: 9 } } },
+  { id: 'float', label: 'Над головой', slot: 'float', words: /^(halo|orbs?|float|нимб|сфер)/, set: { bone: 'head', anchor: [0.5, 0.5, 0.5], at: [0, -13, 0], fit: { axis: 'max', size: 6 } } },
 ]
 
 const BONES: { id: ImportSettings['bone']; label: string }[] = [
@@ -84,6 +86,26 @@ interface Draft {
 
 const kb = (n: number) => (n < 1024 * 1024 ? `${Math.round(n / 1024)} КБ` : `${(n / 1024 / 1024).toFixed(1)} МБ`)
 const date = (ms: number) => new Date(ms).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+type Preset = (typeof PRESETS)[number]
+
+/**
+ * Куда сажать модель — по словам в имени файла (fox_tail.glb → хвост, cat_ears.glb → уши, а bear_tail —
+ * хвост, хоть в «bear» и есть «ear»); не понятно — на голову
+ */
+function presetFor(fileName: string): Preset {
+  const words = fileName.toLowerCase().replace(/\.(glb|gltf)$/, '').split(/[^a-zа-яё]+/)
+  return PRESETS.find((p) => words.some((w) => p.words.test(w))) ?? PRESETS[0]
+}
+
+/**
+ * Настройки посадки: место из пресета, размер — родной для Minecraft-моделей (в блоках),
+ * иначе — подогнать под размер пресета
+ */
+function applyPreset(p: Preset, settings: ImportSettings, model: LoadedModel | null): ImportSettings {
+  const scale = model && naturalScale(model)
+  return { ...settings, ...p.set, ...(scale && { fit: { axis: 'scale' as const, size: scale } }) }
+}
 
 /** Файлы уже загруженной модели — чтобы поменять цену или название без повторной загрузки */
 async function filesFromServer(m: StoredModel) {
@@ -212,6 +234,14 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
     try {
       const m = await loadModel([...list])
       setModel(m)
+      // Посадка и размер — по имени файла и размеру модели (потом можно поправить)
+      const preset = presetFor(m.name)
+      const placed = {
+        ...draft,
+        slot: preset.slot,
+        ...(preset.spot && { spot: preset.spot }),
+        settings: { ...applyPreset(preset, draft.settings, m), excludeNodes: [] },
+      }
       // Новый предмет без id — подставим из имени файла
       if (!draft.id && !draft.existing) {
         const id = m.name
@@ -220,8 +250,8 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
           .replace(/[^a-z_]+/g, '_')
           .replace(/^_+|_+$/g, '')
           .slice(0, 30)
-        if (id.length >= 2) setDraft({ ...draft, id, settings: { ...draft.settings, excludeNodes: [] } })
-      } else setDraft({ ...draft, settings: { ...draft.settings, excludeNodes: [] } })
+        setDraft(id.length >= 2 ? { ...placed, id } : placed)
+      } else setDraft(placed)
     } catch (e) {
       setModel(null)
       setBuildError((e as Error).message)
@@ -459,8 +489,8 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
                 <button
                   type="button"
                   key={p.id}
-                  className={`btn ghost sm ${draft.slot === p.slot && s.bone === p.set.bone ? 'on' : ''}`}
-                  onClick={() => setDraft({ ...draft, slot: p.slot, settings: { ...s, ...p.set } })}
+                  className={`btn ghost sm ${draft.slot === p.slot && s.bone === p.set.bone && s.at[1] === p.set.at[1] ? 'on' : ''}`}
+                  onClick={() => setDraft({ ...draft, slot: p.slot, spot: p.spot ?? 'auto', settings: applyPreset(p, s, model) })}
                 >
                   {p.label}
                 </button>

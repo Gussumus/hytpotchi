@@ -49,18 +49,26 @@ const two = [
 assert.equal(sales.salePrice('crown', two), Math.round(CATALOG.find((c) => c.id === 'crown').price * 0.6))
 
 // ---------- Сервер целиком ----------
-const store = new Map()
-const SKINS = {
-  async get(k) {
-    return store.get(k) ?? null
+/** KV в памяти: get/put/delete/list (как у Cloudflare) */
+const kvMock = (map) => ({
+  async get(k, type) {
+    const v = map.get(k)
+    if (v === undefined) return null
+    if (type === 'arrayBuffer') return typeof v === 'string' ? new TextEncoder().encode(v).buffer : v
+    return typeof v === 'string' ? v : new TextDecoder().decode(v)
   },
   async put(k, v) {
-    store.set(k, v)
+    map.set(k, v)
   },
   async delete(k) {
-    store.delete(k)
+    map.delete(k)
   },
-}
+  async list({ prefix = '' } = {}) {
+    return { keys: [...map.keys()].filter((k) => k.startsWith(prefix)).sort().map((name) => ({ name })), list_complete: true }
+  },
+})
+const store = new Map()
+const SKINS = kvMock(store)
 const hubStore = new Map()
 const hub = new FriendsHub(
   {
@@ -122,7 +130,7 @@ globalThis.fetch = async (input, init = {}) => {
 
 // Доступ: не-админу — 403, владельцу — owner
 assert.equal((await call('POST', '/api/admin/me', { token: player, body: {} })).status, 403)
-assert.deepEqual((await call('POST', '/api/admin/me', { token: boss, body: {} })).body, { admin: true, owner: true, role: 'owner', access: ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce'], nick: 'Boss', unread: 0, review: 0 })
+assert.deepEqual((await call('POST', '/api/admin/me', { token: boss, body: {} })).body, { admin: true, owner: true, role: 'owner', access: ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce', 'server'], nick: 'Boss', unread: 0, review: 0 })
 
 // Админы: добавляет владелец; добавленный — админ, но не владелец и не может добавлять других
 assert.equal((await call('POST', '/api/admin/admins', { token: boss, body: { add: 'NoSuchUser' } })).status, 404)
@@ -236,7 +244,7 @@ assert.equal((await call('POST', '/api/admin/player', { token: helper, body: { n
 // Поддержка: игрок видит, сколько админов в сети, пишет с отчётом о вылете; админ отвечает
 assert.equal((await call('POST', '/api/support/status', { body: {} })).status, 401)
 r = await call('POST', '/api/support/status', { token: player, body: {} })
-assert.deepEqual(r.body, { adminsOnline: 0, thread: null })
+assert.deepEqual(r.body, { adminsOnline: 0, thread: null, blocked: null })
 await call('POST', '/api/friends/sync', { token: boss, body: { status: 'online' } })
 await call('POST', '/api/friends/sync', { token: helper, body: { status: 'invisible' } })
 assert.equal((await call('POST', '/api/support/status', { token: player, body: {} })).body.adminsOnline, 1, 'невидимый админ не считается')
@@ -370,6 +378,66 @@ for (const op of ['crashes', 'stats', 'sales', 'sales/save', 'models', 'announce
   assert.equal(await status(supp, op, { nick: 'Player', to: 'Player9' }), 403, `поддержке нельзя ${op}`)
 }
 assert.equal((await call('POST', '/api/admin/cosmetics', { token: supp, body: {} })).status, 403, 'поддержка не выдаёт косметику')
+// Обращения: передать админу, решено / закрыто (в архив), блокировка
+const talker = await register('Talker')
+await call('POST', '/api/support/send', { token: talker, body: { text: 'Не могу купить корону' } })
+let threads = (await call('POST', '/api/admin/support', { token: supp, body: {} })).body.threads
+const talkerId = threads.find((t) => t.nick === 'Talker').userId
+assert.equal(threads.find((t) => t.nick === 'Talker').blocked, false)
+r = await call('POST', '/api/admin/support/escalate', { token: supp, body: { userId: talkerId } })
+assert.equal(r.body.thread.status, 'escalated')
+assert.equal(r.body.thread.escalatedBy, 'Supp')
+threads = (await call('POST', '/api/admin/support', { token: boss, body: {} })).body.threads
+assert.equal(threads.find((t) => t.userId === talkerId).status, 'escalated', 'админ видит «ждёт админа»')
+r = await call('POST', '/api/admin/support/escalate', { token: boss, body: { userId: talkerId, on: false } })
+assert.equal(r.body.thread.status, undefined)
+// Решено: у игрока — только надпись, у поддержки — в архиве
+r = await call('POST', '/api/admin/support/close', { token: supp, body: { userId: talkerId, status: 'resolved' } })
+assert.equal(r.body.ticket.status, 'resolved')
+assert.equal(r.body.ticket.count, 1)
+r = await call('POST', '/api/support/status', { token: talker, body: {} })
+assert.deepEqual(r.body.thread.messages, [])
+assert.equal(r.body.thread.closed.status, 'resolved')
+assert.equal(r.body.blocked, null)
+assert.ok(!(await call('POST', '/api/admin/support', { token: supp, body: {} })).body.threads.some((t) => t.userId === talkerId), 'решённого нет среди открытых')
+assert.equal(await status(supp, 'support/reply', { userId: talkerId, text: 'ещё' }), 404, 'в закрытое не ответить')
+assert.equal(await status(supp, 'support/close', { userId: talkerId, status: 'closed' }), 404, 'дважды не закрыть')
+r = await call('POST', '/api/admin/support/archive', { token: supp, body: { status: 'resolved' } })
+const ticketId = r.body.tickets.find((t) => t.userId === talkerId).id
+assert.equal(r.body.tickets.find((t) => t.userId === talkerId).by, 'Supp')
+assert.equal((await call('POST', '/api/admin/support/archive', { token: supp, body: { status: 'closed' } })).body.tickets.length, 0)
+r = await call('POST', '/api/admin/support/archived', { token: supp, body: { id: ticketId } })
+assert.equal(r.body.ticket.messages[0].text, 'Не могу купить корону')
+// Игрок пишет снова — новое обращение с чистого листа, прошлое видно в истории
+r = await call('POST', '/api/support/send', { token: talker, body: { text: 'Опять не работает' } })
+assert.equal(r.body.thread.messages.length, 1)
+assert.equal(r.body.thread.closed, undefined)
+r = await call('POST', '/api/admin/support/thread', { token: supp, body: { userId: talkerId } })
+assert.equal(r.body.history.length, 1)
+assert.equal(r.body.block, null)
+// Закрыто без решения
+await call('POST', '/api/admin/support/close', { token: boss, body: { userId: talkerId, status: 'closed' } })
+assert.equal((await call('POST', '/api/support/status', { token: talker, body: {} })).body.thread.closed.status, 'closed')
+// Блокировка: «Поддержка» может; игрок не пишет, пока не снимут или не истечёт
+await call('POST', '/api/support/send', { token: talker, body: { text: 'спам' } })
+assert.equal(await status(supp, 'support/block', { userId: talkerId, days: 0 }), 400)
+r = await call('POST', '/api/admin/support/block', { token: supp, body: { userId: talkerId, days: 7, reason: 'Спам' } })
+assert.equal(r.body.block.by, 'Supp')
+assert.ok(r.body.block.until > Date.now() + 6 * 86_400_000)
+r = await call('POST', '/api/support/send', { token: talker, body: { text: 'ещё спам' } })
+assert.equal(r.status, 403)
+assert.match(r.body.error, /запрещено писать.*Спам/)
+assert.equal((await call('POST', '/api/support/status', { token: talker, body: {} })).body.blocked.reason, 'Спам')
+assert.equal((await call('POST', '/api/admin/support', { token: supp, body: {} })).body.threads.find((t) => t.userId === talkerId).blocked, true)
+await call('POST', '/api/admin/support/block', { token: boss, body: { userId: talkerId, on: false } })
+assert.equal((await call('POST', '/api/support/send', { token: talker, body: { text: 'Простите' } })).status, 200)
+// Навсегда
+r = await call('POST', '/api/admin/support/block', { token: supp, body: { userId: talkerId, reason: '' } })
+assert.equal(r.body.block.until, null)
+assert.match((await call('POST', '/api/support/send', { token: talker, body: { text: 'x' } })).body.error, /навсегда/)
+await call('POST', '/api/admin/support/block', { token: supp, body: { userId: talkerId, on: false } })
+// Модельеру обращения недоступны
+for (const op of ['support/close', 'support/block', 'support/escalate', 'support/archive']) assert.equal(await status(maker, op, { userId: talkerId }), 403, op)
 // Модельер: только свои модели
 for (const op of ['support', 'player', 'stats', 'admins', 'models/approve', 'models/reject']) {
   assert.equal(await status(maker, op, { nick: 'Player', id: 'x' }), 403, `модельеру нельзя ${op}`)
@@ -438,6 +506,130 @@ await call('POST', '/api/admin/admins', { token: helper, body: { remove: 'supp2'
 assert.equal((await call('POST', '/api/admin/me', { token: supp, body: {} })).status, 403)
 await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'maker_orb' } })
 await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'second_orb' } })
+
+// ---------- Праздничное оформление и подарок ----------
+const hol = await import(new URL('../src/holiday.ts', import.meta.url).href)
+const hAt = (t, config) => hol.activeHoliday(config, [], t)
+assert.equal(hAt(msk(2026, 12, 14, 23)), null, 'до 15 декабря — обычный вид')
+let h = hAt(msk(2026, 12, 15, 0))
+assert.equal(h.id, 'newyear')
+assert.equal(h.countdownTo, msk(2027, 1, 1, 0), 'отсчёт до полуночи 1 января по Москве')
+assert.equal(h.until, msk(2027, 1, 11, 0))
+assert.equal(h.gift, null, 'подарок не выбран')
+assert.equal(hAt(msk(2027, 1, 1, 0) + 1000).countdownTo, null, 'Новый год наступил — без отсчёта')
+assert.equal(hAt(msk(2027, 1, 10, 23)).id, 'newyear')
+assert.equal(hAt(msk(2027, 1, 11, 0)), null, 'после 10 января — обычный вид')
+assert.equal(hAt(msk(2026, 7, 1), { mode: 'on', gift: null }).id, 'newyear', 'включить сейчас')
+assert.equal(hAt(msk(2026, 12, 25), { mode: 'off', gift: null }), null, 'выключить')
+// Подарок — только с 31.12 по 10.01
+assert.equal(hAt(msk(2026, 12, 30), { mode: 'auto', gift: 'santa_hat' }).gift, null)
+assert.deepEqual(hAt(msk(2026, 12, 31), { mode: 'auto', gift: 'santa_hat' }).gift, { item: 'santa_hat', name: CATALOG.find((c) => c.id === 'santa_hat').name })
+// Скидка праздника — на плашке
+h = hol.activeHoliday(undefined, sales.activeSales(sales.EMPTY_SALES, msk(2026, 12, 25)), msk(2026, 12, 25))
+assert.equal(h.sale.discount, 20)
+assert.throws(() => hol.cleanHolidayConfig({ mode: 'always' }, hol.EMPTY_HOLIDAY), /Режим/)
+assert.throws(() => hol.cleanHolidayConfig({ gift: 'no_such' }, hol.EMPTY_HOLIDAY), /Нет такого/)
+
+// Через сервер: настраивают владелец и админы, видно всем; подарок — один раз
+assert.equal((await call('GET', '/api/holiday')).status, 200)
+assert.equal(await status(supp, 'holiday'), 403, 'поддержке нельзя')
+assert.equal(await status(maker, 'holiday/set', { mode: 'on' }), 403, 'модельеру нельзя')
+r = await call('POST', '/api/admin/holiday/set', { token: helper, body: { mode: 'on', gift: 'santa_hat' } })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+assert.equal(r.body.config.mode, 'on')
+assert.equal(r.body.active.id, 'newyear')
+assert.equal((await call('GET', '/api/holiday')).body.holiday.id, 'newyear')
+assert.equal((await call('POST', '/api/holiday/gift', { body: {} })).status, 401)
+const realNow = Date.now
+Date.now = () => msk(2026, 12, 31, 12)
+r = await call('POST', '/api/holiday/gift', { token: talker, body: {} })
+assert.equal(r.body.granted, true)
+assert.equal(r.body.gift.item, 'santa_hat')
+assert.ok((await call('GET', '/api/cosmetics/Talker')).body.owned.includes('santa_hat'))
+assert.equal((await call('POST', '/api/holiday/gift', { token: talker, body: {} })).body.granted, false, 'второй раз — нет')
+Date.now = realNow
+await call('POST', '/api/admin/holiday/set', { token: boss, body: { mode: 'off', gift: null } })
+assert.equal((await call('GET', '/api/holiday')).body.holiday, null)
+assert.deepEqual((await call('POST', '/api/holiday/gift', { token: talker, body: {} })).body, { gift: null, granted: false })
+await call('POST', '/api/admin/holiday/set', { token: boss, body: { mode: 'auto' } })
+
+// ---------- «Сервер»: копии данных и оповещения (только владельцу) ----------
+assert.equal(await status(helper, 'server'), 403, 'админу — нет')
+assert.equal(await status(supp, 'server/backup'), 403)
+r = await call('POST', '/api/admin/server', { token: boss, body: {} })
+assert.equal(r.body.backupReady, false, 'хранилища копий ещё нет')
+assert.deepEqual(r.body.backups, [])
+assert.equal((await call('POST', '/api/admin/server/backup', { token: boss, body: {} })).status, 500)
+const backupStore = new Map()
+env.BACKUP = kvMock(backupStore)
+store.set('tex:' + 'ab'.repeat(32), new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
+r = await call('POST', '/api/admin/server/backup', { token: boss, body: {} })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+const snap = r.body.snapshot
+assert.ok(snap.kv > 0 && snap.hub > 0, 'и KV, и хаб')
+assert.ok(snap.blobs > 0 && snap.newBlobs === snap.blobs, 'неизменяемые файлы — один раз')
+assert.ok(backupStore.has('blob:tex:' + 'ab'.repeat(32)), 'текстура скина — в копии')
+r = await call('POST', '/api/admin/server/backup', { token: boss, body: {} })
+assert.equal(r.body.snapshot.newBlobs, 0, 'второй раз файлы не копируются')
+assert.equal((await call('POST', '/api/admin/server', { token: boss, body: {} })).body.backups.length, 1, 'снимок дня заменяется')
+// Скачать: одноразовая ссылка
+assert.equal(await status(boss, 'server/link', { date: '1999-01-01' }), 400)
+const link = (await call('POST', '/api/admin/server/link', { token: boss, body: { date: snap.date } })).body.url
+const path = new URL(link).pathname + new URL(link).search
+let dl = await worker.fetch(new Request(`https://skins.test${path}`), env)
+assert.equal(dl.status, 200)
+assert.match(dl.headers.get('content-disposition'), /hytpotchi-backup-/)
+const dump = await dl.json()
+assert.ok(Object.keys(dump.kv).some((k) => k.startsWith('own:')), 'покупки в копии')
+assert.ok(Object.keys(dump.hub).some((k) => k.startsWith('acc:')), 'аккаунты в копии')
+assert.equal((await worker.fetch(new Request(`https://skins.test${path}`), env)).status, 404, 'ссылка одноразовая')
+// Старше 30 дней — удаляется
+const oldNow = Date.now
+Date.now = () => oldNow() + 31 * 86_400_000
+await call('POST', '/api/admin/server/backup', { token: boss, body: {} })
+Date.now = oldNow
+assert.ok(![...backupStore.keys()].some((k) => k.startsWith(`snap:${snap.date}`)), 'старый снимок удалён')
+
+// Оповещения: сигнал от VPS, тишина → сообщение, вернулся → сообщение
+env.RELAY_KEY = 'relay-key-0123456789'
+env.TELEGRAM_TOKEN = 'test-token'
+const sent = []
+const prevFetch = globalThis.fetch
+globalThis.fetch = async (input, init = {}) => {
+  const u = typeof input === 'string' ? input : input.url
+  if (!u.startsWith('https://api.telegram.org/')) return prevFetch(input, init)
+  if (u.includes('/getUpdates')) return Response.json({ ok: true, result: [{ message: { chat: { id: 42, type: 'private', username: 'boss' } } }] })
+  sent.push(JSON.parse(init.body))
+  return Response.json({ ok: true })
+}
+const beat = (key, relay = true) =>
+  worker.fetch(new Request('https://skins.test/api/monitor/beat', { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ relay }) }), env)
+assert.equal((await beat('wrong')).status, 403)
+await worker.scheduled({ cron: '*/5 * * * *' }, env)
+assert.equal(sent.length, 1, 'нашёл чат и поздоровался')
+assert.match(sent[0].text, /Оповещения Hytpotchi включены/)
+const firstBeat = await beat('relay-key-0123456789')
+assert.equal((await firstBeat.json()).chat, 42, 'VPS узнаёт чат из ответа')
+await worker.scheduled({ cron: '*/5 * * * *' }, env)
+assert.equal(sent.length, 1, 'VPS на связи — тихо')
+Date.now = () => oldNow() + 20 * 60_000
+await worker.scheduled({ cron: '*/5 * * * *' }, env)
+await worker.scheduled({ cron: '*/5 * * * *' }, env)
+assert.equal(sent.length, 2, 'одно сообщение, а не каждые 5 минут')
+assert.match(sent[1].text, /VPS с релеем молчит/)
+await beat('relay-key-0123456789', false)
+assert.match(sent[2].text, /снова на связи, но релей не отвечает/)
+Date.now = oldNow
+r = await call('POST', '/api/admin/server', { token: boss, body: {} })
+assert.equal(r.body.telegram, true)
+assert.equal(r.body.monitor.chat, '@boss')
+assert.equal(r.body.monitor.relayOk, false)
+r = await call('POST', '/api/admin/server/test', { token: boss, body: {} })
+assert.equal(r.body.sent, true)
+assert.match(sent.at(-1).text, /Пробное сообщение/)
+globalThis.fetch = prevFetch
+delete env.TELEGRAM_TOKEN
+delete env.BACKUP
 
 // Владелец убирает админа — доступ пропадает
 await call('POST', '/api/admin/admins', { token: boss, body: { remove: 'helper' } })

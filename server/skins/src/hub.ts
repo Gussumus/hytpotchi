@@ -41,12 +41,16 @@
 import { signRelay } from './relaytoken.ts'
 import { cleanFingerprints, lookupFingerprints, type CfMatch } from './curseforge.ts'
 import { AdminStore, MAX_MESSAGE, STAFF_LISTS, type JoinPath, type StaffList } from './admin.ts'
+import type { HolidayConfig } from './holiday.ts'
+import { EMPTY_MONITOR, type MonitorState } from './monitor.ts'
 import type { SalesConfig } from './sales.ts'
 
 export interface StorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>
   put(key: string, value: unknown): Promise<void>
   delete(key: string): Promise<boolean>
+  /** Все записи с префиксом (для ежедневной копии); у Durable Object есть всегда */
+  list?(options: { prefix?: string }): Promise<Map<string, unknown>>
 }
 
 /** Доступ к туннелям: хаб сообщает им секреты хозяина и билеты гостей */
@@ -461,10 +465,20 @@ export class Hub {
           const p = u ? await this.presenceOf(u.id) : null
           if (p && p.status !== 'invisible' && this.now() - p.lastSeen < ONLINE_MS) online++
         }
-        return { adminsOnline: online, thread: await this.admin.markRead(me.id, 'player') }
+        const block = await this.admin.block(me.id)
+        return {
+          adminsOnline: online,
+          thread: await this.admin.markRead(me.id, 'player'),
+          blocked: block ? { until: block.until, reason: block.reason } : null,
+        }
       }
       case 'support/send': {
         const me = await this.supportUser(token, body)
+        const block = await this.admin.block(me.id)
+        if (block) {
+          const until = block.until === null ? 'навсегда' : `до ${new Date(block.until + 3 * 3600_000).toISOString().slice(0, 16).replace('T', ' ')} (МСК)`
+          throw new HttpError(403, `Вам запрещено писать в поддержку ${until}${block.reason ? `. Причина: ${block.reason}` : ''}`)
+        }
         const text = String(body.text ?? '').trim().slice(0, MAX_MESSAGE)
         if (!text) throw new HttpError(400, 'Напишите сообщение')
         const crashId = typeof body.crashId === 'string' && /^[0-9a-z]{6,24}$/.test(body.crashId) ? body.crashId : null
@@ -475,9 +489,42 @@ export class Hub {
       case 'support/threads':
         return { threads: await this.admin.threads() }
       case 'support/thread': {
-        const thread = await this.admin.markRead(String(body.userId ?? ''), 'admin')
+        const userId = String(body.userId ?? '')
+        const thread = await this.admin.markRead(userId, 'admin')
         if (!thread) throw new HttpError(404, 'Переписка не найдена')
+        // Блокировка и прошлые обращения этого игрока — рядом с перепиской
+        return { thread, block: await this.admin.block(userId), history: await this.admin.archive({ userId }) }
+      }
+      case 'support/escalate': {
+        const thread = await this.admin.escalate(String(body.userId ?? ''), body.on !== false, String(body.by ?? ''))
+        if (!thread) throw new HttpError(404, 'Открытого обращения нет')
         return { thread }
+      }
+      case 'support/close': {
+        const status = body.status === 'closed' ? 'closed' : 'resolved'
+        const ticket = await this.admin.closeTicket(String(body.userId ?? ''), status, String(body.by ?? ''))
+        if (!ticket) throw new HttpError(404, 'Открытого обращения нет')
+        return { ticket }
+      }
+      case 'support/archive':
+        return {
+          tickets: await this.admin.archive({
+            status: body.status === 'resolved' || body.status === 'closed' ? body.status : undefined,
+            userId: typeof body.userId === 'string' ? body.userId : undefined,
+          }),
+        }
+      case 'support/archived': {
+        const ticket = await this.admin.archived(String(body.id ?? ''))
+        if (!ticket) throw new HttpError(404, 'Обращение не найдено')
+        return { ticket }
+      }
+      case 'support/block': {
+        const userId = String(body.userId ?? '')
+        if (!(await this.admin.thread(userId))) throw new HttpError(404, 'Такой переписки нет')
+        if (body.on === false) return { block: await this.admin.setBlock(userId, false) }
+        const days = body.days === null || body.days === undefined ? null : Number(body.days)
+        if (days !== null && !(Number.isInteger(days) && days >= 1 && days <= 365)) throw new HttpError(400, 'Срок — от 1 до 365 дней или навсегда')
+        return { block: await this.admin.setBlock(userId, { days, reason: String(body.reason ?? ''), by: String(body.by ?? '') }) }
       }
       case 'support/reply': {
         const text = String(body.text ?? '').trim().slice(0, MAX_MESSAGE)
@@ -488,6 +535,20 @@ export class Hub {
       }
       case 'sales':
         return { config: await this.admin.salesConfig() }
+      case 'backup/dump': {
+        // Ежедневная копия (backup.ts): всё хранилище хаба
+        if (!this.storage.list) throw new HttpError(501, 'Хранилище не умеет выдавать список')
+        return { entries: Object.fromEntries(await this.storage.list({ prefix: '' })) }
+      }
+      case 'monitor':
+        return { state: { ...EMPTY_MONITOR, ...(await this.storage.get<MonitorState>('monitor')) } }
+      case 'monitor/set':
+        await this.storage.put('monitor', body.state)
+        return { state: body.state }
+      case 'holiday':
+        return { config: await this.admin.holidayConfig() }
+      case 'holiday/set':
+        return { config: await this.admin.setHolidayConfig(body.config as HolidayConfig) }
       case 'sales/set':
         return { config: await this.admin.setSalesConfig(body.config as SalesConfig) }
       case 'announce':

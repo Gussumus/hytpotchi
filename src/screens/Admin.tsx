@@ -3,6 +3,8 @@ import { activeAccount, useStore, type AdminRole } from '../store'
 import { api } from '../lib/ipc'
 import type { CosmeticDef } from '../lib/types'
 import { CosmeticsAdmin } from '../components/CosmeticsAdmin'
+import { HolidayAdmin } from '../components/HolidayAdmin'
+import { ServerAdmin } from '../components/ServerAdmin'
 // Конвертер моделей тяжёлый (glTF + упрощение сетки) — грузим, только когда открыли вкладку
 const ModelsAdmin = lazy(() => import('../components/ModelsAdmin').then((m) => ({ default: m.ModelsAdmin })))
 import { Thread, type SupportThread } from '../components/Support'
@@ -23,6 +25,7 @@ import {
   IconPercent,
   IconPlus,
   IconSearch,
+  IconServer,
   IconSend,
   IconShield,
   IconShirt,
@@ -31,7 +34,7 @@ import {
   IconX,
 } from '../components/Icons'
 
-type Tab = 'support' | 'stats' | 'sales' | 'models' | 'players' | 'crashes' | 'admins' | 'announce'
+type Tab = 'support' | 'stats' | 'sales' | 'models' | 'players' | 'crashes' | 'admins' | 'announce' | 'server'
 
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: 'support', label: 'Поддержка', icon: <IconMessage size={15} /> },
@@ -42,6 +45,7 @@ const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: 'crashes', label: 'Вылеты', icon: <IconBug size={15} /> },
   { id: 'admins', label: 'Команда', icon: <IconShield size={15} /> },
   { id: 'announce', label: 'Объявление', icon: <IconMegaphone size={15} /> },
+  { id: 'server', label: 'Сервер', icon: <IconServer size={15} /> },
 ]
 
 const ROLES: Record<AdminRole, { label: string; icon: ReactNode; strong?: boolean }> = {
@@ -110,6 +114,7 @@ export function Admin() {
         {tab === 'support' && (
           <SupportPanel
             accountId={account.id}
+            staff={staff}
             onOpenPlayer={(nick) => {
               setPlayerNick({ nick })
               setTab('players')
@@ -117,7 +122,7 @@ export function Admin() {
           />
         )}
         {tab === 'stats' && <StatsPanel accountId={account.id} />}
-        {tab === 'sales' && <SalesPanel accountId={account.id} />}
+        {tab === 'sales' && <SalesTab accountId={account.id} />}
         {tab === 'models' && (
           <Suspense fallback={<Loading />}>
             <ModelsAdmin accountId={account.id} staff={staff} />
@@ -127,8 +132,20 @@ export function Admin() {
         {tab === 'crashes' && <CrashesPanel accountId={account.id} />}
         {tab === 'admins' && <AdminsPanel accountId={account.id} owner={admin.owner} />}
         {tab === 'announce' && <AnnouncePanel accountId={account.id} />}
+        {tab === 'server' && <ServerAdmin accountId={account.id} />}
       </div>
     </div>
+  )
+}
+
+/** «Скидки»: праздничное оформление и акции */
+function SalesTab({ accountId }: { accountId: string }) {
+  const catalog = useCatalog()
+  return (
+    <>
+      <HolidayAdmin accountId={accountId} catalog={catalog} />
+      <SalesPanel accountId={accountId} />
+    </>
   )
 }
 
@@ -183,12 +200,53 @@ type ThreadRow = Omit<SupportThread, 'messages'> & { last: string }
 /** Переписка от игрока с лицензией, у которого ещё нет аккаунта (ник занят) */
 const isMsThread = (userId: string) => userId.startsWith('ms-')
 
-function SupportPanel({ accountId, onOpenPlayer }: { accountId: string; onOpenPlayer: (nick: string) => void }) {
+type Inbox = 'open' | 'escalated' | 'resolved' | 'closed'
+
+interface ArchivedRow {
+  id: string
+  userId: string
+  nick: string
+  status: 'resolved' | 'closed'
+  by: string
+  at: number
+  count: number
+  last: string
+}
+
+interface SupportBlock {
+  by: string
+  at: number
+  until: number | null
+  reason: string
+}
+
+const CLOSED_LABEL = { resolved: 'Решено', closed: 'Закрыто' }
+
+const BLOCK_TERMS: { days: number | null; label: string }[] = [
+  { days: 1, label: 'на 1 день' },
+  { days: 7, label: 'на неделю' },
+  { days: 30, label: 'на месяц' },
+  { days: null, label: 'навсегда' },
+]
+
+/**
+ * Обращения игроков. Открытые и «ждут админа» — живые переписки; «Решено» и «Закрыто» уносят
+ * переписку в архив (у игрока остаётся надпись). Блокировка запрещает игроку писать.
+ * staff — владелец или админ; «Поддержка» может передать обращение админу.
+ */
+function SupportPanel({ accountId, staff, onOpenPlayer }: { accountId: string; staff: boolean; onOpenPlayer: (nick: string) => void }) {
   const toast = useStore((s) => s.toast)
   const checkAdmin = useStore((s) => s.checkAdmin)
-  const { data, busy: loading, error, load } = useAdmin<{ threads: ThreadRow[] }>(accountId, 'support')
+  const { data, busy: loading, error, load } = useAdmin<{ threads: (ThreadRow & { blocked?: boolean })[] }>(accountId, 'support')
+  const [inbox, setInbox] = useState<Inbox>('open')
+  const [archive, setArchive] = useState<ArchivedRow[] | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
   const [thread, setThread] = useState<SupportThread | null>(null)
+  const [block, setBlock] = useState<SupportBlock | null>(null)
+  const [history, setHistory] = useState<ArchivedRow[]>([])
+  // Открытое обращение из архива — только читать
+  const [archived, setArchived] = useState<(ArchivedRow & { messages: SupportThread['messages'] }) | null>(null)
+  const [blockForm, setBlockForm] = useState<{ days: number | null; reason: string } | null>(null)
   const [reply, setReply] = useState('')
   const [busy, setBusy] = useState(false)
   const [crash, setCrash] = useState<{ id: string; cause: string; log: string } | null>(null)
@@ -199,11 +257,41 @@ function SupportPanel({ accountId, onOpenPlayer }: { accountId: string; onOpenPl
     return () => clearInterval(t)
   }, [load])
 
-  async function openThread(userId: string) {
-    setOpenId(userId)
+  const loadArchive = useCallback(
+    async (status: 'resolved' | 'closed') => {
+      setArchive(null)
+      try {
+        setArchive((await api.adminCall<{ tickets: ArchivedRow[] }>(accountId, 'support/archive', { status })).tickets)
+      } catch (e) {
+        toast('error', (e as Error).message)
+        setArchive([])
+      }
+    },
+    [accountId, toast],
+  )
+
+  function pickInbox(next: Inbox) {
+    setInbox(next)
+    closeView()
+    if (next === 'resolved' || next === 'closed') void loadArchive(next)
+  }
+
+  function closeView() {
+    setOpenId(null)
+    setThread(null)
+    setArchived(null)
     setCrash(null)
+    setBlockForm(null)
+  }
+
+  async function openThread(userId: string) {
+    closeView()
+    setOpenId(userId)
     try {
-      setThread((await api.adminCall<{ thread: SupportThread }>(accountId, 'support/thread', { userId })).thread)
+      const r = await api.adminCall<{ thread: SupportThread; block?: SupportBlock | null; history?: ArchivedRow[] }>(accountId, 'support/thread', { userId })
+      setThread(r.thread)
+      setBlock(r.block ?? null)
+      setHistory(r.history ?? [])
       void load()
       void checkAdmin()
     } catch (e) {
@@ -211,11 +299,42 @@ function SupportPanel({ accountId, onOpenPlayer }: { accountId: string; onOpenPl
     }
   }
 
-  async function send() {
-    if (!openId || !reply.trim() || busy) return
+  async function openArchived(id: string) {
+    closeView()
+    setOpenId(id)
+    try {
+      const r = await api.adminCall<{ ticket: ArchivedRow & { messages: SupportThread['messages'] } }>(accountId, 'support/archived', { id })
+      setArchived(r.ticket)
+    } catch (e) {
+      toast('error', (e as Error).message)
+    }
+  }
+
+  /** Действие над открытой перепиской; после «решено/закрыто» она уходит из списка */
+  async function act(action: string, body: Record<string, unknown>, done: string) {
+    if (!thread) return
     setBusy(true)
     try {
-      setThread((await api.adminCall<{ thread: SupportThread }>(accountId, 'support/reply', { userId: openId, text: reply.trim() })).thread)
+      const r = await api.adminCall<{ thread?: SupportThread; block?: SupportBlock | null }>(accountId, action, { userId: thread.userId, ...body })
+      if (action === 'support/close') closeView()
+      if (r.thread) setThread(r.thread)
+      if ('block' in r) setBlock(r.block ?? null)
+      setBlockForm(null)
+      toast('success', done)
+      void load()
+      void checkAdmin()
+    } catch (e) {
+      toast('error', (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function send() {
+    if (!thread || !reply.trim() || busy) return
+    setBusy(true)
+    try {
+      setThread((await api.adminCall<{ thread: SupportThread }>(accountId, 'support/reply', { userId: thread.userId, text: reply.trim() })).thread)
       setReply('')
       void load()
     } catch (e) {
@@ -234,77 +353,222 @@ function SupportPanel({ accountId, onOpenPlayer }: { accountId: string; onOpenPl
     }
   }
 
+  const threads = data?.threads ?? []
+  const live = threads.filter((t) => (inbox === 'escalated' ? t.status === 'escalated' : t.status !== 'escalated'))
+  const count = { open: threads.filter((t) => t.status !== 'escalated').length, escalated: threads.filter((t) => t.status === 'escalated').length }
+  const isArchive = inbox === 'resolved' || inbox === 'closed'
+  const rows = isArchive ? (archive ?? []) : live
+
+  const crashView = crash && (
+    <div className="admin-thread-crash">
+      <div className="row">
+        <IconBug size={15} />
+        <strong className="admin-ellipsis">{crash.cause}</strong>
+        <span className="spacer" />
+        <button className="btn ghost sm" onClick={() => setCrash(null)}>
+          <IconX size={14} /> Скрыть
+        </button>
+      </div>
+      <pre className="admin-log">{crash.log || '(лог пуст)'}</pre>
+    </div>
+  )
+
   return (
     <section className="settings-block">
       <PanelHead
         icon={<IconMessage size={18} />}
         title="Сообщения игроков"
-        hint="Игроки пишут кнопкой «Написать админу» в лаунчере. Начать переписку может только игрок — админ отвечает."
+        hint="Игроки пишут кнопкой «Написать админу» в лаунчере. «Решено» и «Закрыто» убирают переписку у игрока (он видит короткую надпись), а здесь она остаётся в архиве."
       >
-        <RefreshButton busy={loading} onClick={() => void load()} />
+        <RefreshButton busy={loading} onClick={() => (isArchive ? void loadArchive(inbox) : void load())} />
       </PanelHead>
-      {!data && <Pending busy={loading} error={error} onRetry={() => void load()} />}
-      {data?.threads.length === 0 && <Empty icon={<IconInbox size={20} />} title="Пока нет обращений" text="Когда игрок напишет, переписка появится здесь." />}
-      {data && data.threads.length > 0 && (
+      <div className="segmented admin-support-tabs" role="tablist" aria-label="Обращения">
+        {(
+          [
+            ['open', 'Открытые', count.open],
+            ['escalated', 'Ждут админа', count.escalated],
+            ['resolved', 'Решённые', 0],
+            ['closed', 'Закрытые', 0],
+          ] as const
+        ).map(([id, label, n]) => (
+          <button key={id} role="tab" aria-selected={inbox === id} className={inbox === id ? 'on' : ''} onClick={() => pickInbox(id)}>
+            {label}
+            {n > 0 && <span className={`admin-tab-count ${id === 'escalated' ? 'warn' : ''}`}>{n}</span>}
+          </button>
+        ))}
+      </div>
+      {!data && !isArchive && <Pending busy={loading} error={error} onRetry={() => void load()} />}
+      {isArchive && !archive && <Loading />}
+      {(isArchive ? !!archive : !!data) && rows.length === 0 && (
+        <Empty
+          icon={<IconInbox size={20} />}
+          title={{ open: 'Открытых обращений нет', escalated: 'Нет обращений, переданных админу', resolved: 'Решённых пока нет', closed: 'Закрытых пока нет' }[inbox]}
+          text={inbox === 'open' ? 'Когда игрок напишет, переписка появится здесь.' : ''}
+        />
+      )}
+      {rows.length > 0 && (
         <div className="admin-inbox">
           <div className="admin-inbox-list" aria-label="Переписки">
-            {data.threads.map((t) => (
-              <button
-                key={t.userId}
-                className={`${openId === t.userId ? 'on' : ''} ${t.unreadAdmin ? 'unread' : ''}`}
-                aria-current={openId === t.userId}
-                onClick={() => void openThread(t.userId)}
-              >
-                <Avatar nick={t.nick} />
-                <span className="admin-inbox-text">
-                  <span className="admin-inbox-top">
-                    <strong>{t.nick}</strong>
-                    {isMsThread(t.userId) && (
-                      <span className="admin-ms-mark" title="Лицензия без аккаунта">
-                        MS
+            {isArchive
+              ? (archive ?? []).map((t) => (
+                  <button key={t.id} className={openId === t.id ? 'on' : ''} aria-current={openId === t.id} onClick={() => void openArchived(t.id)}>
+                    <Avatar nick={t.nick} />
+                    <span className="admin-inbox-text">
+                      <span className="admin-inbox-top">
+                        <strong>{t.nick}</strong>
+                        <span className="muted small">{date(t.at)}</span>
                       </span>
-                    )}
-                    <span className="muted small">{date(t.updated)}</span>
-                  </span>
-                  <span className="muted small admin-ellipsis">{t.last}</span>
-                </span>
-                {t.unreadAdmin > 0 && <span className="admin-dot" aria-label="Не прочитано" />}
-              </button>
-            ))}
+                      <span className="muted small admin-ellipsis">
+                        {t.by}: {t.last}
+                      </span>
+                    </span>
+                  </button>
+                ))
+              : live.map((t) => (
+                  <button
+                    key={t.userId}
+                    className={`${openId === t.userId ? 'on' : ''} ${t.unreadAdmin ? 'unread' : ''}`}
+                    aria-current={openId === t.userId}
+                    onClick={() => void openThread(t.userId)}
+                  >
+                    <Avatar nick={t.nick} />
+                    <span className="admin-inbox-text">
+                      <span className="admin-inbox-top">
+                        <strong>{t.nick}</strong>
+                        {isMsThread(t.userId) && (
+                          <span className="admin-ms-mark" title="Лицензия без аккаунта">
+                            MS
+                          </span>
+                        )}
+                        {t.blocked && (
+                          <span className="admin-ms-mark admin-blocked-mark" title="Заблокирован в поддержке">
+                            блок
+                          </span>
+                        )}
+                        <span className="muted small">{date(t.updated)}</span>
+                      </span>
+                      <span className="muted small admin-ellipsis">{t.last}</span>
+                    </span>
+                    {t.unreadAdmin > 0 && <span className="admin-dot" aria-label="Не прочитано" />}
+                  </button>
+                ))}
           </div>
           <div className="admin-inbox-thread">
-            {thread && openId ? (
+            {archived ? (
+              <>
+                <div className="admin-thread-head">
+                  <Avatar nick={archived.nick} />
+                  <strong>{archived.nick}</strong>
+                  <span className={`admin-status ${archived.status === 'resolved' ? 'succeeded' : 'canceled'}`}>{CLOSED_LABEL[archived.status]}</span>
+                  <span className="muted small">
+                    {archived.by}, {date(archived.at)}
+                  </span>
+                </div>
+                <Thread messages={archived.messages} mineFrom="admin" onCrash={(id) => void showCrash(id)} />
+                {crashView}
+              </>
+            ) : thread && openId ? (
               <>
                 <div className="admin-thread-head">
                   <Avatar nick={thread.nick} />
                   <strong>{thread.nick}</strong>
                   <span className="muted small">{thread.messages.length} сообщ.</span>
+                  {thread.status === 'escalated' && <span className="admin-status pending">ждёт админа{thread.escalatedBy && ` · передал ${thread.escalatedBy}`}</span>}
                 </div>
+                <div className="admin-thread-actions">
+                  <button className="btn primary sm" disabled={busy} onClick={() => void act('support/close', { status: 'resolved' }, 'Обращение решено — у игрока оно закрылось')}>
+                    <IconCheck size={14} /> Решено
+                  </button>
+                  <ConfirmButton
+                    question="Закрыть без решения? Игрок увидит «обращение закрыто»"
+                    yes="Закрыть"
+                    disabled={busy}
+                    onConfirm={() => void act('support/close', { status: 'closed' }, 'Обращение закрыто')}
+                  >
+                    <IconX size={14} /> Закрыть
+                  </ConfirmButton>
+                  {thread.status === 'escalated' ? (
+                    <button className="btn ghost sm" disabled={busy} onClick={() => void act('support/escalate', { on: false }, 'Обращение снова в открытых')}>
+                      Вернуть в открытые
+                    </button>
+                  ) : (
+                    !staff && (
+                      <button className="btn ghost sm" disabled={busy} onClick={() => void act('support/escalate', { on: true }, 'Передано админу')}>
+                        <IconShield size={14} /> Передать админу
+                      </button>
+                    )
+                  )}
+                  <span className="spacer" />
+                  {block ? (
+                    <button className="btn ghost sm" disabled={busy} onClick={() => void act('support/block', { on: false }, `${thread.nick} снова может писать`)}>
+                      Разблокировать
+                    </button>
+                  ) : (
+                    <button className="btn ghost sm danger-text" disabled={busy} onClick={() => setBlockForm(blockForm ? null : { days: 7, reason: '' })}>
+                      <IconAlert size={14} /> Заблокировать
+                    </button>
+                  )}
+                </div>
+                {block && (
+                  <div className="admin-conflict admin-block-note">
+                    <IconAlert size={16} />
+                    <span>
+                      <strong>Заблокирован {block.until === null ? 'навсегда' : `до ${date(block.until)}`}</strong>
+                      {block.reason && ` — ${block.reason}`} · {block.by}
+                    </span>
+                  </div>
+                )}
+                {blockForm && (
+                  <form
+                    className="admin-block-form"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      const term = BLOCK_TERMS.find((t) => t.days === blockForm.days)!
+                      void act('support/block', { on: true, days: blockForm.days, reason: blockForm.reason }, `${thread.nick} заблокирован ${term.label}`)
+                    }}
+                  >
+                    <select value={String(blockForm.days)} onChange={(e) => setBlockForm({ ...blockForm, days: e.target.value === 'null' ? null : Number(e.target.value) })} aria-label="Срок">
+                      {BLOCK_TERMS.map((t) => (
+                        <option key={String(t.days)} value={String(t.days)}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input placeholder="Причина (игрок её увидит)" maxLength={200} value={blockForm.reason} onChange={(e) => setBlockForm({ ...blockForm, reason: e.target.value })} />
+                    <button className="btn primary sm" type="submit" disabled={busy}>
+                      Заблокировать
+                    </button>
+                  </form>
+                )}
                 {isMsThread(thread.userId) && (
                   <div className="admin-conflict">
                     <IconShield size={16} />
                     <span>
                       <strong>Лицензия без аккаунта:</strong> ник {thread.nick} занят
                     </span>
-                    <button className="btn ghost sm" onClick={() => onOpenPlayer(thread.nick)}>
-                      Открыть карточку игрока {thread.nick}
-                    </button>
+                    {staff && (
+                      <button className="btn ghost sm" onClick={() => onOpenPlayer(thread.nick)}>
+                        Открыть карточку игрока {thread.nick}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {history.length > 0 && (
+                  <div className="muted small admin-history">
+                    Прошлые обращения:{' '}
+                    {history.slice(0, 5).map((h, i) => (
+                      <span key={h.id}>
+                        {i > 0 && ', '}
+                        <button className="link-btn" onClick={() => void openArchived(h.id)}>
+                          {CLOSED_LABEL[h.status].toLowerCase()} {date(h.at)}
+                        </button>
+                      </span>
+                    ))}
+                    {history.length > 5 && ` и ещё ${history.length - 5}`}
                   </div>
                 )}
                 <Thread messages={thread.messages} mineFrom="admin" onCrash={(id) => void showCrash(id)} />
-                {crash && (
-                  <div className="admin-thread-crash">
-                    <div className="row">
-                      <IconBug size={15} />
-                      <strong className="admin-ellipsis">{crash.cause}</strong>
-                      <span className="spacer" />
-                      <button className="btn ghost sm" onClick={() => setCrash(null)}>
-                        <IconX size={14} /> Скрыть
-                      </button>
-                    </div>
-                    <pre className="admin-log">{crash.log || '(лог пуст)'}</pre>
-                  </div>
-                )}
+                {crashView}
                 <div className="admin-composer">
                   <textarea
                     className="admin-textarea"

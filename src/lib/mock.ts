@@ -472,6 +472,14 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       const sale = { id: 'newyear', name: 'Новый год', discount: 20, items: saleItems, until: Date.now() + 5 * 86_400_000, bundle: 'bundle_newyear' }
       return r({ ...cosmeticsDemo, items, shop: true, sales: [sale], sale })
     }
+    case 'holiday_get':
+      return r({ holiday: demoHoliday() })
+    case 'holiday_gift': {
+      const h = demoHoliday()
+      const granted = !!h?.gift && !demoGiftTaken
+      demoGiftTaken = true
+      return r({ gift: h?.gift ?? null, granted })
+    }
     case 'announcement_get':
       return r({ announcement: { text: 'Демо: сегодня в 20:00 обновление сервера Hytpotchi', at: 1 } })
     case 'crash_send':
@@ -480,7 +488,13 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       if (args.action === 'send') {
         demoSupport.push({ from: 'player', by: 'Hytpotchi', text: String((args.body as { text?: string }).text ?? ''), at: Date.now(), crashId: null })
       }
-      return r({ adminsOnline: 2, thread: demoSupport.length ? { userId: 'u1', nick: 'Hytpotchi', messages: demoSupport, updated: Date.now(), unreadAdmin: 0, unreadPlayer: 0 } : null })
+      // Демо окна игрока: localStorage 'hytpotchi-demo-support' = 'resolved' | 'blocked'
+      const demoMode = localStorage.getItem('hytpotchi-demo-support')
+      if (demoMode === 'resolved' && args.action !== 'send') {
+        return r({ adminsOnline: 2, thread: { userId: 'u1', nick: 'Hytpotchi', messages: [], updated: Date.now(), unreadAdmin: 0, unreadPlayer: 0, closed: { status: 'resolved', at: Date.now(), by: 'Answerer' } }, blocked: null })
+      }
+      const blocked = demoMode === 'blocked' ? { until: Date.now() + 7 * 86_400_000, reason: 'Спам' } : null
+      return r({ adminsOnline: 2, thread: demoSupport.length ? { userId: 'u1', nick: 'Hytpotchi', messages: demoSupport, updated: Date.now(), unreadAdmin: 0, unreadPlayer: 0 } : null, blocked })
     }
     case 'admin_call':
       return r(demoAdmin(String(args.action), (args.body ?? {}) as Record<string, unknown>))
@@ -717,13 +731,121 @@ let demoModels: DemoModel[] = [
 const demoStaff = () => demoRole() === 'owner' || demoRole() === 'admin'
 const demoModelList = () => ({ items: demoStaff() ? demoModels : demoModels.filter((m) => m.author === 'blockmaster') })
 let demoWorn: string[] = []
-function demoAdmin(action: string, body: Record<string, unknown>) {
+// Демо обращений: «ждут админа», решено / закрыто (архив), блокировки
+const demoEscalated = new Map<string, string>()
+const demoBlocks = new Map<string, { by: string; at: number; until: number | null; reason: string }>()
+type DemoArchived = { id: string; userId: string; nick: string; status: 'resolved' | 'closed'; by: string; at: number; count: number; last: string; messages: unknown[] }
+const demoArchive: DemoArchived[] = [
+  {
+    id: 'u3:old',
+    userId: 'u3',
+    nick: 'Alex',
+    status: 'resolved',
+    by: 'Hytpotchi',
+    at: Date.now() - 2 * 86_400_000,
+    count: 2,
+    last: 'Спасибо, заработало!',
+    messages: [
+      { from: 'player', by: 'Alex', text: 'Не скачивается Forge', at: Date.now() - 3 * 86_400_000, crashId: null },
+      { from: 'player', by: 'Alex', text: 'Спасибо, заработало!', at: Date.now() - 2 * 86_400_000, crashId: null },
+    ],
+  },
+]
+const demoClosed = new Set<string>()
+
+// Демо праздника: по умолчанию «включено сейчас» с подарком, чтобы было видно оформление
+let demoHolidayConfig: { mode: 'auto' | 'on' | 'off'; gift: string | null } = { mode: 'on', gift: 'santa_hat' }
+let demoGiftTaken = false
+function demoHoliday() {
+  if (demoHolidayConfig.mode === 'off') return null
+  const now = Date.now()
+  const ny = Date.UTC(new Date().getUTCFullYear() + 1, 0, 1) - 3 * 3600_000
+  return {
+    id: 'newyear',
+    name: 'Новый год',
+    until: ny + 10 * 86_400_000,
+    countdownTo: ny > now ? ny : null,
+    sale: { id: 'newyear', name: 'Новый год', discount: 20, until: ny + 10 * 86_400_000 },
+    gift: demoHolidayConfig.gift ? { item: demoHolidayConfig.gift, name: 'Шапка Санты' } : null,
+  }
+}
+
+function demoAdmin(action: string, body: Record<string, unknown>): unknown {
+  if (action === 'holiday' || action === 'holiday/set') {
+    if (action === 'holiday/set') demoHolidayConfig = { ...demoHolidayConfig, ...(body as object) }
+    return { config: demoHolidayConfig, active: demoHoliday() }
+  }
+  const userId = String(body.userId ?? '')
+  const thread = () => {
+    const t = (demoAdminBase('support/thread', { userId }) as { thread: Record<string, unknown> }).thread
+    const by = demoEscalated.get(userId)
+    return { ...t, ...(by !== undefined && { status: 'escalated', escalatedBy: by }) }
+  }
+  switch (action) {
+    case 'support': {
+      const r = demoAdminBase('support', body) as { threads: { userId: string }[] }
+      return {
+        threads: r.threads
+          .filter((t) => !demoClosed.has(t.userId))
+          .map((t) => ({ ...t, blocked: demoBlocks.has(t.userId), ...(demoEscalated.has(t.userId) && { status: 'escalated', escalatedBy: demoEscalated.get(t.userId) }) })),
+      }
+    }
+    case 'support/thread':
+      if (demoClosed.has(userId)) throw new Error('Открытого обращения нет')
+      return { thread: thread(), block: demoBlocks.get(userId) ?? null, history: demoArchive.filter((a) => a.userId === userId) }
+    case 'support/reply':
+      demoAdminBase(action, body)
+      return { thread: thread() }
+    case 'support/escalate':
+      if (body.on === false) demoEscalated.delete(userId)
+      else demoEscalated.set(userId, demoRole() === 'support' ? 'Answerer' : 'Hytpotchi')
+      return { thread: thread() }
+    case 'support/close': {
+      const t = thread() as { nick: string; messages: { text: string }[] }
+      const row = { id: `${userId}:${Date.now()}`, userId, nick: t.nick, status: body.status === 'closed' ? ('closed' as const) : ('resolved' as const), by: 'Hytpotchi', at: Date.now(), count: t.messages.length, last: t.messages.at(-1)?.text ?? '', messages: t.messages }
+      demoArchive.unshift(row)
+      demoClosed.add(userId)
+      demoEscalated.delete(userId)
+      return { ticket: row }
+    }
+    case 'support/archive':
+      return { tickets: demoArchive.filter((a) => !body.status || a.status === body.status) }
+    case 'support/archived': {
+      const ticket = demoArchive.find((a) => a.id === body.id)
+      if (!ticket) throw new Error('Обращение не найдено')
+      return { ticket }
+    }
+    case 'support/block':
+      if (body.on === false) {
+        demoBlocks.delete(userId)
+        return { block: null }
+      }
+      demoBlocks.set(userId, { by: 'Hytpotchi', at: Date.now(), until: body.days == null ? null : Date.now() + Number(body.days) * 86_400_000, reason: String(body.reason ?? '') })
+      return { block: demoBlocks.get(userId) }
+    default:
+      return demoAdminBase(action, body)
+  }
+}
+function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
   const role = demoRole()
   switch (action) {
     case 'me': {
-      const access = demoStaff() ? ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce'] : role === 'support' ? ['support', 'players'] : ['models']
+      const access = demoStaff() ? ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce', ...(role === 'owner' ? ['server'] : [])] : role === 'support' ? ['support', 'players'] : ['models']
       return { admin: true, owner: role === 'owner', role, access, nick: 'Hytpotchi', unread: role === 'modeler' ? 0 : 1, review: demoStaff() ? demoModels.filter((m) => m.status === 'review').length : 0 }
     }
+    case 'server':
+      return {
+        backupReady: true,
+        telegram: true,
+        backups: [0, 1, 2].map((i) => ({ date: day(29 - i), at: Date.now() - i * 86_400_000 - 3600_000, kv: 412 - i, hub: 988 - i * 3, blobs: 57, newBlobs: i ? 0 : 2, parts: 1, bytes: 1_840_000 })),
+        monitor: { beatAt: Date.now() - 3 * 60_000, relayOk: true, vpsDown: false, chat: '@hytpotchi_owner' },
+      }
+    case 'server/backup':
+      return { snapshot: { date: day(29), at: Date.now(), kv: 413, hub: 990, blobs: 57, newBlobs: 0, parts: 1, bytes: 1_850_000 } }
+    case 'server/link':
+      return { url: 'https://example.com/hytpotchi-backup.json' }
+    case 'server/test':
+      return { sent: true }
     case 'models':
       return demoModelList()
     case 'models/save': {
@@ -799,7 +921,7 @@ function demoAdmin(action: string, body: Record<string, unknown>) {
       const nick = String(body.nick).toLowerCase()
       if (!demoLicenses.has(nick)) throw new Error(`Лицензии с ником ${body.nick} нет`)
       demoLinked.add(nick)
-      return demoAdmin('player', { nick: body.nick })
+      return demoAdminBase('player', { nick: body.nick })
     }
     case 'player/rename': {
       const from = String(body.nick)

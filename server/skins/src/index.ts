@@ -27,7 +27,20 @@ export { FriendsHub } from './hub.ts'
 export { TunnelRelay } from './tunnel.ts'
 import { handleYggdrasil, rememberUuid, type YggHub } from './yggdrasil.ts'
 import { CATALOG, CATALOG_VERSION, cleanSelection, isDraft } from './cosmetics.ts'
-import { adminRole, cosmeticsNick, currentSales, handleAdmin, saveAliases } from './admin-routes.ts'
+import {
+  adminRole,
+  backupNow,
+  cosmeticsNick,
+  currentHoliday,
+  currentSales,
+  handleAdmin,
+  monitorState,
+  saveAliases,
+  saveMonitorState,
+} from './admin-routes.ts'
+import { seasonKey, THEMES } from './holiday.ts'
+import { serveDownload } from './backup.ts'
+import { beatAllowed, cronCheck, onBeat } from './monitor.ts'
 import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
 import { ShopError, createPayment, handleNotification, owned, paymentRecord, returnPage, setOwned, settle, shopEnabled } from './shop.ts'
@@ -52,7 +65,16 @@ export interface Env {
   LAVA_ADDITIONAL_KEY?: string
   /** Ники админов через запятую (wrangler secret put ADMIN_NICKS): выдача косметики из лаунчера */
   ADMIN_NICKS?: string
+  /** Ежедневные копии данных (backup.ts) — отдельное хранилище KV */
+  BACKUP?: KVNamespace
+  /** Оповещения владельцу (monitor.ts): ключ бота Telegram — wrangler secret put TELEGRAM_TOKEN */
+  TELEGRAM_TOKEN?: string
+  /** Общий ключ с релеем на VPS: подпись пропусков и сигнал «я жив» */
+  RELAY_KEY?: string
 }
+
+/** Копия данных — раз в сутки (03:30 по Москве); остальной крон — проверка VPS раз в 5 минут */
+const BACKUP_CRON = '30 0 * * *'
 
 interface Profile {
   username: string
@@ -152,6 +174,19 @@ async function isAdmin(request: Request, env: Env): Promise<boolean> {
   return !!(await adminRole(request, env))?.staff
 }
 
+/** Ник аккаунта Hytpotchi по токену запроса; null — не вошёл */
+async function tokenNick(request: Request, env: Env): Promise<string | null> {
+  if (!env.FRIENDS) return null
+  const who = await hubOf(env).fetch(
+    new Request('https://hub/internal/whoami', {
+      method: 'POST',
+      headers: { authorization: request.headers.get('authorization') ?? '' },
+    }),
+  )
+  if (!who.ok) return null
+  return ((await who.json()) as { user: { nick: string } }).user.nick
+}
+
 async function nickAccess(request: Request, env: Env, nick: string): Promise<'owner' | 'taken' | 'free'> {
   if (!env.FRIENDS) return 'free'
   const hub = hubOf(env)
@@ -195,6 +230,18 @@ async function mayEditSkin(request: Request, env: Env, nick: string): Promise<bo
 }
 
 export default {
+  /** Крон (wrangler.toml): копия данных раз в сутки, проверка VPS раз в 5 минут */
+  async scheduled(event: { cron: string }, env: Env): Promise<void> {
+    if (event.cron === BACKUP_CRON) {
+      const meta = await backupNow(env)
+      console.log('Копия данных', JSON.stringify(meta))
+      return
+    }
+    const before = await monitorState(env)
+    const after = await cronCheck(env, before)
+    if (JSON.stringify(after) !== JSON.stringify(before)) await saveMonitorState(env, after)
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
     const path = decodeURIComponent(url.pathname)
@@ -297,6 +344,39 @@ export default {
         await env.SKINS.delete(`profile:${key}`)
         return json({ ok: true })
       }
+    }
+
+    // Сигнал «я жив» от VPS с релеем (monitor.ts)
+    if (path === '/api/monitor/beat' && request.method === 'POST') {
+      if (!beatAllowed(env, request.headers.get('authorization'))) return error('Нет доступа', 403)
+      const body = (await request.json().catch(() => ({}))) as { relay?: unknown }
+      const state = await onBeat(env, await monitorState(env), body.relay !== false)
+      await saveMonitorState(env, state)
+      return json({ ok: true, chat: state.chat?.id ?? null })
+    }
+    // Скачать копию данных по одноразовой ссылке из админки (backup.ts)
+    if (path === '/api/backup/download' && request.method === 'GET') {
+      return serveDownload(env, url.searchParams.get('t') ?? '')
+    }
+
+    // Праздничное оформление лаунчера и сайта (holiday.ts)
+    if (path === '/api/holiday' && request.method === 'OPTIONS') return cors(new Response(null, { status: 204 }))
+    if (path === '/api/holiday' && request.method === 'GET') {
+      return cors(json({ holiday: await currentHoliday(env) }, 200, 'public, max-age=60'))
+    }
+    // Подарок праздника: выдаётся аккаунту Hytpotchi один раз за сезон
+    if (path === '/api/holiday/gift' && request.method === 'POST') {
+      const nick = await tokenNick(request, env)
+      if (!nick) return error('Подарок получают аккаунты Hytpotchi — войдите в аккаунт', 401)
+      const h = await currentHoliday(env)
+      const theme = THEMES.find((t) => t.id === h?.id)
+      if (!h?.gift || !theme) return json({ gift: null, granted: false })
+      const key = `gift:${seasonKey(theme)}:${nick.toLowerCase()}`
+      if (await env.SKINS.get(key)) return json({ gift: h.gift, granted: false })
+      const list = await owned(env, nick)
+      if (!list.includes(h.gift.item)) await setOwned(env, nick, [...list, h.gift.item])
+      await env.SKINS.put(key, h.gift.item)
+      return json({ gift: h.gift, granted: true })
     }
 
     // Косметика: каталог и что надето у игрока (менять — только владелец ника)

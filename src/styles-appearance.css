@@ -309,3 +309,58 @@
   opacity: 0;
   cursor: pointer;
 }
+
+/* Праздник: снег за панелями (Snow.tsx) */
+.snow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* Праздник: плашка на «Главной» (HolidayBanner.tsx) */
+.holiday-banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(var(--mint-rgb), 0.35);
+  background:
+    radial-gradient(400px 120px at 0% 0%, rgba(var(--mint-rgb), 0.22), transparent 70%),
+    rgba(12, 22, 40, calc(var(--panel-alpha, 0.55) + 0.2));
+  backdrop-filter: blur(8px);
+}
+.holiday-emoji {
+  font-size: 30px;
+  line-height: 1;
+}
+.holiday-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.holiday-count {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+/* «Что нового» (WhatsNew.tsx) */
+.whatsnew {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  line-height: 1.45;
+}
+.whatsnew li {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.04);
+}
