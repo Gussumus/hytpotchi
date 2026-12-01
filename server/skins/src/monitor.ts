@@ -112,6 +112,24 @@ export async function onBeat(env: MonitorEnv, state: MonitorState, relay: boolea
   return next
 }
 
+/**
+ * Почему чат не находится: имя бота (ключ подошёл) или ошибка Telegram и сколько сообщений бот видит.
+ * Без ключа и текстов — только для диагностики в ответе на сигнал VPS
+ */
+export async function telegramDiag(env: MonitorEnv): Promise<Record<string, unknown>> {
+  if (!env.TELEGRAM_TOKEN) return { token: false }
+  const out: Record<string, unknown> = { token: true, tokenLength: env.TELEGRAM_TOKEN.length, tokenFormat: /^\d+:[\w-]+$/.test(env.TELEGRAM_TOKEN) }
+  try {
+    const me = (await (await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/getMe`)).json()) as { ok: boolean; result?: { username?: string }; description?: string }
+    out.bot = me.ok ? `@${me.result?.username}` : `ошибка: ${me.description}`
+    const up = (await (await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/getUpdates`)).json()) as { ok: boolean; result?: { message?: { chat?: { type?: string } } }[]; description?: string }
+    out.updates = up.ok ? (up.result ?? []).map((u) => u.message?.chat?.type ?? 'other') : `ошибка: ${up.description}`
+  } catch (e) {
+    out.error = String(e)
+  }
+  return out
+}
+
 /** Ключ VPS совпадает с RELAY_KEY (сравнение без утечки времени) */
 export function beatAllowed(env: MonitorEnv, auth: string | null): boolean {
   const key = env.RELAY_KEY?.trim()

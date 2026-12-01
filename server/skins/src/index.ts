@@ -40,7 +40,7 @@ import {
 } from './admin-routes.ts'
 import { seasonKey, THEMES } from './holiday.ts'
 import { serveDownload } from './backup.ts'
-import { beatAllowed, cronCheck, onBeat } from './monitor.ts'
+import { beatAllowed, cronCheck, onBeat, telegramDiag } from './monitor.ts'
 import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
 import { ShopError, createPayment, handleNotification, owned, paymentRecord, returnPage, setOwned, settle, shopEnabled } from './shop.ts'
@@ -352,7 +352,8 @@ export default {
       const body = (await request.json().catch(() => ({}))) as { relay?: unknown }
       const state = await onBeat(env, await monitorState(env), body.relay !== false)
       await saveMonitorState(env, state)
-      return json({ ok: true, chat: state.chat?.id ?? null })
+      // Чат ещё не найден — подсказка, почему (без ключа и текстов сообщений)
+      return json({ ok: true, chat: state.chat?.id ?? null, ...(!state.chat && { telegram: await telegramDiag(env) }) })
     }
     // Скачать копию данных по одноразовой ссылке из админки (backup.ts)
     if (path === '/api/backup/download' && request.method === 'GET') {
