@@ -627,6 +627,22 @@ assert.equal(r.body.monitor.relayOk, false)
 r = await call('POST', '/api/admin/server/test', { token: boss, body: {} })
 assert.equal(r.body.sent, true)
 assert.match(sent.at(-1).text, /Пробное сообщение/)
+// Мгновенные уведомления: новое обращение — одно, пока не прочитали; модель на рассмотрении
+let before = sent.length
+await call('POST', '/api/support/send', { token: talker, body: { text: 'Не пришла шапка' } })
+const talkerNow = (await call('POST', '/api/admin/support', { token: boss, body: {} })).body.threads.find((t) => t.nick === 'Talker')
+assert.equal(sent.length, talkerNow.unreadAdmin === 1 ? before + 1 : before, 'первое непрочитанное — уведомление')
+await call('POST', '/api/admin/support/thread', { token: boss, body: { userId: talkerNow.userId } })
+before = sent.length
+await call('POST', '/api/support/send', { token: talker, body: { text: 'Ау?' } })
+assert.equal(sent.length, before + 1)
+assert.match(sent.at(-1).text, /Новое обращение от Talker:\nАу\?/)
+await call('POST', '/api/support/send', { token: talker, body: { text: 'Ещё раз' } })
+assert.equal(sent.length, before + 1, 'пока не прочитали — без повторов')
+await call('POST', '/api/admin/models/save', { token: maker, body: orb({ id: 'notify_orb', name: 'Сфера-уведомление', price: 59 }) })
+await call('POST', '/api/admin/models/submit', { token: maker, body: { id: 'notify_orb' } })
+assert.match(sent.at(-1).text, /Maker прислал 3D-модель «Сфера-уведомление» на рассмотрение \(предлагает 59 ₽\)/)
+await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'notify_orb' } })
 globalThis.fetch = prevFetch
 delete env.TELEGRAM_TOKEN
 delete env.BACKUP

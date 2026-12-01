@@ -157,6 +157,17 @@ export async function saveMonitorState(env: AdminEnv, state: MonitorState) {
   if (env.FRIENDS) await hubAdmin(env, 'monitor/set', { state })
 }
 
+/** Сообщение владельцу в Telegram (если бот подключён и чат найден); ошибки не мешают основному действию */
+export async function notifyOwner(env: AdminEnv, text: string) {
+  if (!env.TELEGRAM_TOKEN) return
+  try {
+    const { chat } = await monitorState(env)
+    await telegram(env, chat?.id, text)
+  } catch (e) {
+    console.error('Telegram: не отправлено', e)
+  }
+}
+
 /** Данные игрока в KV, привязанные к нику: скин, плащ, право на ник, косметика, покупки */
 const NICK_KEYS = ['profile', 'claim', 'cape', 'cos', 'own', 'pays'] as const
 
@@ -305,7 +316,19 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
     }
     if (path === '/api/support/send' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
-      return json(await hubAdmin(env, 'support/send', { text: body.text, crashId: body.crashId, mcToken: body.mcToken }, request))
+      const r = await hubAdmin<{ thread: { nick: string; unreadAdmin: number; messages: { text: string; crashId: string | null }[] } }>(
+        env,
+        'support/send',
+        { text: body.text, crashId: body.crashId, mcToken: body.mcToken },
+        request,
+      )
+      // Владельцу в Telegram — одно уведомление, пока обращение не прочитали (не на каждое сообщение)
+      if (r.thread.unreadAdmin === 1) {
+        const last = r.thread.messages.at(-1)
+        const text = (last?.text ?? '').slice(0, 300)
+        await notifyOwner(env, `💬 Новое обращение от ${r.thread.nick}${last?.crashId ? ' (с отчётом о вылете)' : ''}:\n${text}\n\nОтветить — в лаунчере: «Админ» → «Поддержка».`)
+      }
+      return json(r)
     }
 
     if (!path.startsWith('/api/admin/') || path === '/api/admin/cosmetics' || request.method !== 'POST') return null
@@ -501,8 +524,12 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
         return json(await saveModel(env, body, actor))
       case 'models/delete':
         return json(await deleteModel(env, body.id, actor))
-      case 'models/submit':
-        return json(await submitModel(env, body.id, actor))
+      case 'models/submit': {
+        const r = await submitModel(env, body.id, actor)
+        const m = r.items.find((x) => x.id === body.id)
+        await notifyOwner(env, `🧩 ${role.nick} прислал 3D-модель «${m?.name ?? String(body.id)}» на рассмотрение${m && m.price > 0 ? ` (предлагает ${m.price} ₽)` : ''}.\n\nОдобрить или вернуть — в лаунчере: «Админ» → «3D-модели».`)
+        return json(r)
+      }
       case 'models/reject':
         return json(await rejectModel(env, body, actor))
       case 'models/approve': {
