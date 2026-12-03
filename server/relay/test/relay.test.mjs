@@ -87,4 +87,39 @@ clock += 11 * 60_000
 relay.sweep()
 assert.equal(relay.stats().tunnels, 0)
 
+// ---------- Проверка лицензии для сервера (mojang.ts) ----------
+{
+  const { MojangCheck, PER_MINUTE } = await import(new URL('../mojang.ts', import.meta.url).href)
+  const { verifyProof, sha256Hex } = await import(new URL('../../skins/src/mojangproof.ts', import.meta.url).href)
+  // Mojang: «вошёл» только Notch с serverId из нашего hash; Down — сервис лежит
+  const secret = 'q'.repeat(48)
+  const hash = await sha256Hex(secret)
+  const fetcher = async (url) => {
+    const u = new URL(url)
+    assert.equal(u.origin + u.pathname, 'https://sessionserver.mojang.com/session/minecraft/hasJoined')
+    if (u.searchParams.get('username') === 'Down') return new Response('', { status: 503 })
+    if (u.searchParams.get('username') === 'Notch' && u.searchParams.get('serverId') === hash.slice(0, 40)) {
+      return new Response(JSON.stringify({ id: '069a79f444e94726a5befca90e38aaf5', name: 'Notch' }), { status: 200 })
+    }
+    return new Response(null, { status: 204 })
+  }
+  let now = 1_000_000
+  const check = new MojangCheck(key, fetcher, () => now)
+  let [st, body] = await check.handle({ username: 'Notch', hash }, '1.1.1.1')
+  assert.equal(st, 200)
+  assert.deepEqual(body.profile, { id: '069a79f444e94726a5befca90e38aaf5', name: 'Notch' })
+  assert.deepEqual(await verifyProof(key, body.proof, secret, now), body.profile, 'подпись сходится с ключом сервера')
+  assert.equal(await verifyProof(key, body.proof, 'z'.repeat(48), now), null, 'без настоящего секрета — бесполезно')
+  // Посредник подставил свой hash — Mojang не подтвердит (serverId другой)
+  ;[st, body] = await check.handle({ username: 'Notch', hash: await sha256Hex('m'.repeat(48)) }, '1.1.1.1')
+  assert.deepEqual([st, body.profile, body.reason], [200, null, 'not-joined'])
+  ;[st] = await check.handle({ username: 'Down', hash }, '1.1.1.1')
+  assert.equal(st, 502)
+  assert.equal((await check.handle({ mcToken: 'x' }, '1.1.1.1'))[0], 400, 'токен релею не нужен')
+  for (let i = 0; i < PER_MINUTE; i++) await check.handle({ username: 'Steve', hash }, '2.2.2.2')
+  assert.equal((await check.handle({ username: 'Steve', hash }, '2.2.2.2'))[0], 429, 'не чаще 20 в минуту')
+  now += 60_000
+  assert.equal((await check.handle({ username: 'Steve', hash }, '2.2.2.2'))[0], 200)
+}
+
 console.log('relay: все проверки пройдены')

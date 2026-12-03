@@ -17,9 +17,36 @@ const FILTERS = [
 ] as const
 type Filter = (typeof FILTERS)[number]['id']
 
-/** Сколько ждать оплату, опрашивая сервер. Если игрок заплатит позже, предмет выдаст вебхук LAVA */
+/**
+ * Сколько ждать оплату, опрашивая сервер. Если игрок заплатит позже, предмет выдаст вебхук LAVA
+ * или сервер сам (он перепроверяет неоплаченные счета раз в 5 минут)
+ */
 const PAY_WAIT_MS = 15 * 60_000
 const PAY_POLL_MS = 3000
+
+type Paying = { id: string; item: string; url: string; since: number }
+
+/**
+ * Ожидаемый платёж помним и вне этого экрана: игрок ушёл платить в браузер, переключил вкладку
+ * или перезапустил лаунчер — вернётся, и ожидание продолжится
+ */
+const payKey = (accountId: string) => `hyt.paying.${accountId}`
+function loadPaying(accountId: string): Paying | null {
+  try {
+    const p = JSON.parse(localStorage.getItem(payKey(accountId)) ?? 'null') as Paying | null
+    return p && typeof p.id === 'string' && Date.now() - p.since < PAY_WAIT_MS ? p : null
+  } catch {
+    return null
+  }
+}
+function savePaying(accountId: string, p: Paying | null) {
+  try {
+    if (p) localStorage.setItem(payKey(accountId), JSON.stringify(p))
+    else localStorage.removeItem(payKey(accountId))
+  } catch {
+    /* хранилище недоступно — ждём только на этом экране */
+  }
+}
 
 /** Цвета карточки — из деталей модели (у 3D-моделей — нейтральные) */
 function swatch(c: CosmeticDef): string[] {
@@ -43,7 +70,11 @@ export function Cosmetics() {
   const [filter, setFilter] = useState<Filter>('all')
   const [selected, setSelected] = useState<string | null>(null)
   /** Платёж, который ждём: id и предмет */
-  const [paying, setPaying] = useState<{ id: string; item: string; url: string; since: number } | null>(null)
+  const [paying, setPayingState] = useState<Paying | null>(null)
+  const setPaying = (p: Paying | null) => {
+    setPayingState(p)
+    if (account) savePaying(account.id, p)
+  }
   const [busy, setBusy] = useState(false)
 
   // Надетое: что хотим (уже на экране) и что последним подтвердил сервер.
@@ -63,7 +94,8 @@ export function Cosmetics() {
     confirmedRef.current = []
     setOwned([])
     setError(null)
-    setPaying(null)
+    // Неоплаченный счёт этого аккаунта — продолжаем ждать (проверка сразу, не через 3 с)
+    setPayingState(accountId ? loadPaying(accountId) : null)
     if (!accountId) return
     let alive = true
     api

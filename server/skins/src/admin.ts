@@ -111,6 +111,32 @@ export interface SupportBlock {
 
 export const MAX_ARCHIVE = 1000
 
+/** Сколько записей журнала админов хранить */
+export const MAX_JOURNAL = 1000
+
+/**
+ * Запись журнала действий админки: кто, что, над кем, было → стало, получилось ли.
+ * Пишет сам сервер (admin-routes.ts) — из админки журнал менять нельзя.
+ */
+export interface JournalEntry {
+  at: number
+  by: string
+  role: string
+  /** Действие админки: player/rename, sales/save, cosmetics/grant… */
+  op: string
+  /** Над кем или чем: ник, id предмета, счёта, акции */
+  target: string | null
+  /** Что прислали (кратко, без файлов) */
+  details: string
+  /** Как было до действия (для настроек), кратко */
+  before: string | null
+  ok: boolean
+  /** Текст ошибки, если не получилось */
+  error: string | null
+  /** launcher | telegram */
+  source: string
+}
+
 export interface Announcement {
   text: string
   by: string
@@ -323,6 +349,30 @@ export class AdminStore {
     }
     await this.storage.put(`supBlock:${userId}`, b)
     return b
+  }
+
+  // ---------- Журнал админов ----------
+  // Каждая запись — свой ключ jr:<номер> (один большой список упёрся бы в лимит размера значения),
+  // jr:seq — номер последней. Старше MAX_JOURNAL — удаляются.
+
+  async addJournal(entry: JournalEntry): Promise<void> {
+    const seq = ((await this.storage.get<number>('jr:seq')) ?? 0) + 1
+    await this.storage.put(`jr:${seq}`, entry)
+    await this.storage.put('jr:seq', seq)
+    if (seq > MAX_JOURNAL) await this.storage.delete(`jr:${seq - MAX_JOURNAL}`)
+  }
+
+  /** Записи, новые первыми; before — номер, с которого продолжить (для «Показать ещё») */
+  async journal(limit = 100, before?: number): Promise<{ entries: (JournalEntry & { id: number })[]; next: number | null }> {
+    const last = (await this.storage.get<number>('jr:seq')) ?? 0
+    const from = Math.min(before ?? last + 1, last + 1) - 1
+    const stop = Math.max(0, last - MAX_JOURNAL, from - Math.min(Math.max(limit, 1), 200))
+    const entries: (JournalEntry & { id: number })[] = []
+    for (let i = from; i > stop; i--) {
+      const e = await this.storage.get<JournalEntry>(`jr:${i}`)
+      if (e) entries.push({ ...e, id: i })
+    }
+    return { entries, next: stop > Math.max(0, last - MAX_JOURNAL) ? stop + 1 : null }
   }
 
   // ---------- Акции ----------

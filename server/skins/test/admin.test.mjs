@@ -130,7 +130,7 @@ globalThis.fetch = async (input, init = {}) => {
 
 // Доступ: не-админу — 403, владельцу — owner
 assert.equal((await call('POST', '/api/admin/me', { token: player, body: {} })).status, 403)
-assert.deepEqual((await call('POST', '/api/admin/me', { token: boss, body: {} })).body, { admin: true, owner: true, role: 'owner', access: ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce', 'server'], nick: 'Boss', unread: 0, review: 0 })
+assert.deepEqual((await call('POST', '/api/admin/me', { token: boss, body: {} })).body, { admin: true, owner: true, role: 'owner', access: ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce', 'server', 'journal', 'telegram'], nick: 'Boss', unread: 0, review: 0 })
 
 // Админы: добавляет владелец; добавленный — админ, но не владелец и не может добавлять других
 assert.equal((await call('POST', '/api/admin/admins', { token: boss, body: { add: 'NoSuchUser' } })).status, 404)
@@ -200,12 +200,17 @@ r = await call('POST', '/api/crash', { body: { cause: 'Не хватает па�
 assert.equal(r.status, 200)
 const crashId = r.body.id
 await call('POST', '/api/crash', { token: player, body: { cause: 'Не хватает памяти', game: '1.21.1' } })
-await call('POST', '/api/crash', { body: { cause: 'Конфликт модов', game: '1.20.1' } })
+// Сжатый отчёт (лаунчер 2.6.1+): у части провайдеров без сжатия большой лог не доходит
+const { gzipSync } = await import('node:zlib')
+const gz = (obj) => worker.fetch(new Request('https://skins.test/api/crash', { method: 'POST', headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', 'cf-connecting-ip': '1.2.3.4' }, body: gzipSync(JSON.stringify(obj)) }), env)
+assert.equal((await gz({ cause: 'Конфликт модов', game: '1.20.1', log: 'строка лога\n'.repeat(5000) })).status, 200, 'сжатый отчёт принят')
+assert.equal((await gz({ log: 'x'.repeat(400_000) })).status, 413, 'распакованный больше 256 КБ — отказ')
 for (let i = 0; i < 7; i++) await call('POST', '/api/crash', { body: { cause: 'Спам' } })
 assert.equal((await call('POST', '/api/crash', { body: { cause: 'Спам' } })).status, 429)
 r = await call('POST', '/api/admin/crashes', { token: helper, body: {} })
 assert.equal(r.body.crashes.length, 10)
 assert.equal(r.body.crashes[8].nick, 'Player')
+assert.equal(r.body.crashes[7].cause, 'Конфликт модов', 'сжатый отчёт распакован')
 assert.equal(r.body.crashes[0].log, undefined, 'в списке без логов')
 r = await call('POST', '/api/admin/crashes', { token: helper, body: { id: crashId } })
 assert.equal(r.body.crash.log.length, 60_000)
@@ -359,12 +364,12 @@ assert.deepEqual(r.body, { owners: ['boss'], admins: ['helper'], support: ['supp
 let me = (await call('POST', '/api/admin/me', { token: supp, body: {} })).body
 assert.equal(me.role, 'support')
 assert.equal(me.owner, false)
-assert.deepEqual(me.access, ['support', 'players'])
+assert.deepEqual(me.access, ['support', 'players', 'telegram'])
 me = (await call('POST', '/api/admin/me', { token: maker, body: {} })).body
 assert.equal(me.role, 'modeler')
 assert.deepEqual(me.access, ['models'])
 assert.equal(me.unread, 0)
-assert.equal((await call('POST', '/api/admin/me', { token: helper, body: {} })).body.access.length, 8, 'админу — все разделы')
+assert.equal((await call('POST', '/api/admin/me', { token: helper, body: {} })).body.access.length, 9, 'админу — все разделы (с Telegram)')
 // «Поддержка» в сети считается для игрока
 await call('POST', '/api/friends/sync', { token: boss, body: { status: 'invisible' } })
 await call('POST', '/api/friends/sync', { token: supp, body: { status: 'online' } })
@@ -520,6 +525,8 @@ assert.equal(hAt(msk(2027, 1, 1, 0) + 1000).countdownTo, null, 'Новый го�
 assert.equal(hAt(msk(2027, 1, 10, 23)).id, 'newyear')
 assert.equal(hAt(msk(2027, 1, 11, 0)), null, 'после 10 января — обычный вид')
 assert.equal(hAt(msk(2026, 7, 1), { mode: 'on', gift: null }).id, 'newyear', 'включить сейчас')
+assert.ok(hAt(msk(2026, 7, 1), { mode: 'on', gift: null }).until > msk(2026, 7, 1), 'включить летом: конец в будущем, иначе лаунчер не покажет')
+assert.ok(hAt(msk(2027, 1, 11, 0), { mode: 'on', gift: null }).until > msk(2027, 1, 11, 0), 'включить сразу после праздника')
 assert.equal(hAt(msk(2026, 12, 25), { mode: 'off', gift: null }), null, 'выключить')
 // Подарок — только с 31.12 по 10.01
 assert.equal(hAt(msk(2026, 12, 30), { mode: 'auto', gift: 'santa_hat' }).gift, null)
@@ -659,6 +666,40 @@ delete env.BACKUP
 // Владелец убирает админа — доступ пропадает
 await call('POST', '/api/admin/admins', { token: boss, body: { remove: 'helper' } })
 assert.equal((await call('POST', '/api/admin/me', { token: helper, body: {} })).status, 403)
+
+// ---------- Журнал действий админов (только владельцу) ----------
+await call('POST', '/api/admin/announce', { token: boss, body: { text: 'Турнир в пятницу' } })
+await call('POST', '/api/admin/announce', { token: boss, body: { text: 'Турнир в субботу' } })
+await call('POST', '/api/admin/player/rename', { token: boss, body: { nick: 'нет такого', to: 'x' } })
+await call('POST', '/api/admin/cosmetics', { token: boss, body: { nick: 'Boss', grant: ['santa_hat'] } })
+await call('POST', '/api/admin/cosmetics', { token: boss, body: { nick: 'Boss' } })
+r = await call('POST', '/api/admin/journal', { token: boss, body: {} })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+const jr = r.body.entries
+assert.ok(jr.length > 5)
+assert.ok(jr.every((e, i) => i === 0 || e.id < jr[i - 1].id), 'новые первыми')
+assert.ok(!jr.some((e) => ['me', 'stats', 'support', 'journal', 'player'].includes(e.op)), 'просмотр не пишется')
+assert.equal(jr[0].op, 'cosmetics', 'выдача предмета записана, просмотр купленного — нет')
+assert.equal(jr[0].target, 'Boss')
+assert.match(jr[0].details, /santa_hat/)
+assert.equal(jr[1].op, 'player/rename')
+assert.equal(jr[1].ok, false, 'неудачное действие тоже в журнале')
+assert.ok(jr[1].error)
+assert.equal(jr[2].op, 'announce')
+assert.equal(jr[2].before, '"Турнир в пятницу"', 'было → стало')
+assert.match(jr[2].details, /субботу/)
+assert.equal(jr[2].by, 'Boss')
+assert.equal(jr[2].source, 'launcher')
+assert.ok(!JSON.stringify(jr).includes('correct horse'), 'пароли не попадают в журнал')
+// Страницы: before — продолжить с этого номера
+r = await call('POST', '/api/admin/journal', { token: boss, body: { limit: 2 } })
+assert.equal(r.body.entries.length, 2)
+const page2 = await call('POST', '/api/admin/journal', { token: boss, body: { limit: 2, before: r.body.next } })
+assert.equal(page2.body.entries[0].id, r.body.entries[1].id - 1)
+// Длинное и файлы — кратко
+const { brief } = await import(new URL('../src/admin-routes.ts', import.meta.url).href)
+assert.ok(brief({ text: 'я'.repeat(1000), files: { a: 'QUJD'.repeat(9999) } }).length <= 401)
+assert.ok(!brief({ files: { a: 'QUJD' }, password: 'p' }).includes('QUJD'))
 
 globalThis.fetch = realFetch
 console.log('admin: все проверки пройдены')

@@ -75,7 +75,10 @@ export function activeHoliday(config: HolidayConfig = EMPTY_HOLIDAY, sales: Acti
   const day = mskDay(now)
   const theme = config.mode === 'on' ? THEMES[0] : THEMES.find((t) => inRange(day, t.from, t.to))
   if (!theme) return null
-  const until = holidayEnds(theme, now)
+  // «Включить сейчас» вне дат: конец этого сезона уже прошёл — берём ближайший будущий,
+  // иначе лаунчер и сайт сочтут праздник закончившимся и ничего не покажут
+  let until = holidayEnds(theme, now)
+  if (until <= now) until = holidayEnds(theme, now + 365 * DAY)
   let countdownTo: number | null = null
   if (theme.countdown) {
     const at = nextMidnight(theme.countdown, now)

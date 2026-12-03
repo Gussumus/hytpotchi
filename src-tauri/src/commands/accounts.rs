@@ -130,7 +130,8 @@ async fn connect_microsoft(
     mc: &str,
 ) -> anyhow::Result<Account> {
     hytpotchi::server()?;
-    let reply = hytpotchi::microsoft_login(http, mc).await?;
+    let license = hytpotchi::McLicense { token: mc, uuid: &account.uuid, name: &account.username };
+    let reply = hytpotchi::microsoft_login(http, &license).await?;
     save_link(vault, store, account, reply.token, reply.user.nick).await
 }
 
@@ -171,8 +172,11 @@ pub async fn hytpotchi_microsoft_link(
     let nick = nick.trim().to_string();
     validate_username(&nick).map_err(err)?;
     let mc = mc_token(&http, &vault, &store, &account).await.map_err(err)?;
+    // Ник мог обновиться в mc_token — берём свежую запись
+    let fresh = store.get(&account_id).unwrap_or_else(|| account.clone());
+    let license = hytpotchi::McLicense { token: &mc, uuid: &fresh.uuid, name: &fresh.username };
     let reply = hytpotchi::login(&http, &nick, &password).await.map_err(err)?;
-    if let Err(e) = hytpotchi::link_microsoft(&http, &reply.token, &mc).await {
+    if let Err(e) = hytpotchi::link_microsoft(&http, &reply.token, &license).await {
         hytpotchi::logout(&http, &reply.token).await;
         return Err(err(e));
     }

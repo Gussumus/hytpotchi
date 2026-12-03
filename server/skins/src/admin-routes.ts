@@ -48,7 +48,7 @@
  * Владельцы — ники из секрета ADMIN_NICKS, их нельзя убрать из лаунчера. Остальных админов
  * добавляют владельцы; список хранится в хабе.
  */
-import { summarize, type DayStats, type JoinPath } from './admin.ts'
+import { summarize, type DayStats, type JoinPath, type JournalEntry } from './admin.ts'
 import { cleanSelection } from './cosmetics.ts'
 import {
   approveModel,
@@ -66,6 +66,7 @@ import { activeSales, cleanCustomSale, EMPTY_SALES, salesOverview, type SalesCon
 import { activeHoliday, cleanHolidayConfig, EMPTY_HOLIDAY, type HolidayConfig } from './holiday.ts'
 import { downloadToken, listSnapshots, runBackup, type BackupEnv } from './backup.ts'
 import { EMPTY_MONITOR, telegram, type MonitorEnv, type MonitorState } from './monitor.ts'
+import { botName, linkCode, linkOf, LINK_TTL, notifyTeam, setup as setupTelegram, unlink } from './tgadmin.ts'
 import { owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, type ShopEnv } from './shop.ts'
 
 interface DONamespace {
@@ -80,7 +81,7 @@ export interface AdminEnv extends ShopEnv, BackupEnv, MonitorEnv {
 
 const NAME_RE = /^[A-Za-z0-9_]{3,16}$/
 
-class AdminError extends Error {
+export class AdminError extends Error {
   status: number
   constructor(message: string, status: number) {
     super(message)
@@ -201,13 +202,13 @@ export async function cosmeticsNick(env: AdminEnv, name: string): Promise<string
   return (await env.SKINS.get(`alias:${name.toLowerCase()}`)) ?? name
 }
 
-const owners = (env: AdminEnv) =>
+export const owners = (env: AdminEnv) =>
   (env.ADMIN_NICKS ?? '')
     .split(',')
     .map((n) => n.trim().toLowerCase())
     .filter(Boolean)
 
-interface Roles {
+export interface Roles {
   admins: string[]
   support: string[]
   modelers: string[]
@@ -229,6 +230,9 @@ export interface StaffRole {
 const ALL_TABS = ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce']
 /** Действия «Поддержки»: обращения, карточка игрока (смотреть) и отчёт о вылете из обращения */
 const SUPPORT_OPS = [
+  'telegram',
+  'telegram/code',
+  'telegram/unlink',
   'support',
   'support/thread',
   'support/reply',
@@ -256,7 +260,12 @@ export async function adminRole(request: Request, env: AdminEnv): Promise<StaffR
   )
   if (!who.ok) return null
   const { user } = (await who.json()) as { user: { nick: string } }
-  const nick = user.nick.toLowerCase()
+  return roleOfNick(env, user.nick)
+}
+
+/** Роль по нику аккаунта (для входа через Telegram — там нет токена лаунчера). null — не в команде */
+export async function roleOfNick(env: AdminEnv, displayNick: string): Promise<StaffRole | null> {
+  const nick = displayNick.toLowerCase()
   const owner = owners(env).includes(nick)
   const roles = owner ? null : await hubAdmin<Roles>(env, 'roles')
   const admin = owner || !!roles?.admins.includes(nick)
@@ -264,18 +273,18 @@ export async function adminRole(request: Request, env: AdminEnv): Promise<StaffR
   const modeler = admin || !!roles?.modelers.includes(nick)
   if (!support && !modeler) return null
   const role: RoleName = owner ? 'owner' : admin ? 'admin' : support ? 'support' : 'modeler'
-  return { nick: user.nick, role, owner, staff: admin, support, modeler }
+  return { nick: displayNick, role, owner, staff: admin, support, modeler }
 }
 
 /** Какие разделы вкладки «Админ» видны */
 function accessOf(role: StaffRole): string[] {
   // «Сервер» (копии данных, оповещения) — только владельцу: в копии все аккаунты
-  if (role.owner) return [...ALL_TABS, 'server']
-  if (role.staff) return ALL_TABS
-  return [...(role.support ? ['support', 'players'] : []), ...(role.modeler ? ['models'] : [])]
+  if (role.owner) return [...ALL_TABS, 'server', 'journal', 'telegram']
+  if (role.staff) return [...ALL_TABS, 'telegram']
+  return [...(role.support ? ['support', 'players', 'telegram'] : []), ...(role.modeler ? ['models'] : [])]
 }
 
-function mayRun(role: StaffRole, op: string, body: Record<string, unknown>) {
+export function mayRun(role: StaffRole, op: string, body: Record<string, unknown>) {
   if (op === 'me' || role.staff) return true
   // «Поддержка» открывает отчёт о вылете из обращения, но не весь список вылетов
   if (role.support && SUPPORT_OPS.includes(op)) return op !== 'crashes' || typeof body.id === 'string'
@@ -283,6 +292,45 @@ function mayRun(role: StaffRole, op: string, body: Record<string, unknown>) {
 }
 
 /** Ответ на запросы админки и служебные запросы лаунчера; null — путь не наш */
+/** Самый большой отчёт о вылете после распаковки, байт */
+const MAX_CRASH_BYTES = 256 * 1024
+
+/**
+ * Тело отчёта о вылете: обычный JSON или сжатый gzip (лаунчер с 2.6.1). Сжатие нужно, потому что
+ * у части российских провайдеров соединение с Cloudflare обрывается после ~16 КБ, а лог — до 60 КБ.
+ * Сжатое узнаём по первым байтам, а не по заголовку. null — больше MAX_CRASH_BYTES или битый gzip.
+ */
+async function crashBody(request: Request): Promise<string | null> {
+  const raw = new Uint8Array(await request.arrayBuffer())
+  if (raw.length > MAX_CRASH_BYTES) return null
+  if (raw[0] !== 0x1f || raw[1] !== 0x8b) return new TextDecoder().decode(raw)
+  try {
+    const reader = new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip')).getReader()
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.length
+      // Защита от «бомбы»: маленький архив, огромный текст
+      if (size > MAX_CRASH_BYTES) {
+        await reader.cancel()
+        return null
+      }
+      chunks.push(value)
+    }
+    const out = new Uint8Array(size)
+    let at = 0
+    for (const c of chunks) {
+      out.set(c, at)
+      at += c.length
+    }
+    return new TextDecoder().decode(out)
+  } catch {
+    return null
+  }
+}
+
 export async function handleAdmin(request: Request, env: AdminEnv, path: string): Promise<Response | null> {
   try {
     if (path === '/api/announcement' && request.method === 'GET') {
@@ -290,8 +338,8 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
       return json({ announcement: a ? { text: a.text, at: a.at } : null }, 200, 'public, max-age=60')
     }
     if (path === '/api/crash' && request.method === 'POST') {
-      const text = await request.text()
-      if (text.length > 128 * 1024) return json({ error: 'Слишком большой отчёт' }, 413)
+      const text = await crashBody(request)
+      if (text === null || text.length > 128 * 1024) return json({ error: 'Слишком большой отчёт' }, 413)
       let body: Record<string, unknown>
       try {
         body = JSON.parse(text)
@@ -311,7 +359,7 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
       // «В сети» — все, кто отвечает игрокам: владельцы, админы и «Поддержка»
       const { admins, support } = await hubAdmin<Roles>(env, 'roles')
       return json(
-        await hubAdmin(env, 'support/status', { admins: [...new Set([...owners(env), ...admins, ...support])], mcToken: body.mcToken }, request),
+        await hubAdmin(env, 'support/status', { admins: [...new Set([...owners(env), ...admins, ...support])], mcToken: body.mcToken, proof: body.proof, secret: body.secret }, request),
       )
     }
     if (path === '/api/support/send' && request.method === 'POST') {
@@ -319,14 +367,18 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
       const r = await hubAdmin<{ thread: { nick: string; unreadAdmin: number; messages: { text: string; crashId: string | null }[] } }>(
         env,
         'support/send',
-        { text: body.text, crashId: body.crashId, mcToken: body.mcToken },
+        { text: body.text, crashId: body.crashId, mcToken: body.mcToken, proof: body.proof, secret: body.secret },
         request,
       )
       // Владельцу в Telegram — одно уведомление, пока обращение не прочитали (не на каждое сообщение)
       if (r.thread.unreadAdmin === 1) {
         const last = r.thread.messages.at(-1)
         const text = (last?.text ?? '').slice(0, 300)
-        await notifyOwner(env, `💬 Новое обращение от ${r.thread.nick}${last?.crashId ? ' (с отчётом о вылете)' : ''}:\n${text}\n\nОтветить — в лаунчере: «Админ» → «Поддержка».`)
+        await notifyTeam(
+          env,
+          new URL(request.url).origin,
+          `💬 Новое обращение от ${r.thread.nick}${last?.crashId ? ' (с отчётом о вылете)' : ''}:\n${text}\n\nОтветить — в админке (кнопка ниже) или в лаунчере: «Админ» → «Поддержка».`,
+        )
       }
       return json(r)
     }
@@ -337,9 +389,136 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
     const op = path.slice('/api/admin/'.length)
     if (!mayRun(role, op, body)) return json({ error: 'Этот раздел вашей роли недоступен' }, 403)
-    const actor: ModelActor = { nick: role.nick, staff: role.staff }
+    return await journaled(env, role, op, body, 'launcher', () => adminOp(request, env, role, op, body))
+  } catch (e) {
+    if (e instanceof AdminError || e instanceof ShopError || e instanceof ModelError) return json({ error: e.message }, e.status)
+    throw e
+  }
+}
 
+/** Действия админки, которые только смотрят, — в журнал не пишутся */
+const READ_OPS = new Set([
+  'me',
+  'support',
+  'support/thread',
+  'support/archive',
+  'support/archived',
+  'stats',
+  'crashes',
+  'player',
+  'sales',
+  'holiday',
+  'server',
+  'models',
+  'journal',
+  'telegram',
+])
+
+/** Пишется ли действие в журнал: всё, что меняет данные (admins — только с add/remove) */
+export function isLogged(op: string, body: Record<string, unknown>): boolean {
+  if (READ_OPS.has(op)) return false
+  if (op === 'admins') return !!(body.add || body.remove)
+  return true
+}
+
+/** Над кем или чем действие: ник, игрок, предмет, акция, счёт */
+function targetOf(body: Record<string, unknown>): string | null {
+  for (const k of ['nick', 'userId', 'add', 'remove', 'id', 'item', 'date']) {
+    const v = body[k]
+    if (typeof v === 'string' && v) return v.slice(0, 64)
+  }
+  const sale = body.sale as Record<string, unknown> | undefined
+  if (sale && typeof sale.id === 'string') return sale.id
+  return null
+}
+
+/** Тело запроса кратко: длинные строки обрезаны, файлы и картинки (base64) не сохраняются */
+export function brief(value: unknown, limit = 400): string {
+  const cut = (v: unknown, depth: number): unknown => {
+    if (typeof v === 'string') return v.length > 120 ? `${v.slice(0, 120)}… (${v.length} симв.)` : v
+    if (Array.isArray(v)) return v.length > 12 ? [...v.slice(0, 12).map((x) => cut(x, depth + 1)), `… ещё ${v.length - 12}`] : v.map((x) => cut(x, depth + 1))
+    if (v && typeof v === 'object') {
+      if (depth > 2) return '{…}'
+      return Object.fromEntries(
+        Object.entries(v as Record<string, unknown>)
+          .filter(([k]) => !/^(files?|data|image|png|textures?|mesh|glb|mcToken|token|password)$/i.test(k))
+          .map(([k, x]) => [k, cut(x, depth + 1)]),
+      )
+    }
+    return v
+  }
+  const s = JSON.stringify(cut(value, 0)) ?? ''
+  return s.length > limit ? `${s.slice(0, limit)}…` : s
+}
+
+/** Как было до действия — для настроек, где «стало» видно из запроса */
+async function beforeOf(env: AdminEnv, op: string, body: Record<string, unknown>): Promise<string | null> {
+  try {
+    if (op === 'announce') return brief((await hubAdmin<{ announcement: { text: string } | null }>(env, 'announce')).announcement?.text ?? null)
+    if (op === 'holiday/set') return brief((await hubAdmin<{ config: unknown }>(env, 'holiday')).config)
+    if (op === 'sales/save' || op === 'sales/delete' || op === 'sales/holiday') {
+      const { config } = await hubAdmin<{ config: SalesConfig }>(env, 'sales')
+      const id = op === 'sales/save' ? (body.sale as Record<string, unknown> | undefined)?.id : body.id
+      if (op === 'sales/holiday') return brief({ enabled: !config.disabled.includes(String(id)) })
+      return brief(config.custom.find((s) => s.id === id) ?? null)
+    }
+  } catch {
+    /* «было» не узнали — запишем без него */
+  }
+  return null
+}
+
+/** Записать действие в журнал (ошибка записи не мешает самому действию) */
+export async function addJournal(env: AdminEnv, entry: JournalEntry): Promise<void> {
+  if (!env.FRIENDS) return
+  try {
+    await hubAdmin(env, 'journal/add', { entry })
+  } catch (e) {
+    console.error('Журнал админов', e)
+  }
+}
+
+/** Выполнить действие и, если оно меняет данные, записать в журнал: кто, что, было, получилось ли */
+export async function journaled(
+  env: AdminEnv,
+  role: StaffRole,
+  op: string,
+  body: Record<string, unknown>,
+  source: string,
+  run: () => Promise<Response>,
+): Promise<Response> {
+  if (!isLogged(op, body)) return run()
+  const before = await beforeOf(env, op, body)
+  let res: Response
+  try {
+    res = await run()
+  } catch (e) {
+    const known = e instanceof AdminError || e instanceof ShopError || e instanceof ModelError
+    await addJournal(env, {
+      at: Date.now(), by: role.nick, role: role.role, op, target: targetOf(body), details: brief(body), before,
+      ok: false, error: known ? (e as Error).message : 'Ошибка сервера', source,
+    })
+    throw e
+  }
+  let error: string | null = null
+  if (!res.ok) error = ((await res.clone().json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`
+  await addJournal(env, {
+    at: Date.now(), by: role.nick, role: role.role, op, target: targetOf(body), details: brief(body), before,
+    ok: res.ok, error, source,
+  })
+  return res
+}
+
+/** Действие админки (права уже проверены) */
+export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, op: string, body: Record<string, unknown>): Promise<Response> {
+  const actor: ModelActor = { nick: role.nick, staff: role.staff }
+  {
     switch (op) {
+      case 'journal': {
+        // Журнал видит только владелец: там действия всех админов
+        if (!role.owner) return json({ error: 'Только для владельца' }, 403)
+        return json(await hubAdmin(env, 'journal', { limit: body.limit, before: body.before }))
+      }
       case 'me': {
         let unread = 0
         if (role.support) {
@@ -469,6 +648,25 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
         return json(salesOverview(config))
       }
 
+      // Привязка Telegram для админки в Telegram (tgadmin.ts): владелец, админы, «Поддержка»
+      case 'telegram': {
+        const ready = !!env.TELEGRAM_TOKEN
+        return json({ ready, linked: ready ? await linkOf(env, role.nick) : null })
+      }
+      case 'telegram/code': {
+        if (!env.TELEGRAM_TOKEN) return json({ error: 'Бот Telegram не подключён — попросите владельца' }, 400)
+        const code = await linkCode(env, role.nick)
+        const name = await botName(env)
+        return json({ code, bot: name, link: `https://t.me/${name}?start=${code}`, ttl: LINK_TTL })
+      }
+      case 'telegram/unlink':
+        await unlink(env, role.nick)
+        return json({ linked: null })
+      case 'server/telegram': {
+        if (!role.owner) return json({ error: 'Только для владельца' }, 403)
+        return json(await setupTelegram(env, new URL(request.url).origin))
+      }
+
       case 'server':
       case 'server/backup':
       case 'server/link':
@@ -527,7 +725,12 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
       case 'models/submit': {
         const r = await submitModel(env, body.id, actor)
         const m = r.items.find((x) => x.id === body.id)
-        await notifyOwner(env, `🧩 ${role.nick} прислал 3D-модель «${m?.name ?? String(body.id)}» на рассмотрение${m && m.price > 0 ? ` (предлагает ${m.price} ₽)` : ''}.\n\nОдобрить или вернуть — в лаунчере: «Админ» → «3D-модели».`)
+        await notifyTeam(
+          env,
+          new URL(request.url).origin,
+          `🧩 ${role.nick} прислал 3D-модель «${m?.name ?? String(body.id)}» на рассмотрение${m && m.price > 0 ? ` (предлагает ${m.price} ₽)` : ''}.\n\nОдобрить или вернуть — в админке (кнопка ниже) или в лаунчере: «Админ» → «3D-модели».`,
+          'staff',
+        )
         return json(r)
       }
       case 'models/reject':
@@ -554,8 +757,5 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
       default:
         return json({ error: 'Нет такого действия' }, 404)
     }
-  } catch (e) {
-    if (e instanceof AdminError || e instanceof ShopError || e instanceof ModelError) return json({ error: e.message }, e.status)
-    throw e
   }
 }

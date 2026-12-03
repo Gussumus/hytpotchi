@@ -5,6 +5,8 @@ import type { CosmeticDef } from '../lib/types'
 import { CosmeticsAdmin } from '../components/CosmeticsAdmin'
 import { HolidayAdmin } from '../components/HolidayAdmin'
 import { ServerAdmin } from '../components/ServerAdmin'
+import { JournalAdmin } from '../components/JournalAdmin'
+import { TelegramAdmin } from '../components/TelegramAdmin'
 // Конвертер моделей тяжёлый (glTF + упрощение сетки) — грузим, только когда открыли вкладку
 const ModelsAdmin = lazy(() => import('../components/ModelsAdmin').then((m) => ({ default: m.ModelsAdmin })))
 import { Thread, type SupportThread } from '../components/Support'
@@ -15,6 +17,7 @@ import {
   IconChart,
   IconCheck,
   IconChevronRight,
+  IconClock,
   IconCopy,
   IconCrown,
   IconInbox,
@@ -34,7 +37,7 @@ import {
   IconX,
 } from '../components/Icons'
 
-type Tab = 'support' | 'stats' | 'sales' | 'models' | 'players' | 'crashes' | 'admins' | 'announce' | 'server'
+type Tab = 'support' | 'stats' | 'sales' | 'models' | 'players' | 'crashes' | 'admins' | 'announce' | 'server' | 'journal' | 'telegram'
 
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: 'support', label: 'Поддержка', icon: <IconMessage size={15} /> },
@@ -46,6 +49,8 @@ const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: 'admins', label: 'Команда', icon: <IconShield size={15} /> },
   { id: 'announce', label: 'Объявление', icon: <IconMegaphone size={15} /> },
   { id: 'server', label: 'Сервер', icon: <IconServer size={15} /> },
+  { id: 'journal', label: 'Журнал', icon: <IconClock size={15} /> },
+  { id: 'telegram', label: 'Telegram', icon: <IconSend size={15} /> },
 ]
 
 const ROLES: Record<AdminRole, { label: string; icon: ReactNode; strong?: boolean }> = {
@@ -133,6 +138,8 @@ export function Admin() {
         {tab === 'admins' && <AdminsPanel accountId={account.id} owner={admin.owner} />}
         {tab === 'announce' && <AnnouncePanel accountId={account.id} />}
         {tab === 'server' && <ServerAdmin accountId={account.id} />}
+        {tab === 'journal' && <JournalAdmin accountId={account.id} />}
+        {tab === 'telegram' && <TelegramAdmin accountId={account.id} owner={admin.owner} />}
       </div>
     </div>
   )

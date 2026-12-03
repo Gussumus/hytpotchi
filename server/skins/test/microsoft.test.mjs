@@ -202,4 +202,34 @@ assert.ok(!kv.has('alias:bob'), 'свой ник — не псевдоним')
 assert.equal(await cosmeticsNick(env, 'BOBLICENSE'), 'Bob')
 assert.equal(await cosmeticsNick(env, 'Stranger'), 'Stranger')
 
+// ---------- Подтверждение лицензии от релея (Mojang не отвечает Cloudflare) ----------
+{
+  const { signProof, verifyProof, sha256Hex, PROOF_TTL } = await import(new URL('../src/mojangproof.ts', import.meta.url).href)
+  const KEY = 'r'.repeat(40)
+  let clock = 5_000_000
+  // Mojang «блокирует» сервер: на любой токен — нет ответа
+  const blocked = { profile: async () => null, byName: async () => null }
+  const hub2 = new Hub(memoryStorage(), null, () => clock, { url: 'ws://relay.test:8443', key: KEY }, null, blocked)
+  const call2 = async (path, body) => {
+    const res = await hub2.handle(new Request(`https://srv.test${path}`, { method: 'POST', body: JSON.stringify(body) }))
+    return { status: res.status, body: await res.json() }
+  }
+  const secret = 's'.repeat(48)
+  const hash = await sha256Hex(secret)
+  const proof = await signProof(KEY, { id: uuid(9), name: 'Proved' }, hash, clock)
+  const mc = 'x'.repeat(30)
+  let p = await call2('/api/account/microsoft', { mcToken: mc, proof, secret })
+  assert.equal(p.status, 200, JSON.stringify(p.body))
+  assert.equal(p.body.user.nick, 'Proved', 'вход по подтверждению от релея')
+  // Подделка: без секрета или с чужим (перехватили подтверждение), чужой ключ, подменённый ник, истёкшее
+  assert.equal((await call2('/api/account/microsoft', { mcToken: mc, proof })).status, 401, 'без секрета')
+  assert.equal((await call2('/api/account/microsoft', { mcToken: mc, proof, secret: 't'.repeat(48) })).status, 401, 'чужой секрет')
+  assert.equal((await call2('/api/account/microsoft', { mcToken: mc, secret, proof: await signProof('w'.repeat(40), { id: uuid(9), name: 'Proved' }, hash, clock) })).status, 401)
+  assert.equal((await call2('/api/account/microsoft', { mcToken: mc, secret, proof: { ...proof, name: 'Hacker' } })).status, 401)
+  clock += PROOF_TTL + 1
+  assert.equal((await call2('/api/account/microsoft', { mcToken: mc, proof, secret })).status, 401, 'истекло')
+  assert.equal(await verifyProof(KEY, null, secret), null)
+  assert.equal(await verifyProof(KEY, { ...proof, exp: Date.now() + 10 * PROOF_TTL }, secret), null, 'слишком долгий срок')
+}
+
 console.log('microsoft: все проверки пройдены')

@@ -57,21 +57,39 @@ pub async fn server_error(resp: reqwest::Response) -> anyhow::Error {
 /// POST на сервер Hytpotchi; ошибки сервера приходят понятным текстом
 pub async fn post(http: &HttpClient, path: &str, token: Option<&str>, body: Value) -> Result<Value> {
     let server = server()?;
-    let build = || {
-        let req = http.oneshot.post(format!("{server}{path}")).json(&body).timeout(Duration::from_secs(20));
+    send_json(http, Duration::from_secs(20), || {
+        let req = http.oneshot.post(format!("{server}{path}")).json(&body);
         match token {
             Some(t) => req.bearer_auth(t),
             None => req,
         }
-    };
-    // Сеть может подвести и на отправке, и посреди ответа (застрявшее тело, обрыв VPN).
-    // Тогда обходим прокси и пробуем ещё раз. Ответ сервера с ошибкой (4xx/5xx) не повторяем.
+    })
+    .await
+}
+
+/// Сколько ждать один GET к серверу Hytpotchi (ответы маленькие, со сжатием — меньше 16 КБ)
+pub const GET_TIMEOUT: Duration = Duration::from_secs(10);
+
+/**
+ * Запрос к серверу Hytpotchi с повторами, ответ — JSON.
+ *
+ * У части российских провайдеров без VPN соединение с Cloudflare иногда «замерзает»: запрос
+ * уходит, а ответа нет. Раньше лаунчер ждал до 30 с и сдавался — косметика и покупки «не
+ * прогружались». Теперь каждая попытка ограничена `timeout` и идёт на свежем соединении
+ * (`oneshot`), а после сбоя прокси на минуту обходится. Ответ сервера с ошибкой (4xx/5xx)
+ * не повторяем — это не сеть.
+ */
+pub async fn send_json(
+    http: &HttpClient,
+    timeout: Duration,
+    build: impl Fn() -> reqwest::RequestBuilder,
+) -> Result<Value> {
     let mut last = None;
     for attempt in 0..3u64 {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(500 * attempt)).await;
         }
-        let resp = match build().send().await {
+        let resp = match build().timeout(timeout).send().await {
             Ok(r) => r,
             Err(e) => {
                 log::warn!("Сервер Hytpotchi (попытка {}): {}", attempt + 1, error_chain(&e));
@@ -162,16 +180,91 @@ pub struct MicrosoftReply {
     pub created: bool,
 }
 
-/// Вход лицензией: сервер проверяет токен Minecraft у Mojang и отдаёт аккаунт Hytpotchi
+/// Лицензия Minecraft для проверки на сервере: токен, UUID профиля (без дефисов) и ник в игре
+pub struct McLicense<'a> {
+    pub token: &'a str,
+    pub uuid: &'a str,
+    pub name: &'a str,
+}
+
+/**
+ * Тело запроса с лицензией: токен Minecraft и, если получилось, подтверждение от релея.
+ *
+ * Mojang не отвечает серверу Hytpotchi (он на Cloudflare — Mojang блокирует такие запросы), поэтому
+ * проверка идёт как у обычных серверов Minecraft: лаунчер сам сообщает Mojang о «входе на сервер»
+ * (sessionserver …/join, HTTPS, токен не покидает компьютер), а релей в России спрашивает Mojang
+ * hasJoined и подписывает подтверждение. serverId — из hash секрета, секрет уходит только серверу
+ * Hytpotchi по HTTPS. Подробно — server/skins/src/mojangproof.ts.
+ */
+pub async fn license_body(http: &HttpClient, mc: &McLicense<'_>) -> Value {
+    let mut body = json!({ "mcToken": mc.token });
+    match license_proof(http, mc).await {
+        Ok(Some((proof, secret))) => {
+            body["proof"] = proof;
+            body["secret"] = secret.into();
+        }
+        Ok(None) => {}
+        // Не вышло — сервер попробует проверить токен сам (в тестах и если Mojang его пустит)
+        Err(e) => log::warn!("Подтверждение лицензии через релей не получено: {e:#}"),
+    }
+    body
+}
+
+async fn license_proof(http: &HttpClient, mc: &McLicense<'_>) -> Result<Option<(Value, String)>> {
+    use sha2::Digest as _;
+    let server = server()?;
+    let info = http
+        .oneshot
+        .get(format!("{server}/api/mojang-check"))
+        .timeout(GET_TIMEOUT)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    // Релей не настроен — сервер проверит сам
+    let Some(relay) = info["url"].as_str() else { return Ok(None) };
+    let mut raw = [0u8; 32];
+    getrandom::getrandom(&mut raw).context("Нет случайных чисел")?;
+    let secret = hex::encode(raw);
+    let hash = hex::encode(sha2::Sha256::digest(secret.as_bytes()));
+    let join = http
+        .oneshot
+        .post("https://sessionserver.mojang.com/session/minecraft/join")
+        .json(&json!({ "accessToken": mc.token, "selectedProfile": mc.uuid.replace('-', ""), "serverId": &hash[..40] }))
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await?;
+    if !join.status().is_success() {
+        bail!("Mojang не принял вход ({}): {}", join.status(), join.text().await.unwrap_or_default());
+    }
+    let answer = http
+        .oneshot
+        .post(relay)
+        .json(&json!({ "username": mc.name, "hash": hash }))
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await?
+        .json::<Value>()
+        .await?;
+    match answer.get("proof") {
+        Some(proof) => Ok(Some((proof.clone(), secret))),
+        None => bail!("Релей не подтвердил: {answer}"),
+    }
+}
+
+/// Вход лицензией: сервер проверяет лицензию и отдаёт аккаунт Hytpotchi
 /// (свой по UUID лицензии или новый с ником из игры). Ник занят чужим — ошибка с подсказкой.
-pub async fn microsoft_login(http: &HttpClient, mc_token: &str) -> Result<MicrosoftReply> {
-    let v = post(http, "/api/account/microsoft", None, json!({ "mcToken": mc_token })).await?;
+pub async fn microsoft_login(http: &HttpClient, mc: &McLicense<'_>) -> Result<MicrosoftReply> {
+    let body = license_body(http, mc).await;
+    let v = post(http, "/api/account/microsoft", None, body).await?;
     Ok(serde_json::from_value(v)?)
 }
 
 /// Привязать лицензию к аккаунту Hytpotchi, в который вошли (`token`)
-pub async fn link_microsoft(http: &HttpClient, token: &str, mc_token: &str) -> Result<ServerUser> {
-    let v = post(http, "/api/account/link-microsoft", Some(token), json!({ "mcToken": mc_token })).await?;
+pub async fn link_microsoft(http: &HttpClient, token: &str, mc: &McLicense<'_>) -> Result<ServerUser> {
+    let body = license_body(http, mc).await;
+    let v = post(http, "/api/account/link-microsoft", Some(token), body).await?;
     Ok(serde_json::from_value(v["user"].clone())?)
 }
 

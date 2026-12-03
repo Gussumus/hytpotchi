@@ -17,6 +17,10 @@ const SKINS = {
   async delete(key) {
     store.delete(key)
   },
+  async list({ prefix = '', limit = 1000 } = {}) {
+    const keys = [...store.keys()].filter((k) => k.startsWith(prefix)).slice(0, limit).map((name) => ({ name }))
+    return { keys, list_complete: true }
+  },
 }
 const { FriendsHub } = await import(new URL('../src/hub.ts', import.meta.url).href)
 const hubStore = new Map()
@@ -190,6 +194,64 @@ assert.equal(lavaInv.get(siteOrder.paymentId).sent.sum, other.price)
 setInv(siteOrder.paymentId, { status: 'success' })
 await hook({ order_id: siteOrder.paymentId, status: 'success' })
 assert.deepEqual((await (await call('GET', '/api/cosmetics/Thief')).json()).owned, [other.id])
+
+// Вебхук не дошёл, а статус никто не спрашивает (купили на сайте) — крон сам перепроверит счёт
+const pending = () => [...store.keys()].filter((k) => k.startsWith('pend:'))
+assert.deepEqual(pending(), [], 'оплаченные и отменённые счета не ждут перепроверки')
+const third = CATALOG.filter((c) => c.price > 0)[2]
+r = await order({ nick: 'Thief', item: third.id })
+const lost = (await r.json()).paymentId
+assert.deepEqual(pending(), [`pend:${lost}`])
+const cron = () => worker.scheduled({ cron: '*/5 * * * *' }, env)
+await cron()
+assert.deepEqual(pending(), [`pend:${lost}`], 'ещё не оплачен — ждём дальше')
+setInv(lost, { status: 'success' })
+await cron()
+assert.ok((await (await call('GET', '/api/cosmetics/Thief')).json()).owned.includes(third.id), 'выдан без вебхука')
+assert.deepEqual(pending(), [])
+// LAVA недоступна — крон не падает, счёт остаётся в очереди
+r = await order({ nick: 'Thief', item: CATALOG.filter((c) => c.price > 0)[3].id })
+const down = (await r.json()).paymentId
+lavaInv.delete(down)
+await cron()
+assert.deepEqual(pending(), [`pend:${down}`])
+store.delete(`pend:${down}`)
+
+// Кабинет на сайте: мои покупки (с токеном), профиль игрока (открыто), запросы с другого домена
+r = await call('GET', '/api/shop/mine', { token: steve })
+assert.equal(r.status, 200)
+let mine = await r.json()
+assert.ok(mine.payments.some((p) => p.status === 'succeeded' && p.item === paid.id && p.sum === paid.price), 'оплаченное видно')
+assert.ok(mine.payments.some((p) => p.status === 'canceled'), 'отменённое тоже видно')
+assert.equal((await call('GET', '/api/shop/mine')).status, 401)
+assert.equal(r.headers.get('access-control-allow-origin'), '*')
+r = await worker.fetch(new Request('https://skins.test/api/shop/mine', { method: 'OPTIONS' }), env)
+assert.equal(r.status, 204)
+assert.match(r.headers.get('access-control-allow-headers'), /authorization/)
+r = await call('GET', '/api/profile/steve')
+assert.equal(r.status, 200)
+const prof = await r.json()
+assert.equal(prof.registered, true)
+assert.equal(prof.skin, null, 'скина нет — сайт покажет стандартный')
+assert.ok(prof.owned >= 1)
+assert.equal((await call('GET', '/api/profile/NoSuchPlayer')).status, 404)
+assert.equal((await call('GET', '/api/profile/плохо')).status, 400)
+
+// Достижения: серверные считаются сами, лаунчерные — только из разрешённого списка
+r = await call('GET', '/api/achievements/Steve')
+assert.equal(r.status, 200)
+let ach = (await r.json()).achievements.map((a) => a.id)
+assert.ok(ach.includes('welcome') && ach.includes('first_purchase'), JSON.stringify(ach))
+assert.ok(!ach.includes('play_10h'))
+assert.equal(r.headers.get('access-control-allow-origin'), '*', 'сайт показывает значки в профиле')
+assert.equal((await call('POST', '/api/achievements/report', { body: { ids: ['play_10h'] } })).status, 401)
+r = await call('POST', '/api/achievements/report', { token: steve, body: { ids: ['play_10h', 'collector', 'выдумка'] } })
+ach = (await r.json()).achievements.map((a) => a.id)
+assert.ok(ach.includes('play_10h'), 'от лаунчера')
+assert.ok(!ach.includes('collector'), 'серверное лаунчер прислать не может')
+assert.ok(!ach.includes('выдумка'))
+assert.ok((await (await call('GET', '/api/achievements/steve')).json()).achievements.some((a) => a.id === 'play_10h' && a.at > 0), 'запомнено с датой')
+assert.equal((await call('GET', '/api/achievements/NoSuchPlayer')).status, 404)
 
 // Страница возврата после оплаты
 r = await call('GET', '/shop/return')

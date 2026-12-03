@@ -5,6 +5,7 @@ import type { Account } from '../lib/types'
 import { Avatar } from '../components/Avatar'
 import { IconAlert, IconCheck, IconMicrosoft, IconTrash, IconUser } from '../components/Icons'
 import { MicrosoftHytpotchi } from '../components/MicrosoftHytpotchi'
+import { Achievements } from '../components/Achievements'
 
 const KIND_LABEL: Record<Account['kind'], string> = {
   hytpotchi: 'Аккаунт Hytpotchi · скин и друзья',
@@ -109,6 +110,8 @@ export function Accounts() {
           </span>
         </div>
       )}
+
+      <Achievements />
 
       <div className="add-grid">
         <div className="panel">

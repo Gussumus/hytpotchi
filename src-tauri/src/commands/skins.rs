@@ -335,6 +335,20 @@ pub async fn holiday_gift(
     crate::engine::skins::cosmetics::holiday_gift(&http, &vault, &server, &account).await.map_err(err)
 }
 
+/// Достижения аккаунта Hytpotchi: отправить заработанные в лаунчере (часы, моды, сборки) и получить все
+#[command]
+pub async fn achievements_sync(
+    http: State<'_, HttpClient>,
+    vault: State<'_, TokenVault>,
+    store: State<'_, AccountStore>,
+    account_id: String,
+    ids: Vec<String>,
+) -> CmdResult<serde_json::Value> {
+    let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    crate::engine::skins::cosmetics::achievements(&http, &vault, &server, &account, &ids).await.map_err(err)
+}
+
 /// Вкладка «Админ»: любое действие админки на сервере (me, admins, stats, crashes, player, sales…)
 #[command]
 pub async fn admin_call(
@@ -375,7 +389,14 @@ pub async fn support_call(
         .filter(|a| a.kind == crate::engine::accounts::session::AccountKind::Microsoft)
         .ok_or("Писать админам можно с аккаунта Hytpotchi или лицензии")?;
     let mc = crate::engine::accounts::vault::mc_token(&http, &vault, &store, &account).await.map_err(err)?;
-    body["mcToken"] = mc.into();
+    // Лицензию проверяет релей (Mojang не отвечает серверу на Cloudflare) — см. hytpotchi::license_body
+    let license = crate::engine::accounts::hytpotchi::McLicense { token: &mc, uuid: &account.uuid, name: &account.username };
+    let proof = crate::engine::accounts::hytpotchi::license_body(&http, &license).await;
+    for key in ["mcToken", "proof", "secret"] {
+        if let Some(v) = proof.get(key) {
+            body[key] = v.clone();
+        }
+    }
     crate::engine::skins::cosmetics::support_call_anon(&http, &server, &action, body).await.map_err(err)
 }
 

@@ -1,0 +1,194 @@
+// Тест админки в Telegram: подпись входа, привязка по коду, вебхук, права ролей, журнал, уведомления команде
+import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
+
+const worker = (await import(new URL('../src/index.ts', import.meta.url).href)).default
+const { FriendsHub } = await import(new URL('../src/hub.ts', import.meta.url).href)
+const tg = await import(new URL('../src/tgadmin.ts', import.meta.url).href)
+
+const TOKEN = '123456:test-token'
+
+/** initData так, как его подписывает Telegram */
+function initData(user, authDate = Math.floor(Date.now() / 1000), token = TOKEN) {
+  const params = new URLSearchParams({ auth_date: String(authDate), query_id: 'AAE', user: JSON.stringify(user) })
+  const check = [...params.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join('\n')
+  const secret = createHmac('sha256', 'WebAppData').update(token).digest()
+  params.set('hash', createHmac('sha256', secret).update(check).digest('hex'))
+  return params.toString()
+}
+
+// ---------- Подпись initData ----------
+const owner = { id: 111, username: 'boss_tg', first_name: 'Boss' }
+assert.deepEqual(await tg.verifyInitData(TOKEN, initData(owner)), { id: 111, name: '@boss_tg' })
+assert.equal(await tg.verifyInitData(TOKEN, initData(owner, undefined, '999:other')), null, 'подпись чужого бота')
+assert.equal(await tg.verifyInitData(TOKEN, initData(owner).replace('boss_tg', 'evil')), null, 'подменённые данные')
+assert.equal(await tg.verifyInitData(TOKEN, initData(owner, Math.floor(Date.now() / 1000) - 2 * 86_400)), null, 'старше суток')
+assert.equal(await tg.verifyInitData(TOKEN, ''), null)
+
+// ---------- Сервер целиком ----------
+const store = new Map()
+const SKINS = {
+  async get(k) {
+    return store.get(k) ?? null
+  },
+  async put(k, v) {
+    store.set(k, v)
+  },
+  async delete(k) {
+    store.delete(k)
+  },
+  async list({ prefix = '' } = {}) {
+    return { keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }
+  },
+}
+const hubStore = new Map()
+const hub = new FriendsHub(
+  {
+    storage: {
+      async get(k) {
+        const v = hubStore.get(k)
+        return v === undefined ? undefined : structuredClone(v)
+      },
+      async put(k, v) {
+        hubStore.set(k, structuredClone(v))
+      },
+      async delete(k) {
+        return hubStore.delete(k)
+      },
+    },
+  },
+  {},
+)
+const env = { SKINS, FRIENDS: { idFromName: (n) => n, get: () => hub }, ADMIN_NICKS: 'Boss', TELEGRAM_TOKEN: TOKEN }
+
+// Подменённый Telegram: запоминаем, что бот отправил
+const sent = []
+const calls = []
+const realFetch = globalThis.fetch
+globalThis.fetch = async (input, init = {}) => {
+  const url = typeof input === 'string' ? input : input.url
+  if (!url.startsWith('https://api.telegram.org/')) return realFetch(input, init)
+  const method = url.split('/').pop().split('?')[0]
+  const body = init.body ? JSON.parse(init.body) : {}
+  calls.push({ method, body })
+  if (method === 'sendMessage') sent.push(body)
+  if (method === 'getMe') return Response.json({ ok: true, result: { username: 'hyt_bot' } })
+  if (method === 'getUpdates') return Response.json({ ok: true, result: [] })
+  return Response.json({ ok: true, result: true })
+}
+
+const call = async (method, path, { body, token, headers = {} } = {}) => {
+  const r = await worker.fetch(
+    new Request(`https://skins.test${path}`, {
+      method,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), 'cf-connecting-ip': '5.6.7.8', ...headers },
+    }),
+    env,
+  )
+  const text = await r.text()
+  let parsed = null
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    parsed = text
+  }
+  return { status: r.status, body: parsed }
+}
+const register = async (nick) => (await call('POST', '/api/account/register', { body: { nick, password: 'correct horse 42' } })).body.token
+const boss = await register('Boss')
+const supp = await register('Helper')
+const maker = await register('Maker')
+const player = await register('Player')
+await call('POST', '/api/admin/admins', { token: boss, body: { add: 'Helper', role: 'support' } })
+await call('POST', '/api/admin/admins', { token: boss, body: { add: 'Maker', role: 'modeler' } })
+
+// Включить бота: только владелец; вебхук с секретом и кнопка меню
+assert.equal((await call('POST', '/api/admin/server/telegram', { token: supp, body: {} })).status, 403)
+let r = await call('POST', '/api/admin/server/telegram', { token: boss, body: {} })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+const hook = calls.find((c) => c.method === 'setWebhook').body
+assert.equal(hook.url, 'https://skins.test/api/telegram/hook')
+assert.equal(hook.secret_token, await tg.hookSecret(TOKEN))
+assert.equal(calls.find((c) => c.method === 'setChatMenuButton').body.menu_button.web_app.url, 'https://skins.test/tg/app')
+
+// Страница мини-приложения
+r = await call('GET', '/tg/app')
+assert.equal(r.status, 200)
+assert.match(r.body, /telegram-web-app\.js/)
+
+// Привязка: код в лаунчере → /start <код> боту
+assert.equal((await call('POST', '/api/admin/telegram', { token: maker, body: {} })).status, 403, 'модельеру Telegram-админка не положена')
+r = await call('POST', '/api/admin/telegram/code', { token: boss, body: {} })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+assert.match(r.body.link, /^https:\/\/t\.me\/hyt_bot\?start=[a-z2-9]{9}$/)
+const code = r.body.code
+const update = (text, from) => ({ update_id: 1, message: { text, chat: { id: from.id, type: 'private' }, from } })
+const hookCall = (u, secret) => call('POST', '/api/telegram/hook', { body: u, headers: { 'x-telegram-bot-api-secret-token': secret } })
+assert.equal((await hookCall(update(`/start ${code}`, owner), 'wrong')).status, 403, 'вебхук без секрета не принимаем')
+const secret = await tg.hookSecret(TOKEN)
+await hookCall(update(`/start ${code}`, owner), secret)
+assert.match(sent.at(-1).text, /привязан к аккаунту Boss/)
+assert.equal(sent.at(-1).reply_markup.inline_keyboard[0][0].web_app.url, 'https://skins.test/tg/app')
+await hookCall(update(`/start ${code}`, { id: 999, first_name: 'Чужой' }), secret)
+assert.match(sent.at(-1).text, /не подошёл/, 'код одноразовый')
+r = await call('POST', '/api/admin/telegram', { token: boss, body: {} })
+assert.deepEqual(r.body.linked, { id: 111, name: '@boss_tg' })
+// Владелец стал чатом оповещений
+r = await call('POST', '/api/admin/server', { token: boss, body: {} })
+assert.equal(r.body.monitor.chat, '@boss_tg')
+
+// Вход в мини-приложение
+assert.equal((await call('POST', '/api/tg/session', { body: { initData: 'hash=bad' } })).status, 401)
+assert.equal((await call('POST', '/api/tg/session', { body: { initData: initData({ id: 222, first_name: 'Кто-то' }) } })).status, 403, 'не привязан')
+r = await call('POST', '/api/tg/session', { body: { initData: initData(owner) } })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+assert.equal(r.body.role, 'owner')
+assert.deepEqual(r.body.access, ['support', 'models'])
+const ses = { 'x-tg-session': r.body.session }
+
+// Игрок пишет в поддержку — уведомление в Telegram с кнопкой
+sent.length = 0
+await call('POST', '/api/support/send', { token: player, body: { text: 'Не запускается игра' } })
+assert.equal(sent.length, 1, 'владельцу — одно сообщение')
+assert.match(sent[0].text, /Новое обращение от Player/)
+
+// Действия из Telegram
+r = await call('POST', '/api/tg/admin/support', { headers: ses, body: {} })
+assert.equal(r.status, 200)
+const thread = r.body.threads.find((t) => t.nick === 'Player')
+r = await call('POST', '/api/tg/admin/support/reply', { headers: ses, body: { userId: thread.userId, text: 'Обновите Java' } })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+assert.equal((await call('POST', '/api/tg/admin/server', { headers: ses, body: {} })).status, 403, 'сервер — только в лаунчере')
+assert.equal((await call('POST', '/api/tg/admin/journal', { headers: ses, body: {} })).status, 403)
+assert.equal((await call('POST', '/api/tg/admin/support', { headers: { 'x-tg-session': 'f'.repeat(48) }, body: {} })).status, 401)
+// В журнале — с источником telegram
+r = await call('POST', '/api/admin/journal', { token: boss, body: {} })
+const reply = r.body.entries.find((e) => e.op === 'support/reply')
+assert.equal(reply.source, 'telegram')
+assert.equal(reply.by, 'Boss')
+
+// «Поддержка»: обращения да, модели нет; модельер — не войдёт
+r = await call('POST', '/api/admin/telegram/code', { token: supp, body: {} })
+const helperTg = { id: 333, username: 'helper_tg' }
+await hookCall(update(`/start ${r.body.code}`, helperTg), secret)
+r = await call('POST', '/api/tg/session', { body: { initData: initData(helperTg) } })
+assert.deepEqual(r.body.access, ['support'])
+const hs = { 'x-tg-session': r.body.session }
+assert.equal((await call('POST', '/api/tg/admin/support', { headers: hs, body: {} })).status, 200)
+assert.equal((await call('POST', '/api/tg/admin/models/approve', { headers: hs, body: { id: 'x' } })).status, 403)
+// Новое обращение — и «Поддержке» тоже
+sent.length = 0
+await call('POST', '/api/support/send', { token: await register('Second'), body: { text: 'Помогите' } })
+assert.deepEqual(sent.map((s) => s.chat_id).sort(), [111, 333])
+
+// Сняли роль — сеанс перестаёт работать сразу
+await call('POST', '/api/admin/admins', { token: boss, body: { remove: 'helper', role: 'support' } })
+assert.equal((await call('POST', '/api/tg/admin/support', { headers: hs, body: {} })).status, 401)
+
+// Отвязать
+await call('POST', '/api/admin/telegram/unlink', { token: boss, body: {} })
+assert.equal((await call('POST', '/api/tg/session', { body: { initData: initData(owner) } })).status, 403)
+
+globalThis.fetch = realFetch
+console.log('telegram: все проверки пройдены')

@@ -8,6 +8,7 @@
  */
 
 import { RelayHub, TunnelError, type Accepted } from './core.ts'
+import { MojangCheck } from './mojang.ts'
 
 declare const Bun: {
   serve<T>(options: Record<string, unknown>): { port: number; upgrade(req: Request, opts: { data: T }): boolean }
@@ -25,6 +26,10 @@ const env = Bun.env
 const key = env.RELAY_KEY ?? ''
 const hub = new RelayHub(key)
 setInterval(() => hub.sweep(), 60_000)
+const mojang = new MojangCheck(key)
+/** Адрес клиента (Bun: server.requestIP) — для ограничения частоты */
+const srvIp = (srv: unknown, req: Request): string =>
+  (srv as { requestIP?(r: Request): { address: string } | null }).requestIP?.(req)?.address ?? 'unknown'
 
 const tls = env.TLS_CERT && env.TLS_KEY ? { cert: Bun.file(env.TLS_CERT), key: Bun.file(env.TLS_KEY) } : undefined
 
@@ -41,6 +46,14 @@ const server = Bun.serve<Accepted>({
     const url = new URL(req.url)
     if (url.pathname === '/') {
       return Response.json({ service: 'hytpotchi-relay', ok: true, ...hub.stats() })
+    }
+    // Проверка лицензии Minecraft для сервера Hytpotchi (Mojang не отвечает Cloudflare) — mojang.ts
+    if (url.pathname === '/mojang') {
+      if (req.method === 'OPTIONS') return new Response(null, { status: 204 })
+      if (req.method !== 'POST') return jsonError(405, 'Только POST')
+      // Адрес — от самого соединения: заголовкам вроде X-Forwarded-For не верим (подделываются)
+      const [status, body] = await mojang.handle(await req.json().catch(() => null), srvIp(srv, req))
+      return Response.json(body, { status })
     }
     if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket') return jsonError(426, 'Нужен WebSocket')
     try {

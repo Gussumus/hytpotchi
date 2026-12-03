@@ -39,8 +39,9 @@
  */
 
 import { signRelay } from './relaytoken.ts'
+import { verifyProof } from './mojangproof.ts'
 import { cleanFingerprints, lookupFingerprints, type CfMatch } from './curseforge.ts'
-import { AdminStore, MAX_MESSAGE, STAFF_LISTS, type JoinPath, type StaffList } from './admin.ts'
+import { AdminStore, MAX_MESSAGE, STAFF_LISTS, type JoinPath, type JournalEntry, type StaffList } from './admin.ts'
 import type { HolidayConfig } from './holiday.ts'
 import { EMPTY_MONITOR, type MonitorState } from './monitor.ts'
 import type { SalesConfig } from './sales.ts'
@@ -94,6 +95,15 @@ export const realMojang: Mojang = {
     const res = await fetch('https://api.minecraftservices.com/minecraft/profile', {
       headers: { authorization: `Bearer ${mcToken}` },
     })
+    // Страница блокировки Cloudflare вместо ответа Mojang: с Cloudflare Workers проверить нельзя
+    // (так с 2026-12) — проверяет релей по просьбе лаунчера (mojangproof.ts)
+    if (res.status === 403 && (res.headers.get('content-type') ?? '').includes('text/html')) {
+      console.error('Mojang: запрос с Cloudflare заблокирован')
+      throw new HttpError(
+        502,
+        'Проверить лицензию не получилось: Mojang не отвечает серверу Hytpotchi. Обновите лаунчер до последней версии; если уже обновлён — попробуйте через пару минут',
+      )
+    }
     if (res.status === 401 || res.status === 403 || res.status === 404) return null
     if (!res.ok) throw new HttpError(502, 'Сервис Minecraft недоступен — попробуйте позже')
     return cleanProfile(await res.json())
@@ -535,6 +545,36 @@ export class Hub {
       }
       case 'sales':
         return { config: await this.admin.salesConfig() }
+      // Админка в Telegram (tgadmin.ts): коды привязки, привязки и сеансы — только ключи tg*,
+      // exp — когда запись перестаёт действовать (мс)
+      case 'tg/get': {
+        const key = String(body.key ?? '')
+        if (!key.startsWith('tg')) throw new HttpError(400, 'Не тот ключ')
+        const rec = await this.storage.get<{ v: unknown; exp: number | null }>(key)
+        if (rec && rec.exp !== null && rec.exp <= this.now()) {
+          await this.storage.delete(key)
+          return { value: null }
+        }
+        return { value: rec?.v ?? null }
+      }
+      case 'tg/put': {
+        const key = String(body.key ?? '')
+        if (!key.startsWith('tg')) throw new HttpError(400, 'Не тот ключ')
+        const ttl = typeof body.ttl === 'number' ? body.ttl : null
+        await this.storage.put(key, { v: body.value, exp: ttl === null ? null : this.now() + ttl })
+        return { ok: true }
+      }
+      case 'tg/delete': {
+        const key = String(body.key ?? '')
+        if (!key.startsWith('tg')) throw new HttpError(400, 'Не тот ключ')
+        await this.storage.delete(key)
+        return { ok: true }
+      }
+      case 'journal/add':
+        await this.admin.addJournal(body.entry as JournalEntry)
+        return { ok: true }
+      case 'journal':
+        return await this.admin.journal(Number(body.limit) || 100, typeof body.before === 'number' ? body.before : undefined)
       case 'backup/dump': {
         // Ежедневная копия (backup.ts): всё хранилище хаба
         if (!this.storage.list) throw new HttpError(501, 'Хранилище не умеет выдавать список')
@@ -760,8 +800,16 @@ export class Hub {
 
   // ---------- Лицензия Minecraft (Microsoft) ----------
 
-  /** Токен Minecraft из запроса → проверенный у Mojang профиль. Самому токену не верим. */
+  /**
+   * Токен Minecraft из запроса → проверенный у Mojang профиль. Самому токену не верим.
+   * Mojang не отвечает серверам Cloudflare, поэтому лаунчер (2.6.1+) сначала проверяет токен у релея
+   * в России и присылает подписанное подтверждение (mojangproof.ts) — его и проверяем.
+   */
   private async verifiedProfile(body: Record<string, unknown>): Promise<McProfile> {
+    if (body.proof !== undefined && this.via) {
+      const proved = await verifyProof(this.via.key, body.proof, body.secret, this.now())
+      if (proved) return proved
+    }
     const mcToken = String(body.mcToken ?? '').trim()
     if (mcToken.length < 20 || mcToken.length > 4096) throw new HttpError(400, 'Нет токена Minecraft')
     const profile = await this.mojang.profile(mcToken)

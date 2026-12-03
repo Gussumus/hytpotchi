@@ -171,6 +171,7 @@ pub fn run() {
             commands::skins::announcement_get,
             commands::skins::holiday_get,
             commands::skins::holiday_gift,
+            commands::skins::achievements_sync,
             commands::skins::support_call,
             commands::skins::cosmetics_get,
             commands::skins::cosmetics_set,

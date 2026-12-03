@@ -11,6 +11,7 @@ import {
   type MotionLevel,
 } from '../lib/appearance'
 import { BackgroundView } from './AppBackground'
+import { themeOf } from '../lib/holiday'
 import { IconPlus, IconTrash } from './Icons'
 
 type Target = 'all' | Screen
@@ -67,12 +68,15 @@ export function AppearanceSettings() {
   const prefs = useStore((s) => s.prefs)
   const setPrefs = useStore((s) => s.setPrefs)
   const holidayName = useStore((s) => s.holiday?.name)
+  const holidayActive = useStore((s) => !!themeOf(s.holiday, s.prefs.holiday))
   const [target, setTarget] = useState<Target>('all')
   const [adding, setAdding] = useState(false)
 
   const current: BgRef | undefined = target === 'all' ? a.background : a.perScreen[target]
 
   function choose(ref: BgRef | null) {
+    // В праздник выбор фона — значит, хочется видеть свой, а не зимний (снег и цвет остаются)
+    if (holidayActive && prefs.holidayBg) setPrefs({ holidayBg: false })
     if (target === 'all') {
       if (ref) set({ background: ref })
       return
@@ -229,6 +233,20 @@ export function AppearanceSettings() {
             <span />
           </label>
         </div>
+        {prefs.holiday && (
+          <div className="setting-row">
+            <div>
+              <h3>Зимний фон</h3>
+              <p className="muted small">
+                Выключите, чтобы в праздник был ваш фон — снег и цвет останутся. Выключается сам, если выбрать фон выше.
+              </p>
+            </div>
+            <label className="switch">
+              <input type="checkbox" checked={prefs.holidayBg} onChange={(e) => setPrefs({ holidayBg: e.target.checked })} />
+              <span />
+            </label>
+          </div>
+        )}
       </div>
 
       <div className="ap-group">

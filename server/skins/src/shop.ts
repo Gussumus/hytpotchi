@@ -19,7 +19,9 @@
  *   npx wrangler secret put LAVA_ADDITIONAL_KEY   дополнительный ключ — проверка подписи вебхуков
  *
  * KV: own:<ник> — купленные предметы, pay:<orderId> — наш счёт (ник, предметы, сумма, статус),
- *     pays:<ник> — номера счетов игрока (для админки), последние 50.
+ *     pays:<ник> — номера счетов игрока (для админки), последние 50,
+ *     pend:<orderId> — счёт ждёт оплаты: крон раз в 5 минут перепроверяет его у LAVA (settlePending),
+ *     если вебхук не дошёл. Исчезает, когда счёт оплачен или отменён, или сам через 2 дня.
  *
  * Цена — с учётом акций (sales.ts). Покупка bundle_<акция> — набор: все предметы акции,
  * которых у игрока ещё нет, одним счётом.
@@ -206,7 +208,38 @@ export async function createPayment(env: ShopEnv, nick: string, item: string, or
   if (!invoice.url) throw new ShopError('Платёжный сервис не дал ссылку на оплату', 502)
   record.invoice = invoice.id
   await env.SKINS.put(`pay:${orderId}`, JSON.stringify(record))
+  // Счёт ждёт оплаты — крон будет перепроверять его, даже если вебхук LAVA не дойдёт,
+  // а игрок закроет лаунчер или купил на сайте (там статус никто не спрашивает)
+  await env.SKINS.put(`${PENDING_PREFIX}${orderId}`, '1', { expirationTtl: PENDING_TTL })
   return { paymentId: orderId, url: invoice.url }
+}
+
+/** pend:<orderId> — счёт ещё не оплачен и не отменён; сам исчезает через PENDING_TTL */
+export const PENDING_PREFIX = 'pend:'
+export const PENDING_TTL = 2 * 86_400
+/** Сколько счетов перепроверять за один запуск крона (лимит подзапросов воркера) */
+export const PENDING_PER_RUN = 20
+
+/**
+ * Крон раз в 5 минут: перепроверить у LAVA счета, которые ещё ждут оплаты, и выдать оплаченное.
+ * Страховка на случай, если вебхук LAVA не дошёл (у части провайдеров соединения с Cloudflare
+ * обрываются). Возвращает, сколько счетов проверено и сколько завершилось.
+ */
+export async function settlePending(env: ShopEnv): Promise<{ checked: number; done: number }> {
+  if (!shopEnabled(env)) return { checked: 0, done: 0 }
+  const page = await env.SKINS.list({ prefix: PENDING_PREFIX, limit: PENDING_PER_RUN })
+  let done = 0
+  for (const { name } of page.keys) {
+    const id = name.slice(PENDING_PREFIX.length)
+    try {
+      const status = await settle(env, id)
+      if (status !== 'pending') done++
+    } catch (e) {
+      // LAVA не ответила — попробуем в следующий раз
+      console.error('Перепроверка счёта', id, e)
+    }
+  }
+  return { checked: page.keys.length, done }
 }
 
 /** Наш счёт по orderId (ник владельца, предмет, статус) */
@@ -222,8 +255,15 @@ export async function paymentRecord(env: ShopEnv, id: string): Promise<Payment |
  */
 export async function settle(env: ShopEnv, id: string): Promise<Payment['status'] | null> {
   const record = await paymentRecord(env, id)
-  if (!record) return null
-  if (record.status !== 'pending' || !shopEnabled(env)) return record.status
+  if (!record) {
+    if (/^[0-9a-f-]{20,64}$/.test(id)) await env.SKINS.delete(`${PENDING_PREFIX}${id}`)
+    return null
+  }
+  if (record.status !== 'pending') {
+    await env.SKINS.delete(`${PENDING_PREFIX}${id}`)
+    return record.status
+  }
+  if (!shopEnabled(env)) return record.status
   const inv = await lava<LavaInvoice>(env, 'invoice/status', { shopId: env.LAVA_SHOP_ID, orderId: id })
   if (inv.order_id !== id || inv.shop_id !== env.LAVA_SHOP_ID) return record.status
   if (inv.status === 'fail' || inv.status === 'expired' || inv.status === 'refund') {
@@ -237,6 +277,7 @@ export async function settle(env: ShopEnv, id: string): Promise<Payment['status'
     return record.status
   }
   await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
+  await env.SKINS.delete(`${PENDING_PREFIX}${id}`)
   return record.status
 }
 

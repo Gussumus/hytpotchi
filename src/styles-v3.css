@@ -336,3 +336,46 @@
   background: var(--mint);
   box-shadow: 0 0 6px var(--mint);
 }
+
+/* «Аккаунты» → «Достижения» */
+.achievements .ach-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+.ach {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  opacity: 0.42;
+  filter: grayscale(1);
+  transition: opacity 0.2s, filter 0.2s, border-color 0.2s;
+}
+.ach.on {
+  opacity: 1;
+  filter: none;
+  border-color: color-mix(in srgb, var(--accent, var(--mint)) 40%, transparent);
+  background: color-mix(in srgb, var(--accent, var(--mint)) 9%, var(--surface));
+}
+.ach.loading {
+  opacity: 0.25;
+}
+.ach-icon {
+  font-size: 22px;
+  line-height: 1;
+  margin-bottom: 4px;
+}
+.ach b {
+  font-size: 12.5px;
+}
+.ach small {
+  font-size: 11px;
+  color: var(--text-3, var(--muted, #8a8f98));
+  line-height: 1.3;
+}

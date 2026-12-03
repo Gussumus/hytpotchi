@@ -130,17 +130,37 @@ pub fn jvm_args(server: &str) -> Vec<String> {
     args
 }
 
+/// GET к серверу Hytpotchi: короткое ожидание и повторы (см. [`hytpotchi::send_json`])
 async fn get_json(http: &HttpClient, url: &str) -> Result<Value> {
-    let resp = http
-        .oneshot
-        .get(url)
-        .send()
-        .await
-        .map_err(|_| anyhow::anyhow!("Сервер Hytpotchi недоступен"))?;
-    if !resp.status().is_success() {
-        return Err(hytpotchi::server_error(resp).await);
+    hytpotchi::send_json(http, hytpotchi::GET_TIMEOUT, || http.oneshot.get(url)).await
+}
+
+/// Файл с сервера Hytpotchi (текстура модели) — с теми же повторами, что и JSON
+async fn get_bytes(http: &HttpClient, url: &str) -> Result<bytes::Bytes> {
+    for attempt in 0..3u64 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(500 * attempt)).await;
+        }
+        let resp = match http.oneshot.get(url).timeout(hytpotchi::GET_TIMEOUT).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                log::warn!("Сервер Hytpotchi, файл (попытка {}): {e}", attempt + 1);
+                http.network_failed();
+                continue;
+            }
+        };
+        if !resp.status().is_success() {
+            return Err(hytpotchi::server_error(resp).await);
+        }
+        match resp.bytes().await {
+            Ok(b) => return Ok(b),
+            Err(e) => {
+                log::warn!("Сервер Hytpotchi, файл оборвался (попытка {}): {e}", attempt + 1);
+                http.network_failed();
+            }
+        }
     }
-    Ok(resp.json().await?)
+    bail!("Сервер Hytpotchi недоступен — проверьте интернет")
 }
 
 /// Каталог косметики (модели — для 3D-просмотра в лаунчере)
@@ -156,6 +176,11 @@ pub async fn holiday(http: &HttpClient, server: &str) -> Result<Value> {
 /// Подарок праздника аккаунту Hytpotchi: {gift: {item, name} | null, granted}
 pub async fn holiday_gift(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account) -> Result<Value> {
     authed(http, vault, account, |c| c.post(format!("{server}/api/holiday/gift")).json(&serde_json::json!({}))).await
+}
+
+/// Достижения: отправить заработанные в лаунчере и получить все {achievements: [{id, icon, name, desc, at}], total}
+pub async fn achievements(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, ids: &[String]) -> Result<Value> {
+    authed(http, vault, account, |c| c.post(format!("{server}/api/achievements/report")).json(&json!({ "ids": ids }))).await
 }
 
 /// Объявление админов для всех лаунчеров: {announcement: {text, at} | null}
@@ -198,16 +223,7 @@ pub async fn mesh(http: &HttpClient, server: &str, path: &str) -> Result<Value> 
         if !valid_texture_name(name) {
             bail!("Неверное имя текстуры в модели");
         }
-        let resp = http
-            .oneshot
-            .get(format!("{server}/{dir}/{name}"))
-            .send()
-            .await
-            .map_err(|_| anyhow::anyhow!("Сервер Hytpotchi недоступен"))?;
-        if !resp.status().is_success() {
-            return Err(hytpotchi::server_error(resp).await);
-        }
-        let bytes = resp.bytes().await?;
+        let bytes = get_bytes(http, &format!("{server}/{dir}/{name}")).await?;
         if bytes.len() > MAX_TEXTURE || !bytes.starts_with(b"\x89PNG") {
             bail!("Текстура модели повреждена");
         }
@@ -233,19 +249,25 @@ pub async fn selection(http: &HttpClient, server: &str, nick: &str) -> Result<Co
     Ok(state(&v))
 }
 
-/// Запрос к серверу от имени аккаунта Hytpotchi (с его токеном)
+/// Запрос к серверу от имени аккаунта Hytpotchi (с его токеном).
+/// GET и PUT (статус оплаты, что надето) повторяются при сбое сети; POST — один раз, но с
+/// ограниченным ожиданием: повтор мог бы, например, дважды отправить ответ в поддержке.
 async fn authed(
     http: &HttpClient,
     vault: &SecretsVault,
     account: &Account,
-    req: impl FnOnce(&reqwest::Client) -> reqwest::RequestBuilder,
+    req: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
 ) -> Result<Value> {
     let token = hytpotchi::token(vault, account).await?;
-    let resp = req(&http.oneshot)
-        .bearer_auth(token)
-        .send()
-        .await
-        .map_err(|_| anyhow::anyhow!("Сервер Hytpotchi недоступен"))?;
+    let build = || req(&http.oneshot).bearer_auth(&token);
+    let method = build().build().map(|r| r.method().clone()).unwrap_or(reqwest::Method::POST);
+    if method == reqwest::Method::GET || method == reqwest::Method::PUT {
+        return hytpotchi::send_json(http, hytpotchi::GET_TIMEOUT, build).await;
+    }
+    let resp = build().timeout(std::time::Duration::from_secs(30)).send().await.map_err(|_| {
+        http.network_failed();
+        anyhow::anyhow!("Сервер Hytpotchi не ответил — проверьте интернет и попробуйте ещё раз")
+    })?;
     if !resp.status().is_success() {
         return Err(hytpotchi::server_error(resp).await);
     }
@@ -264,7 +286,7 @@ pub async fn set_selection(
         bail!("Можно надеть не больше 10 предметов");
     }
     let url = format!("{server}/api/cosmetics/{}", urlencoding::encode(&account.username));
-    let v = authed(http, vault, account, |c| c.put(url).json(&json!({ "items": chosen }))).await?;
+    let v = authed(http, vault, account, |c| c.put(&url).json(&json!({ "items": chosen }))).await?;
     Ok(state(&v))
 }
 
@@ -372,22 +394,41 @@ pub async fn send_crash(
     report: Value,
 ) -> Result<Value> {
     let url = format!("{server}/api/crash");
-    if let Some(account) = account {
-        if let Ok(v) = authed(http, vault, account, |c| c.post(&url).json(&report)).await {
-            return Ok(v);
-        }
+    // Без входа (или токен не нашёлся) — анонимно: сервер примет отчёт и так
+    let token = match account {
+        Some(a) => hytpotchi::token(vault, a).await.ok(),
+        None => None,
+    };
+    let plain = bytes::Bytes::from(serde_json::to_vec(&report)?);
+    // Лог — до 60 КБ, а у части российских провайдеров без VPN соединение с Cloudflare обрывается
+    // после ~16 КБ: отчёт не доходил. Сжатый он в 6–8 раз меньше. Повторы — как у остальных запросов.
+    let packed = bytes::Bytes::from(gzip(&plain)?);
+    let (url, token) = (&url, &token);
+    let send = |body: bytes::Bytes, gz: bool| {
+        hytpotchi::send_json(http, std::time::Duration::from_secs(30), move || {
+            let mut req = http.oneshot.post(url.as_str()).header("content-type", "application/json").body(body.clone());
+            if gz {
+                req = req.header("content-encoding", "gzip");
+            }
+            match &token {
+                Some(t) => req.bearer_auth(t),
+                None => req,
+            }
+        })
+    };
+    match send(packed, true).await {
+        // Сервер старее 2.6.1 сжатое не понимает — шлём как раньше
+        Err(e) if e.to_string().contains("Некорректный JSON") => send(plain, false).await,
+        r => r,
     }
-    let resp = http
-        .oneshot
-        .post(&url)
-        .json(&report)
-        .send()
-        .await
-        .map_err(|_| anyhow::anyhow!("Сервер Hytpotchi недоступен"))?;
-    if !resp.status().is_success() {
-        return Err(hytpotchi::server_error(resp).await);
-    }
-    Ok(resp.json().await?)
+}
+
+/// Сжать тело запроса (gzip)
+fn gzip(data: &[u8]) -> Result<Vec<u8>> {
+    use std::io::Write as _;
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    enc.write_all(data)?;
+    Ok(enc.finish()?)
 }
 
 fn strings(v: &Value) -> Vec<String> {

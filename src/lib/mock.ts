@@ -474,6 +474,19 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     }
     case 'holiday_get':
       return r({ holiday: demoHoliday() })
+    case 'achievements_sync': {
+      // Демо: аккаунт, первый друг, первая покупка + присланные лаунчером
+      const base: Record<string, [string, string, string]> = {
+        welcome: ['👋', 'Добро пожаловать', 'Создал аккаунт Hytpotchi'],
+        first_friend: ['🤝', 'Первый друг', 'Добавил друга в Hytpotchi'],
+        first_purchase: ['🛍️', 'Первая покупка', 'Купил косметику'],
+        play_10h: ['⏱️', '10 часов в игре', 'Наиграл 10 часов через Hytpotchi'],
+        modder: ['🧩', 'Моддер', 'Играл в сборку с модами'],
+        builder: ['🧱', 'Сборщик', 'Создал 3 сборки'],
+      }
+      const ids = ['welcome', 'first_friend', 'first_purchase', ...((args.ids as string[]) ?? [])].filter((id) => base[id])
+      return r({ achievements: [...new Set(ids)].map((id) => ({ id, icon: base[id][0], name: base[id][1], desc: base[id][2], at: Date.now() - 86_400_000 })), total: 11 })
+    }
     case 'holiday_gift': {
       const h = demoHoliday()
       const granted = !!h?.gift && !demoGiftTaken
@@ -826,11 +839,17 @@ function demoAdmin(action: string, body: Record<string, unknown>): unknown {
       return demoAdminBase(action, body)
   }
 }
+/** Демо: привязан ли Telegram к аккаунту */
+let demoTgLinked = false
 function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
   const role = demoRole()
   switch (action) {
     case 'me': {
-      const access = demoStaff() ? ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce', ...(role === 'owner' ? ['server'] : [])] : role === 'support' ? ['support', 'players'] : ['models']
+      const access = demoStaff()
+        ? ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce', ...(role === 'owner' ? ['server', 'journal'] : []), 'telegram']
+        : role === 'support'
+          ? ['support', 'players', 'telegram']
+          : ['models']
       return { admin: true, owner: role === 'owner', role, access, nick: 'Hytpotchi', unread: role === 'modeler' ? 0 : 1, review: demoStaff() ? demoModels.filter((m) => m.status === 'review').length : 0 }
     }
     case 'server':
@@ -846,6 +865,32 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
       return { url: 'https://example.com/hytpotchi-backup.json' }
     case 'server/test':
       return { sent: true }
+    case 'telegram':
+      return { ready: true, linked: demoTgLinked ? { id: 111, name: '@hytpotchi_owner' } : null }
+    case 'telegram/code':
+      setTimeout(() => (demoTgLinked = true), 6000) // демо: «привязали» через 6 секунд
+      return { code: 'k7m2p9xq4', bot: 'hytpotchi_bot', link: 'https://t.me/hytpotchi_bot?start=k7m2p9xq4', ttl: 600_000 }
+    case 'telegram/unlink':
+      demoTgLinked = false
+      return { linked: null }
+    case 'server/telegram':
+      return { bot: 'hytpotchi_bot' }
+    case 'journal': {
+      const e = (id: number, minutesAgo: number, by: string, role: string, op: string, target: string | null, details: string, before: string | null = null, error: string | null = null) => ({
+        id, at: Date.now() - minutesAgo * 60_000, by, role, op, target, details, before, ok: !error, error, source: 'launcher',
+      })
+      return {
+        entries: [
+          e(6, 4, 'Hytpotchi', 'owner', 'cosmetics', 'Steve', '{"nick":"Steve","grant":["santa_hat"]}'),
+          e(5, 31, 'mod_anna', 'admin', 'announce', null, '{"text":"Турнир в субботу в 18:00"}', '"Турнир в пятницу"'),
+          e(4, 70, 'mod_anna', 'admin', 'player/rename', 'Notch_ru', '{"nick":"Notch_ru","to":"Notch"}', null, 'Ник Notch уже занят'),
+          e(3, 180, 'helper1', 'support', 'support/close', 'u_8f2c', '{"userId":"u_8f2c","status":"resolved"}'),
+          e(2, 320, 'Hytpotchi', 'owner', 'holiday/set', null, '{"mode":"on"}', '{"mode":"auto","gift":null}'),
+          e(1, 1440, 'mod_anna', 'admin', 'sales/save', 'winter', '{"sale":{"id":"winter","discount":25}}'),
+        ],
+        next: null,
+      }
+    }
     case 'models':
       return demoModelList()
     case 'models/save': {

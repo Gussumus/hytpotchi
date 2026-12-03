@@ -61,9 +61,11 @@ export interface Prefs {
   discord: boolean
   /** Праздничное оформление (снег, фон, цвет), когда идёт праздник */
   holiday: boolean
+  /** В праздник — зимний фон вместо своего (игрок выбрал свой фон — выключается само) */
+  holidayBg: boolean
 }
 
-const DEFAULT_PREFS: Prefs = { hideOnLaunch: false, discord: true, holiday: true }
+const DEFAULT_PREFS: Prefs = { hideOnLaunch: false, discord: true, holiday: true, holidayBg: true }
 
 function loadPrefs(): Prefs {
   try {

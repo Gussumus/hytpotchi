@@ -234,6 +234,9 @@ export const api = {
     call<T>('support_call', { accountId, action, body }),
   announcement: () => call<{ announcement: { text: string; at: number } | null }>('announcement_get'),
   holiday: () => call<{ holiday: HolidayInfo | null }>('holiday_get'),
+  /** Достижения: отправить заработанные в лаунчере и получить все */
+  achievementsSync: (accountId: string, ids: string[]) =>
+    call<{ achievements: { id: string; icon: string; name: string; desc: string; at: number }[]; total: number }>('achievements_sync', { accountId, ids }),
   holidayGift: (accountId: string) => call<{ gift: { item: string; name: string } | null; granted: boolean }>('holiday_gift', { accountId }),
   sharedSkinsGet: () => call<SharedSkins>('shared_skins_get'),
   sharedSkinsSet: (enabled: boolean, server: string | null) => call<SharedSkins>('shared_skins_set', { enabled, server }),

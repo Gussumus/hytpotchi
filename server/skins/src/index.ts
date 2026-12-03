@@ -24,6 +24,7 @@
  */
 
 export { FriendsHub } from './hub.ts'
+import { relayVia } from './hub.ts'
 export { TunnelRelay } from './tunnel.ts'
 import { handleYggdrasil, rememberUuid, type YggHub } from './yggdrasil.ts'
 import { CATALOG, CATALOG_VERSION, cleanSelection, isDraft } from './cosmetics.ts'
@@ -34,16 +35,19 @@ import {
   currentHoliday,
   currentSales,
   handleAdmin,
+  journaled,
   monitorState,
   saveAliases,
   saveMonitorState,
 } from './admin-routes.ts'
 import { seasonKey, THEMES } from './holiday.ts'
 import { serveDownload } from './backup.ts'
+import { handleTelegram } from './tgadmin.ts'
+import { achievements } from './achievements.ts'
 import { beatAllowed, cronCheck, onBeat, telegramDiag } from './monitor.ts'
 import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
-import { ShopError, createPayment, handleNotification, owned, paymentRecord, returnPage, setOwned, settle, shopEnabled } from './shop.ts'
+import { ShopError, createPayment, handleNotification, owned, paymentRecord, paymentsOf, returnPage, setOwned, settle, settlePending, shopEnabled } from './shop.ts'
 
 interface DONamespace {
   idFromName(name: string): unknown
@@ -71,6 +75,8 @@ export interface Env {
   TELEGRAM_TOKEN?: string
   /** Общий ключ с релеем на VPS: подпись пропусков и сигнал «я жив» */
   RELAY_KEY?: string
+  /** Адрес релея на VPS (секрет): ws://<адрес>:8443 — для туннелей и проверки лицензии */
+  RELAY_URL?: string
 }
 
 /** Копия данных — раз в сутки (03:30 по Москве); остальной крон — проверка VPS раз в 5 минут */
@@ -168,11 +174,6 @@ function yggHub(env: Env): YggHub {
 }
 
 /** Кто может менять скин ника: владелец аккаунта, никто (ник занят) или старый ключ (ник свободен) */
-/** Админ ли владелец токена: владельцы из ADMIN_NICKS и админы, добавленные в лаунчере */
-/** Владелец или админ (не «Поддержка» и не модельер) */
-async function isAdmin(request: Request, env: Env): Promise<boolean> {
-  return !!(await adminRole(request, env))?.staff
-}
 
 /** Ник аккаунта Hytpotchi по токену запроса; null — не вошёл */
 async function tokenNick(request: Request, env: Env): Promise<string | null> {
@@ -230,12 +231,19 @@ async function mayEditSkin(request: Request, env: Env, nick: string): Promise<bo
 }
 
 export default {
-  /** Крон (wrangler.toml): копия данных раз в сутки, проверка VPS раз в 5 минут */
+  /** Крон (wrangler.toml): копия данных раз в сутки; раз в 5 минут — неоплаченные счета и проверка VPS */
   async scheduled(event: { cron: string }, env: Env): Promise<void> {
     if (event.cron === BACKUP_CRON) {
       const meta = await backupNow(env)
       console.log('Копия данных', JSON.stringify(meta))
       return
+    }
+    // Счета, по которым не дошёл вебхук LAVA, — выдать оплаченное (ошибка не мешает проверке VPS)
+    try {
+      const r = await settlePending(env)
+      if (r.checked) console.log('Перепроверка счетов', JSON.stringify(r))
+    } catch (e) {
+      console.error('Перепроверка счетов', e)
     }
     const before = await monitorState(env)
     const after = await cronCheck(env, before)
@@ -243,6 +251,38 @@ export default {
   },
 
   async fetch(request: Request, env: Env): Promise<Response> {
+    // Сайт (другой домен) ходит сюда с токеном входа: профиль, кабинет, покупка без ввода ника
+    const site = SITE_API.some((re) => re.test(new URL(request.url).pathname))
+    if (site && request.method === 'OPTIONS') return siteCors(new Response(null, { status: 204 }))
+    const res = await route(request, env)
+    return site ? siteCors(res) : res
+  },
+}
+
+/**
+ * Пути, которые сайт вызывает напрямую: открытые (профиль, скин) и с токеном аккаунта (кабинет).
+ * Токен — в заголовке Authorization, без куки, поэтому любой Origin безопасен: чужой сайт без
+ * токена ничего чужого не сделает.
+ */
+const SITE_API = [
+  /^\/api\/profile\/[^/]+$/,
+  /^\/api\/achievements\/[^/]+$/,
+  /^\/api\/account\/(login|me|logout)$/,
+  /^\/api\/cosmetics\/[^/]+$/,
+  /^\/api\/shop\/(buy|mine|payment\/[^/]+)$/,
+  /^\/textures\/[0-9a-f]+$/,
+]
+
+function siteCors(res: Response): Response {
+  const out = new Response(res.body, res)
+  out.headers.set('access-control-allow-origin', '*')
+  out.headers.set('access-control-allow-methods', 'GET, POST, PUT, OPTIONS')
+  out.headers.set('access-control-allow-headers', 'content-type, authorization')
+  out.headers.set('access-control-max-age', '86400')
+  return out
+}
+
+async function route(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
     const path = decodeURIComponent(url.pathname)
 
@@ -259,6 +299,12 @@ export default {
     if (modelFile) return modelFile
     // Каталог косметики = встроенные предметы + загруженные админами
     if (path.startsWith('/api/')) await syncCatalog(env)
+
+    // Админка в Telegram: вебхук бота, страница мини-приложения и его действия (tgadmin.ts)
+    if (path.startsWith('/api/telegram/') || path.startsWith('/api/tg/') || path === '/tg/app') {
+      const tgRes = await handleTelegram(request, env, path)
+      if (tgRes) return tgRes
+    }
 
     const adminRes = await handleAdmin(request, env, path)
     if (adminRes) return adminRes
@@ -390,6 +436,68 @@ export default {
       res.headers.set('vary', 'user-agent')
       return cors(res)
     }
+    // Профиль игрока для сайта (страница ?u=<ник>, примерка на своём скине): скин, плащ, что надето
+    const profMatch = /^\/api\/profile\/([^/]+)$/.exec(path)
+    if (profMatch && request.method === 'GET') {
+      const name = profMatch[1]
+      if (!NAME_RE.test(name)) return error('Ник — от 3 до 16 латинских букв, цифр или _', 400)
+      const real = await cosmeticsNick(env, name)
+      const raw = (await env.SKINS.get(`profile:${real.toLowerCase()}`)) ?? (await env.SKINS.get(`profile:${name.toLowerCase()}`))
+      const p = raw ? (JSON.parse(raw) as Profile) : null
+      const cape = await env.SKINS.get(`cape:${real.toLowerCase()}`)
+      const cos = await env.SKINS.get(`cos:${real.toLowerCase()}`)
+      const own = await owned(env, real)
+      const registered = (await nickAccess(request, env, real)) !== 'free'
+      if (!registered && !p) return error('Такого игрока нет в Hytpotchi', 404)
+      return json(
+        {
+          nick: p?.username ?? real,
+          registered,
+          skin: p ? { url: `${url.origin}/textures/${p.hash}`, slim: p.model === 'slim' } : null,
+          cape: cape ? `${url.origin}/textures/${cape}` : null,
+          worn: cleanSelection(cos ? JSON.parse(cos) : [], own, real),
+          owned: own.length,
+        },
+        200,
+        'public, max-age=30',
+      )
+    }
+
+    // Куда лаунчеру отправить токен Minecraft на проверку: релей в России (Mojang не отвечает
+    // Cloudflare — см. mojangproof.ts). null — релей не настроен, сервер проверит сам
+    if (path === '/api/mojang-check' && request.method === 'GET') {
+      const via = relayVia(env)
+      const url = via ? `${via.url.replace(/^ws/, 'http')}/mojang` : null
+      return json({ url }, 200, 'public, max-age=300')
+    }
+
+    // Достижения (achievements.ts): посмотреть у любого игрока; лаунчер сообщает свои
+    if (path === '/api/achievements/report' && request.method === 'POST') {
+      const nick = await tokenNick(request, env)
+      if (!nick) return error('Войдите в аккаунт Hytpotchi', 401)
+      const body = (await request.json().catch(() => ({}))) as { ids?: unknown }
+      const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is string => typeof x === 'string').slice(0, 50) : []
+      return json(await achievements(env, nick, ids))
+    }
+    const achMatch = /^\/api\/achievements\/([^/]+)$/.exec(path)
+    if (achMatch && request.method === 'GET') {
+      if (!NAME_RE.test(achMatch[1])) return error('bad name', 400)
+      const r = await achievements(env, await cosmeticsNick(env, achMatch[1]))
+      return r ? json(r, 200, 'public, max-age=60') : error('Такого игрока нет в Hytpotchi', 404)
+    }
+
+    // Кабинет на сайте: мои покупки (что, когда, за сколько, статус) — новые первыми
+    if (path === '/api/shop/mine' && request.method === 'GET') {
+      const nick = await tokenNick(request, env)
+      if (!nick) return error('Войдите в аккаунт Hytpotchi', 401)
+      const payments = []
+      for (const id of (await paymentsOf(env, nick)).slice(0, 50)) {
+        const p = await paymentRecord(env, id)
+        if (p) payments.push({ id, item: p.item, items: p.items ?? [p.item], sum: p.sum, status: p.status, created: p.created })
+      }
+      return json({ nick, payments })
+    }
+
     const cosMatch = /^\/api\/cosmetics\/([^/]+)$/.exec(path)
     if (cosMatch) {
       const name = cosMatch[1]
@@ -422,22 +530,28 @@ export default {
     //   POST /api/admin/cosmetics {}                                   → {admin: true}  (проверка доступа)
     //   POST /api/admin/cosmetics {nick, grant?: [id], revoke?: [id]}  → {nick, owned}
     if (path === '/api/admin/cosmetics' && request.method === 'POST') {
-      if (!(await isAdmin(request, env))) return error('Нет доступа', 403)
+      const role = await adminRole(request, env)
+      if (!role?.staff) return error('Нет доступа', 403)
       const body = (await request.json().catch(() => ({}))) as { nick?: unknown; grant?: unknown; revoke?: unknown }
       if (body.nick === undefined) return json({ admin: true })
-      const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
-      if (!NAME_RE.test(nick)) return error('Ник: 3–16 символов, латиница, цифры и _', 400)
       const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
       const grant = ids(body.grant)
       const revoke = ids(body.revoke)
-      const unknown = [...grant, ...revoke].filter((id) => isDraft(id) || !CATALOG.some((c) => c.id === id))
-      if (unknown.length) return error(`Нет такого предмета: ${unknown.join(', ')}`, 400)
-      let list = await owned(env, nick)
-      if (grant.length || revoke.length) {
-        list = [...new Set([...list, ...grant])].filter((id) => !revoke.includes(id))
-        await setOwned(env, nick, list)
+      const run = async () => {
+        const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
+        if (!NAME_RE.test(nick)) return error('Ник: 3–16 символов, латиница, цифры и _', 400)
+        const unknown = [...grant, ...revoke].filter((id) => isDraft(id) || !CATALOG.some((c) => c.id === id))
+        if (unknown.length) return error(`Нет такого предмета: ${unknown.join(', ')}`, 400)
+        let list = await owned(env, nick)
+        if (grant.length || revoke.length) {
+          list = [...new Set([...list, ...grant])].filter((id) => !revoke.includes(id))
+          await setOwned(env, nick, list)
+        }
+        return json({ nick, owned: list })
       }
-      return json({ nick, owned: list })
+      // Выдача и изъятие — в журнал админов; просто посмотреть купленное — нет
+      if (!grant.length && !revoke.length) return run()
+      return journaled(env, role, 'cosmetics', body as Record<string, unknown>, 'launcher', run)
     }
 
     // Магазин косметики (см. shop.ts)
@@ -515,5 +629,4 @@ export default {
     }
 
     return error('not found', 404)
-  },
 }

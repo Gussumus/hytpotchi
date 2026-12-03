@@ -40,13 +40,13 @@ const MSK = 3 * 3600_000
 const hhmm = (ms: number) => new Date(ms + MSK).toISOString().slice(11, 16)
 
 /** Отправить сообщение. false — не получилось (нет ключа, нет чата, Telegram недоступен) */
-export async function telegram(env: MonitorEnv, chat: number | null | undefined, text: string): Promise<boolean> {
+export async function telegram(env: MonitorEnv, chat: number | null | undefined, text: string, markup?: unknown): Promise<boolean> {
   if (!env.TELEGRAM_TOKEN || !chat) return false
   try {
     const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/sendMessage`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }),
+      body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true, ...(markup ? { reply_markup: markup } : {}) }),
     })
     return r.ok
   } catch {

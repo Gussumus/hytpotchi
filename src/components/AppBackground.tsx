@@ -62,9 +62,11 @@ export function AppBackground() {
   const appearance = useStore((s) => s.appearance)
   const backgrounds = useStore((s) => s.backgrounds)
   const gameRunning = useStore((s) => s.instances.some((i) => i.running))
-  // Праздник: зимний фон и снег поверх фона игрока (его настройки не меняются)
+  // Праздник: зимний фон и снег поверх фона игрока (его настройки не меняются).
+  // Игрок выбрал свой фон в праздник (или выключил «Зимний фон») — его фон, снег остаётся
   const theme = useStore((s) => themeOf(s.holiday, s.prefs.holiday))
-  const ref = theme ? 'holiday' : bgFor(appearance, screen)
+  const holidayBg = useStore((s) => s.prefs.holidayBg)
+  const ref = theme && holidayBg ? 'holiday' : bgFor(appearance, screen)
   const [layers, setLayers] = useState<Layer[]>([{ key: 0, ref }])
   const seq = useRef(0)
   const host = useRef<HTMLDivElement>(null)
