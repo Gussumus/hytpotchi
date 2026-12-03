@@ -88,7 +88,10 @@ export function holidayEnds(h: Pick<Holiday, 'from' | 'to'>, now = Date.now()): 
   return Date.UTC(year, h.to[0] - 1, h.to[1]) + DAY - MSK
 }
 
-const paidItems = (ids: string[]) => ids.filter((id) => (CATALOG.find((c) => c.id === id)?.price ?? 0) > 0)
+/** Сняты с продажи: в магазине и наборах их нет, у купивших остаются (мод их видит) — ROADMAP 38 */
+export const RETIRED = new Set(['viking_helmet'])
+
+const paidItems = (ids: string[]) => ids.filter((id) => !RETIRED.has(id) && (CATALOG.find((c) => c.id === id)?.price ?? 0) > 0)
 
 /** Акции, которые идут сейчас */
 export function activeSales(config: SalesConfig = EMPTY_SALES, now = Date.now()): ActiveSale[] {
@@ -111,7 +114,7 @@ const discounted = (price: number, discount: number) => Math.max(1, Math.round((
 /** Цена предмета с учётом акций (undefined — нет такого) */
 export function salePrice(id: string, sales: ActiveSale[]): number | undefined {
   const item = CATALOG.find((c) => c.id === id)
-  if (!item || item.draft) return undefined
+  if (!item || item.draft || RETIRED.has(id)) return undefined
   if (item.price <= 0) return item.price
   const best = Math.max(0, ...sales.filter((s) => s.items.includes(id)).map((s) => s.discount))
   return best > 0 ? discounted(item.price, best) : item.price
@@ -131,7 +134,7 @@ export function bundleFor(saleId: string, owned: string[], sales: ActiveSale[]):
  * Черновики модельеров — только для мода в игре (drafts), в магазин они не попадают.
  */
 export function catalogWithSales(sales: ActiveSale[], drafts = false) {
-  const items = CATALOG.filter((c) => drafts || !c.draft).map((c) => {
+  const items = CATALOG.filter((c) => drafts || (!c.draft && !RETIRED.has(c.id))).map((c) => {
     if (c.draft) return c
     const price = salePrice(c.id, sales) ?? c.price
     return price === c.price ? c : { ...c, price, basePrice: c.price }
