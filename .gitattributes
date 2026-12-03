@@ -1,0 +1,4 @@
+# Скрипты для Linux (VPS) — всегда с переводами строк LF, иначе bash на VPS их не выполнит
+*.sh text eol=lf
+*.service text eol=lf
+*.timer text eol=lf
