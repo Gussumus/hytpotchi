@@ -1039,11 +1039,116 @@ interface PlayerView {
   microsoft?: boolean
   password?: boolean
   aliases?: string[]
+  /** Блокировка (ROADMAP 8); null — не заблокирован */
+  ban?: PlayerBan | null
   owned: string[]
   payments: { id: string; item: string; sum: number; status: string; created: string }[]
 }
 
 const STATUS: Record<string, string> = { pending: 'ждёт оплаты', succeeded: 'оплачен', canceled: 'отменён' }
+
+interface PlayerBan {
+  reason: string
+  until: number | null
+  by: string
+  at: number
+}
+
+const BAN_TERMS: { label: string; days: number | null }[] = [
+  { label: '1 день', days: 1 },
+  { label: '3 дня', days: 3 },
+  { label: 'Неделя', days: 7 },
+  { label: 'Месяц', days: 30 },
+  { label: 'Навсегда', days: null },
+]
+
+/**
+ * Блокировка аккаунта (ROADMAP 8): нельзя войти, друзья не видят в сети, косметика скрыта.
+ * Купленное остаётся. Игрок видит причину и срок, обжаловать может через поддержку.
+ */
+function BanBox({ accountId, nick, ban, readOnly, onDone }: { accountId: string; nick: string; ban: PlayerBan | null; readOnly: boolean; onDone: () => void }) {
+  const toast = useStore((s) => s.toast)
+  const [show, setShow] = useState(false)
+  const [reason, setReason] = useState('')
+  const [days, setDays] = useState<number | null>(7)
+  const [busy, setBusy] = useState(false)
+
+  async function run(op: 'player/ban' | 'player/unban') {
+    setBusy(true)
+    try {
+      await api.adminCall(accountId, op, op === 'player/ban' ? { nick, reason: reason.trim(), until: days === null ? null : Date.now() + days * 86_400_000 } : { nick })
+      toast('success', op === 'player/ban' ? `${nick} заблокирован` : `${nick} разблокирован`)
+      setShow(false)
+      setReason('')
+      onDone()
+    } catch (e) {
+      toast('error', (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (ban)
+    return (
+      <div className="admin-ban-box on">
+        <div>
+          <strong>Заблокирован {ban.until === null ? 'навсегда' : `до ${date(ban.until)}`}</strong>
+          <div className="small">Причина: {ban.reason}</div>
+          <div className="muted small">
+            {ban.by || 'админ'} · {date(ban.at)}
+          </div>
+        </div>
+        {!readOnly && (
+          <ConfirmButton question={`Разблокировать ${nick}?`} yes="Разблокировать" disabled={busy} onConfirm={() => void run('player/unban')}>
+            <IconCheck size={14} /> Разблокировать
+          </ConfirmButton>
+        )}
+      </div>
+    )
+  if (readOnly) return null
+  if (!show)
+    return (
+      <div className="admin-conflict-collapsed">
+        <span className="muted small">Читы, оскорбления — аккаунт можно заблокировать. Купленное останется.</span>
+        <span className="spacer" />
+        <button className="btn ghost sm" onClick={() => setShow(true)}>
+          Заблокировать…
+        </button>
+      </div>
+    )
+  return (
+    <div className="admin-ban-box">
+      <label className="field">
+        <span>Причина — игрок увидит её при входе</span>
+        <input value={reason} maxLength={300} placeholder="Например: читы на сервере" onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <div className="chips">
+        {BAN_TERMS.map((t) => (
+          <button key={t.label} className={`chip ${days === t.days ? 'on' : ''}`} onClick={() => setDays(t.days)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div className="muted small">
+        Нельзя будет войти в аккаунт, друзья не увидят его в сети, косметику не видно в игре и на сайте. Обжаловать — через поддержку.
+      </div>
+      <div className="row">
+        <button className="btn ghost sm" disabled={busy} onClick={() => setShow(false)}>
+          Отмена
+        </button>
+        <span className="spacer" />
+        <ConfirmButton
+          question={`Заблокировать ${nick} ${days === null ? 'навсегда' : `на ${BAN_TERMS.find((t) => t.days === days)?.label.toLowerCase()}`}?`}
+          yes="Заблокировать"
+          disabled={busy || reason.trim().length < 3}
+          onConfirm={() => void run('player/ban')}
+        >
+          Заблокировать
+        </ConfirmButton>
+      </div>
+    </div>
+  )
+}
 
 /** readOnly — роль «Поддержка»: смотреть карточку, но ничего не менять */
 function PlayersPanel({ accountId, open, readOnly }: { accountId: string; open: { nick: string } | null; readOnly: boolean }) {
@@ -1104,6 +1209,7 @@ function PlayersPanel({ accountId, open, readOnly }: { accountId: string; open: 
                 <div className="muted small">{player.online ? 'в сети' : player.lastSeen ? `был ${date(player.lastSeen)}` : 'не заходил'}</div>
               </div>
               {player.online && <span className="tag strong">в сети</span>}
+              {player.ban && <span className="admin-status canceled">заблокирован</span>}
               {player.microsoft && (
                 <span className="tag strong">
                   <IconCheck size={13} /> Лицензия привязана
@@ -1111,6 +1217,7 @@ function PlayersPanel({ accountId, open, readOnly }: { accountId: string; open: 
               )}
             </div>
             {!!player.aliases?.length && <div className="muted small">Прежние ники: {player.aliases.join(', ')}</div>}
+            {player.nick && <BanBox key={player.nick} accountId={accountId} nick={player.nick} ban={player.ban ?? null} readOnly={readOnly} onDone={() => void find(player.nick)} />}
             {player.microsoft === false && player.nick && !readOnly && (
               <NickConflict
                 key={player.nick}

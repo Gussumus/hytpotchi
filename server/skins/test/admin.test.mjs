@@ -706,6 +706,53 @@ globalThis.fetch = prevFetch
 delete env.TELEGRAM_TOKEN
 delete env.BACKUP
 
+// ---------- Блокировка аккаунта (ROADMAP 8) ----------
+{
+  const bad = await register('Cheater')
+  assert.equal((await call('PUT', '/api/cosmetics/Cheater', { token: bad, body: { items: ['cap'] } })).status, 200)
+  assert.deepEqual((await call('GET', '/api/cosmetics/Cheater')).body.items, ['cap'])
+  assert.equal(await status(maker, 'player/ban', { nick: 'Cheater', reason: 'читы' }), 403, 'модельер не блокирует')
+  assert.equal(await status(helper, 'player/ban', { nick: 'Cheater', reason: '' }), 400, 'без причины нельзя')
+  assert.equal(await status(helper, 'player/ban', { nick: 'Cheater', reason: 'читы', until: Date.now() - 1000 }), 400, 'срок в прошлом')
+  assert.equal(await status(helper, 'player/ban', { nick: 'Boss', reason: 'просто так' }), 400, 'владельца нельзя')
+  assert.equal(await status(helper, 'player/ban', { nick: 'Maker', reason: 'просто так' }), 403, 'сотрудника — только владелец')
+
+  let r = await call('POST', '/api/admin/player/ban', { token: helper, body: { nick: 'Cheater', reason: 'читы на сервере' } })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.equal(r.body.ban.reason, 'читы на сервере')
+  assert.equal(r.body.ban.until, null)
+  assert.equal(r.body.ban.by, 'Helper')
+  // Выданный раньше токен больше не работает — игрок видит причину и срок
+  r = await call('POST', '/api/account/me', { token: bad, body: {} })
+  assert.equal(r.status, 403)
+  assert.match(r.body.error, /заблокирован навсегда/)
+  assert.match(r.body.error, /читы на сервере/)
+  r = await call('POST', '/api/account/login', { body: { nick: 'Cheater', password: 'correct horse 42' } })
+  assert.equal(r.status, 403, 'войти заново нельзя')
+  assert.match(r.body.error, /читы/)
+  // Косметика не видна ни в игре, ни на сайте; купленное не трогаем
+  assert.deepEqual((await call('GET', '/api/cosmetics/Cheater')).body.items, [])
+  assert.deepEqual((await call('GET', '/api/profile/Cheater')).body.worn, [])
+  // Обжаловать — через поддержку, тем же токеном
+  assert.equal((await call('POST', '/api/support/send', { token: bad, body: { text: 'Я не читер!' } })).status, 200)
+  r = await call('POST', '/api/admin/player', { token: helper, body: { nick: 'Cheater' } })
+  assert.equal(r.body.ban.reason, 'читы на сервере')
+
+  // Разблокировать: тот же токен снова работает, косметика вернулась
+  r = await call('POST', '/api/admin/player/unban', { token: helper, body: { nick: 'Cheater' } })
+  assert.equal(r.status, 200)
+  assert.equal(r.body.ban, null)
+  assert.equal((await call('POST', '/api/account/me', { token: bad, body: {} })).status, 200)
+  assert.deepEqual((await call('GET', '/api/cosmetics/Cheater')).body.items, ['cap'])
+
+  // На срок: пока действует — нельзя, в сообщении дата
+  r = await call('POST', '/api/admin/player/ban', { token: boss, body: { nick: 'Cheater', reason: 'оскорбления', until: Date.now() + 86400_000 } })
+  assert.equal(r.status, 200)
+  r = await call('POST', '/api/account/me', { token: bad, body: {} })
+  assert.match(r.body.error, /заблокирован до .*МСК/)
+  await call('POST', '/api/admin/player/unban', { token: boss, body: { nick: 'Cheater' } })
+}
+
 // Владелец убирает админа — доступ пропадает
 await call('POST', '/api/admin/admins', { token: boss, body: { remove: 'helper' } })
 assert.equal((await call('POST', '/api/admin/me', { token: helper, body: {} })).status, 403)

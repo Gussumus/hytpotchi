@@ -174,7 +174,7 @@ export async function notifyOwner(env: AdminEnv, text: string) {
 }
 
 /** Данные игрока в KV, привязанные к нику: скин, плащ, право на ник, косметика, покупки */
-const NICK_KEYS = ['profile', 'claim', 'cape', 'cos', 'own', 'pays'] as const
+const NICK_KEYS = ['profile', 'claim', 'cape', 'cos', 'own', 'pays', 'ban'] as const
 
 /** Переименование аккаунта: переносим данные со старого ника на новый (новый ник пустой) */
 export async function moveNickData(env: AdminEnv, from: string, to: string) {
@@ -199,6 +199,17 @@ export async function saveAliases(env: AdminEnv, nick: string, aliases: unknown)
     if (typeof a !== 'string' || !NAME_RE.test(a) || a.toLowerCase() === nick.toLowerCase()) continue
     await env.SKINS.put(`alias:${a.toLowerCase()}`, nick)
   }
+}
+
+/**
+ * Заблокирован ли ник (ROADMAP 8): косметику такого игрока не показываем ни в игре, ни на сайте.
+ * Сам аккаунт блокирует хаб; здесь — копия в KV, чтобы не спрашивать хаб на каждый запрос мода.
+ */
+export async function nickBanned(env: AdminEnv, nick: string): Promise<boolean> {
+  const raw = await env.SKINS.get(`ban:${nick.toLowerCase()}`)
+  if (!raw) return false
+  const until = (JSON.parse(raw) as { until: number | null }).until
+  return until === null || until > Date.now()
 }
 
 /** Ник, под которым хранится косметика игрока с ником `name` (свой или через закреплённый ник лицензии) */
@@ -616,6 +627,34 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         const info = await hubAdmin<{ aliases?: string[] }>(env, 'player', { nick: r.to })
         await saveAliases(env, r.to, info.aliases)
         return json(r)
+      }
+
+      // Блокировка аккаунта (ROADMAP 8): войти нельзя, косметика не видна, купленное остаётся
+      case 'player/ban': {
+        const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
+        if (!NAME_RE.test(nick)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
+        if (owners(env).includes(nick.toLowerCase())) return json({ error: 'Владельца заблокировать нельзя' }, 400)
+        if (nick.toLowerCase() === role.nick.toLowerCase()) return json({ error: 'Себя заблокировать нельзя' }, 400)
+        const until = body.until === null || body.until === undefined ? null : Number(body.until)
+        const info = await hubAdmin<{ nick: string; ban: { until: number | null } | null }>(env, 'player/ban', {
+          nick,
+          reason: body.reason,
+          until,
+          by: role.nick,
+          byOwner: role.owner,
+        })
+        if (info.ban) {
+          const ttl = info.ban.until === null ? undefined : Math.max(60, Math.ceil((info.ban.until - Date.now()) / 1000))
+          await env.SKINS.put(`ban:${info.nick.toLowerCase()}`, JSON.stringify({ until: info.ban.until }), ttl ? { expirationTtl: ttl } : undefined)
+        }
+        return json(info)
+      }
+      case 'player/unban': {
+        const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
+        if (!NAME_RE.test(nick)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
+        const info = await hubAdmin<{ nick: string }>(env, 'player/unban', { nick })
+        await env.SKINS.delete(`ban:${info.nick.toLowerCase()}`)
+        return json(info)
       }
 
       case 'payment/recheck': {

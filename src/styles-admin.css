@@ -1042,3 +1042,25 @@
   color: var(--danger, #e5484d);
   margin-top: 2px;
 }
+
+/* Блокировка аккаунта (карточка игрока) */
+.admin-ban-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.admin-ban-box.on {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-color: rgba(255, 110, 110, 0.4);
+  background: rgba(255, 90, 90, 0.08);
+}
+.admin-ban-box.on strong {
+  color: #ff9a9a;
+}

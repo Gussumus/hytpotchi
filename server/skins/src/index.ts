@@ -32,6 +32,7 @@ import {
   adminRole,
   backupNow,
   cosmeticsNick,
+  nickBanned,
   currentHoliday,
   currentSales,
   handleAdmin,
@@ -459,7 +460,7 @@ async function route(request: Request, env: Env): Promise<Response> {
           registered,
           skin: p ? { url: `${url.origin}/textures/${p.hash}`, slim: p.model === 'slim' } : null,
           cape: cape ? `${url.origin}/textures/${cape}` : null,
-          worn: cleanSelection(cos ? JSON.parse(cos) : [], own, real),
+          worn: (await nickBanned(env, real)) ? [] : cleanSelection(cos ? JSON.parse(cos) : [], own, real),
           owned: own.length,
         },
         200,
@@ -510,6 +511,8 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (request.method === 'GET') {
         // Ник лицензии, привязанной к аккаунту Hytpotchi с другим ником, — показываем косметику этого аккаунта
         const real = await cosmeticsNick(env, name)
+        // Заблокированный: косметику не показываем (купленное остаётся — вернётся после разблокировки)
+        if (await nickBanned(env, real)) return json({ items: [], owned: [] }, 200, 'public, max-age=30')
         const raw = await env.SKINS.get(`cos:${real.toLowerCase()}`)
         const own = await owned(env, real)
         return json({ items: cleanSelection(raw ? JSON.parse(raw) : [], own, real), owned: own }, 200, 'public, max-age=30')

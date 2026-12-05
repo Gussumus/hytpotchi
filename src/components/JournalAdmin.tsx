@@ -26,6 +26,8 @@ const OPS: Record<string, string> = {
   'support/block': 'Блокировка в поддержке',
   admins: 'Команда: роли',
   'player/rename': 'Переименовал игрока',
+  'player/ban': 'Заблокировал игрока',
+  'player/unban': 'Разблокировал игрока',
   'player/link-microsoft': 'Привязал лицензию',
   'payment/recheck': 'Перепроверил счёт',
   announce: 'Объявление',

@@ -74,6 +74,30 @@ export interface User {
   msAuto?: boolean
   /** Дополнительные ники, закреплённые за аккаунтом (ник лицензии, если он отличается) */
   aliases?: string[]
+  /** Блокировка (ROADMAP 8): нельзя войти, токены не работают, купленное остаётся */
+  ban?: Ban
+}
+
+export interface Ban {
+  reason: string
+  /** До какого момента (мс); null — навсегда */
+  until: number | null
+  by: string
+  at: number
+}
+
+/** Блокировка ещё действует */
+export function banActive(ban: Ban | undefined, now: number): ban is Ban {
+  return !!ban && (ban.until === null || ban.until > now)
+}
+
+/** Что увидит игрок при входе: причина, срок и куда обжаловать */
+export function banMessage(ban: Ban): string {
+  const until =
+    ban.until === null
+      ? 'навсегда'
+      : `до ${new Date(ban.until).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} (МСК)`
+  return `Аккаунт заблокирован ${until}. Причина: ${ban.reason}. Не согласны — напишите в поддержку лаунчера.`
 }
 
 /** Профиль Minecraft: UUID без дефисов и ник */
@@ -395,7 +419,43 @@ export class Hub {
       microsoft: !!user.ms,
       password: !!user.passHash,
       aliases: user.aliases ?? [],
+      ban: banActive(user.ban, this.now()) ? user.ban : null,
     }
+  }
+
+  /**
+   * Админ: заблокировать аккаунт. Ни один запрос с его токеном не проходит, из «в сети» пропадает,
+   * купленное остаётся.
+   * Сотрудников (админ, поддержка, модельер) блокирует только владелец.
+   */
+  private async adminBan(nick: string, body: Record<string, unknown>) {
+    const user = await this.userByNick(nick)
+    if (!user) throw new HttpError(404, 'Такого игрока нет в Hytpotchi')
+    const reason = String(body.reason ?? '').trim().slice(0, 300)
+    if (reason.length < 3) throw new HttpError(400, 'Напишите причину — игрок её увидит')
+    const until = body.until === null || body.until === undefined ? null : Number(body.until)
+    if (until !== null && !(Number.isFinite(until) && until > this.now())) throw new HttpError(400, 'Срок блокировки уже прошёл')
+    if (!body.byOwner) {
+      for (const role of STAFF_LISTS) {
+        if ((await this.admin.roleList(role)).includes(user.nick.toLowerCase())) {
+          throw new HttpError(403, 'Сотрудника может заблокировать только владелец')
+        }
+      }
+    }
+    user.ban = { reason, until, by: String(body.by ?? '').slice(0, 32), at: this.now() }
+    await this.storage.put(`acc:${user.id}`, user)
+    // Сеансы не удаляем: auth() и так отказывает на каждом запросе, а с токеном игрок может
+    // написать в поддержку и обжаловать (supportUser пускает заблокированных)
+    await this.offline(user)
+    return await this.playerInfo(user.nick)
+  }
+
+  private async adminUnban(nick: string) {
+    const user = await this.userByNick(nick)
+    if (!user) throw new HttpError(404, 'Такого игрока нет в Hytpotchi')
+    delete user.ban
+    await this.storage.put(`acc:${user.id}`, user)
+    return await this.playerInfo(user.nick)
   }
 
   /**
@@ -443,7 +503,7 @@ export class Hub {
    * (ник лицензии занят, аккаунта Hytpotchi нет — иначе ему не к кому обратиться).
    */
   private async supportUser(token: string | null, body: Record<string, unknown>): Promise<{ id: string; nick: string }> {
-    if (token || !body.mcToken) return (await this.auth(token)).user
+    if (token || !body.mcToken) return (await this.authAny(token)).user
     const profile = await this.verifiedProfile(body)
     const id = await this.storage.get<string>(`ms:${profile.id}`)
     const linked = id ? await this.user(id) : undefined
@@ -626,6 +686,10 @@ export class Hub {
         return await this.adminLinkMicrosoft(cleanNick(body.nick))
       case 'player/rename':
         return await this.adminRename(cleanNick(body.nick), cleanNick(body.to))
+      case 'player/ban':
+        return await this.adminBan(cleanNick(body.nick), body)
+      case 'player/unban':
+        return await this.adminUnban(cleanNick(body.nick))
       default:
         throw new HttpError(404, 'Нет такого действия')
     }
@@ -664,6 +728,9 @@ export class Hub {
   // ---------- Сеансы ----------
 
   private async newSession(userId: string): Promise<string> {
+    // Заблокированный не входит ни паролем, ни лицензией, ни кодом восстановления
+    const u = await this.user(userId)
+    if (u && banActive(u.ban, this.now())) throw new HttpError(403, banMessage(u.ban))
     const token = randomHex(32)
     const hash = await sha256Hex(token)
     await this.storage.put(`tok:${hash}`, userId)
@@ -681,13 +748,21 @@ export class Hub {
     await this.storage.put(`sess:${userId}`, exceptHash ? [exceptHash] : [])
   }
 
-  async auth(token: string | null): Promise<{ user: User; tokenHash: string }> {
+  /** Владелец токена — даже заблокированный (только для поддержки: обжаловать блокировку) */
+  private async authAny(token: string | null): Promise<{ user: User; tokenHash: string }> {
     if (!token || token.length < 32 || token.length > 256) throw new HttpError(401, 'Нужно войти в аккаунт Hytpotchi')
     const tokenHash = await sha256Hex(token)
     const id = await this.storage.get<string>(`tok:${tokenHash}`)
     const user = id ? await this.user(id) : undefined
     if (!user) throw new HttpError(401, 'Сеанс истёк — войдите в аккаунт Hytpotchi заново')
     return { user, tokenHash }
+  }
+
+  /** Владелец токена. Заблокированный — 403 на каждом запросе, даже с выданным раньше токеном */
+  async auth(token: string | null): Promise<{ user: User; tokenHash: string }> {
+    const r = await this.authAny(token)
+    if (banActive(r.user.ban, this.now())) throw new HttpError(403, banMessage(r.user.ban))
+    return r
   }
 
   // ---------- Аккаунты ----------

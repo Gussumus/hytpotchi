@@ -764,6 +764,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
 
 // ---------- Демо админки и поддержки ----------
 
+const demoBans = new Map<string, { reason: string; until: number | null; by: string; at: number }>()
 const demoSupport: { from: 'player' | 'admin'; by: string; text: string; at: number; crashId: string | null }[] = []
 const day = (i: number) => new Date(Date.now() - (29 - i) * 86_400_000).toISOString().slice(0, 10)
 const demoPeriod = (k: number) => ({
@@ -1052,9 +1053,17 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
       demoAliases.set(to.toLowerCase(), [from])
       return { from, to }
     }
+    case 'player/ban':
+      if (String(body.reason ?? '').trim().length < 3) throw new Error('Напишите причину — игрок её увидит')
+      demoBans.set(String(body.nick).toLowerCase(), { reason: String(body.reason).trim(), until: (body.until as number | null) ?? null, by: 'Hytpotchi', at: Date.now() })
+      return demoAdminBase('player', { nick: body.nick })
+    case 'player/unban':
+      demoBans.delete(String(body.nick).toLowerCase())
+      return demoAdminBase('player', { nick: body.nick })
     case 'player':
       if (!demoTaken.has(String(body.nick).toLowerCase())) return { registered: false, owned: [], payments: [] }
       return {
+        ban: demoBans.get(String(body.nick).toLowerCase()) ?? null,
         registered: true,
         nick: String(body.nick),
         microsoft: demoLinked.has(String(body.nick).toLowerCase()),
