@@ -69,6 +69,31 @@ let instances: Instance[] = [
   },
 ]
 
+/** Демо: что поменяют режимы ускорения в настройках игры */
+function demoSpeedupSettings(applied: boolean) {
+  if (applied) return { super: [], medium: [], pretty: [] }
+  const row = (key: string, label: string, from: string, to: string) => ({ key, label, from, to })
+  return {
+    super: [
+      row('renderDistance', 'Дальность прорисовки', '16 чанков', '6 чанков'),
+      row('simulationDistance', 'Дальность симуляции', '12 чанков', '5 чанков'),
+      row('graphicsMode', 'Графика', 'превосходная', 'быстрая'),
+      row('particles', 'Частицы', 'все', 'минимум'),
+      row('renderClouds', 'Облака', 'детальные', 'выкл'),
+      row('entityShadows', 'Тени существ', 'вкл', 'выкл'),
+      row('enableVsync', 'Вертикальная синхронизация', 'вкл', 'выкл'),
+    ],
+    medium: [
+      row('renderDistance', 'Дальность прорисовки', '16 чанков', '12 чанков'),
+      row('graphicsMode', 'Графика', 'превосходная', 'детальная'),
+      row('particles', 'Частицы', 'все', 'меньше'),
+      row('renderClouds', 'Облака', 'детальные', 'быстрые'),
+    ],
+    pretty: [],
+  }
+}
+/** Демо: «Общие настройки игры» */
+let demoSharedOptions = false
 let sharedServer: string | null = null
 let sharedEnabled = true
 
@@ -248,7 +273,11 @@ function pickBrowserFile(accept: string): Promise<File | null> {
 let demoCosmetics: string[] = ['top_hat']
 // Демо-магазин: «оплата» проходит на второй проверке статуса
 let demoOwned: string[] = []
-const demoPayments = new Map<string, { item: string; checks: number }>()
+const demoPayments = new Map<string, { item: string; checks: number; to?: string }>()
+/** Демо: колокольчик прочитан до этого времени */
+let demoNoticesRead = 0
+/** Демо: подарок от Alex уже показали */
+let demoGiftSeen = false
 const demoAdminOwned = new Map<string, string[]>()
 const demoPrice = (id: string) => cosmeticsDemo.items.find((c) => c.id === id)?.price ?? 0
 const demoState = () => ({
@@ -407,7 +436,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       await sleep(700)
       const inst = instances.find((i) => i.id === args.instanceId)
       if (!inst?.loader) {
-        return r({ unsupported: 'Ускоряющие моды ставятся только в сборку с загрузчиком (Fabric, Quilt, Forge или NeoForge). Здесь можно подобрать только память.', mods: [], modCount: 0, memory: { currentMb: inst?.memoryMb ?? 2048, suggestedMb: 2048, totalMb: 16384 }, canUndo: demoSpeedup.has(String(args.instanceId)) })
+        return r({ unsupported: 'Ускоряющие моды ставятся только в сборку с загрузчиком (Fabric, Quilt, Forge или NeoForge). Здесь можно подобрать только память и графику.', mods: [], modCount: 0, memory: { currentMb: inst?.memoryMb ?? 2048, suggestedMb: 2048, totalMb: 16384 }, canUndo: demoSpeedup.has(String(args.instanceId)), settings: demoSpeedupSettings(demoSpeedup.has(String(args.instanceId))), noOptions: false })
       }
       const applied = demoSpeedup.has(String(args.instanceId))
       const mods = [
@@ -417,8 +446,8 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
         { projectId: 'nmDcB62a', slug: 'modernfix', title: 'ModernFix', about: 'Быстрее запуск и меньше памяти, особенно в больших сборках', status: applied ? 'have' : 'add' },
         { projectId: 'NNAgCjsB', slug: 'entityculling', title: 'Entity Culling', about: 'Не рисует мобов и сундуки за стенами — больше FPS', status: applied ? 'have' : 'add' },
         { projectId: '5ZwdcRci', slug: 'immediatelyfast', title: 'ImmediatelyFast', about: 'Быстрее рисует интерфейс, текст и карты', status: 'none', note: `Нет версии для Minecraft ${inst.gameVersion}` },
-      ].map((m) => ({ iconUrl: null, note: null, ...m }))
-      return r({ unsupported: null, mods, modCount: local.length + (applied ? 0 : 4), memory: { currentMb: inst.memoryMb, suggestedMb: applied || inst.memoryMb >= 3072 ? inst.memoryMb : 3072, totalMb: 16384 }, canUndo: applied })
+      ].map((m) => ({ iconUrl: null, note: null, modes: ['lithium', 'ferrite-core', 'modernfix'].includes(m.slug) ? ['super', 'medium', 'pretty'] : ['super', 'medium'], ...m }))
+      return r({ unsupported: null, mods, modCount: local.length + (applied ? 0 : 4), memory: { currentMb: inst.memoryMb, suggestedMb: applied || inst.memoryMb >= 3072 ? inst.memoryMb : 3072, totalMb: 16384 }, canUndo: applied, settings: demoSpeedupSettings(applied), noOptions: false })
     }
     case 'speedup_apply': {
       await sleep(1500)
@@ -426,7 +455,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       const memoryMb = (args.memoryMb as number | null) ?? instances.find((i) => i.id === args.instanceId)?.memoryMb ?? 2048
       instances = instances.map((i) => (i.id === args.instanceId ? { ...i, memoryMb } : i))
       const names: Record<string, string> = { gvQqBUqZ: 'Lithium', uXXizFIs: 'FerriteCore', nmDcB62a: 'ModernFix', NNAgCjsB: 'Entity Culling' }
-      return r({ installed: (args.projectIds as string[]).map((id) => names[id] ?? id), failed: [], memoryMb })
+      return r({ installed: (args.projectIds as string[]).map((id) => names[id] ?? id), failed: [], memoryMb, settingsChanged: args.graphics ? demoSpeedupSettings(false)[args.mode as 'super' | 'medium' | 'pretty'].length : 0 })
     }
     case 'speedup_undo':
       await sleep(600)
@@ -471,6 +500,20 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
           url: 'https://www.minecraft.net',
         })),
       )
+    case 'modpack_versions': {
+      await sleep(300)
+      const v = (id: string, number: string, games: string[], loaders: string[], type: string, date: string) => ({
+        id, name: number, number, gameVersions: games, loaders, versionType: type, date,
+      })
+      return r([
+        v('pv6', '3.2.0', ['1.21.1'], ['neoforge'], 'release', '2026-11-28T10:00:00Z'),
+        v('pv5', '3.2.0-beta.2', ['1.21.1'], ['neoforge'], 'beta', '2026-11-20T10:00:00Z'),
+        v('pv4', '3.1.4', ['1.21.1'], ['neoforge'], 'release', '2026-10-02T10:00:00Z'),
+        v('pv3', '2.9.1', ['1.20.1'], ['forge', 'fabric'], 'release', '2026-09-15T10:00:00Z'),
+        v('pv2', '2.9.0', ['1.20.1'], ['forge'], 'release', '2026-08-01T10:00:00Z'),
+        v('pv1', '1.4.2', ['1.19.2'], ['forge'], 'release', '2025-12-10T10:00:00Z'),
+      ])
+    }
     case 'modpack_install':
     case 'mrpack_import': {
       for (const [label, total] of [['Скачиваем модпак', 1], ['Скачиваем моды', 40], ['Распаковываем настройки', 1]] as const) {
@@ -543,6 +586,18 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       const ids = ['welcome', 'first_friend', 'first_purchase', ...((args.ids as string[]) ?? [])].filter((id) => base[id])
       return r({ achievements: [...new Set(ids)].map((id) => ({ id, icon: base[id][0], name: base[id][1], desc: base[id][2], at: Date.now() - 86_400_000 })), total: 11 })
     }
+    case 'referral_call': {
+      await sleep(250)
+      const body = (args.body ?? {}) as Record<string, unknown>
+      if (args.action === 'device') return r({ pending: !!demoRefInviter, rewarded: false, blocked: false })
+      if (args.action === 'enter') {
+        const code = String(body.code ?? '').toUpperCase().replace(/[\s-]/g, '')
+        if (code === 'K7M2QX') throw new Error('Это ваш собственный код — отправьте его другу')
+        if (!/^[A-Z0-9]{6}$/.test(code)) throw new Error('Код — 6 букв и цифр')
+        demoRefInviter = 'Alex'
+      }
+      return r(demoReferral())
+    }
     case 'holiday_gift': {
       const h = demoHoliday()
       const granted = !!h?.gift && !demoGiftTaken
@@ -554,6 +609,25 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'crash_send':
       return r('demo' + Date.now().toString(36))
     case 'support_call': {
+      if (args.action === 'history') {
+        const day = 86_400_000
+        return r({
+          tickets: [
+            {
+              id: 'u1:old2', status: 'resolved', at: Date.now() - 3 * day,
+              messages: [
+                { from: 'player', by: 'Hytpotchi', text: 'Не запускается сборка с модами, вылетает сразу', at: Date.now() - 3 * day - 3600_000, crashId: 'demo1' },
+                { from: 'admin', by: 'Answerer', text: 'Удалите OptiFine — он конфликтует с Sodium. Или нажмите «Починить» на странице сборки.', at: Date.now() - 3 * day - 1800_000, crashId: null },
+                { from: 'player', by: 'Hytpotchi', text: 'Помогло, спасибо!', at: Date.now() - 3 * day - 600_000, crashId: null },
+              ],
+            },
+            {
+              id: 'u1:old1', status: 'closed', at: Date.now() - 20 * day,
+              messages: [{ from: 'player', by: 'Hytpotchi', text: 'Как поменять скин?', at: Date.now() - 21 * day, crashId: null }],
+            },
+          ],
+        })
+      }
       if (args.action === 'send') {
         demoSupport.push({ from: 'player', by: 'Hytpotchi', text: String((args.body as { text?: string }).text ?? ''), at: Date.now(), crashId: null })
       }
@@ -581,8 +655,48 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       return r(demoState())
     case 'shop_buy': {
       const id = `demo-${Date.now().toString(16)}`
-      demoPayments.set(id, { item: String(args.item), checks: 0 })
+      const to = typeof args.to === 'string' && args.to ? args.to : undefined
+      if (to && !/^[A-Za-z0-9_]{3,16}$/.test(to)) throw new Error('Ник получателя — от 3 до 16 латинских букв, цифр или _')
+      if (to?.toLowerCase() === 'nobody') throw new Error(`Игрока ${to} нет в Hytpotchi — проверьте ник`)
+      demoPayments.set(id, { item: String(args.item), checks: 0, to })
       return r({ paymentId: id, url: 'https://pay.lava.ru/' })
+    }
+    case 'shop_mine': {
+      const payments = [...demoPayments.entries()].reverse().map(([id, p]) => ({
+        id,
+        item: p.item,
+        items: [p.item],
+        sum: 149,
+        status: p.checks >= 2 ? 'succeeded' : 'pending',
+        created: new Date().toISOString(),
+        ...(p.to ? { to: p.to, gift: p.checks >= 2 ? 'to' : null } : {}),
+      }))
+      payments.push(
+        { id: 'demo-gift-in', item: 'cat_ears', items: ['cat_ears'], sum: 99, status: 'succeeded', created: '2026-12-01T18:20:00Z', from: 'Alex' } as never,
+        { id: 'demo-old', item: 'crown', items: ['crown'], sum: 199, status: 'canceled', created: '2026-11-28T10:05:00Z' } as never,
+      )
+      return r({ nick: 'Steve', payments })
+    }
+    case 'notices_list': {
+      const items = [
+        { id: 'n3', kind: 'friend_request', text: 'Alex хочет добавить вас в друзья', at: Date.now() - 5 * 60_000, from: 'Alex' },
+        { id: 'n2', kind: 'support', text: 'Поддержка ответила: Обновите Java до 21 — в «Настройках» есть кнопка', at: Date.now() - 3 * 3600_000 },
+        { id: 'n1', kind: 'announce', text: 'В пятницу в 18:00 — турнир на сервере Hytpotchi!', at: Date.now() - 26 * 3600_000 },
+      ]
+      return r({ items, unread: items.filter((n) => n.at > demoNoticesRead).length, readAt: demoNoticesRead })
+    }
+    case 'notices_read':
+      demoNoticesRead = Number(args.at) || Date.now()
+      return r({ unread: 0, readAt: demoNoticesRead })
+    case 'desktop_notify':
+      console.info('[демо] уведомление Windows:', args.title, '—', args.body)
+      return r(undefined)
+    case 'shop_gifts': {
+      if (args.seen) {
+        demoGiftSeen = true
+        return r({ ok: true })
+      }
+      return r({ gifts: demoGiftSeen ? [] : [{ id: 'demo-gift-in', from: 'Alex', item: 'cat_ears', at: '2026-12-01T18:20:00Z' }] })
     }
     case 'cosmetics_admin': {
       // В демо вы — админ, «игроки» хранятся в памяти
@@ -599,8 +713,8 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       const p = demoPayments.get(String(args.paymentId))
       if (!p) throw new Error('Платёж не найден')
       p.checks++
-      if (p.checks >= 2 && !demoOwned.includes(p.item)) demoOwned = [...demoOwned, p.item]
-      return r({ status: p.checks >= 2 ? 'succeeded' : 'pending', item: p.item, owned: demoOwned })
+      if (p.checks >= 2 && !p.to && !demoOwned.includes(p.item)) demoOwned = [...demoOwned, p.item]
+      return r({ status: p.checks >= 2 ? 'succeeded' : 'pending', item: p.item, owned: demoOwned, to: p.to ?? null, gift: p.to && p.checks >= 2 ? 'to' : null })
     }
     case 'hytpotchi_cape_upload':
     case 'hytpotchi_cape_remove':
@@ -699,6 +813,11 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'open_data_folder':
       return r(undefined)
     // Друзья в демо-режиме
+    case 'shared_options_get':
+      return r({ enabled: demoSharedOptions, from: demoSharedOptions ? 'Выживание с друзьями' : null, at: null })
+    case 'shared_options_set':
+      demoSharedOptions = !!args.enabled
+      return r({ enabled: demoSharedOptions, from: demoSharedOptions ? 'Выживание с друзьями' : null, at: null })
     case 'friends_state':
     case 'friends_refresh':
       return r(mockFriendsState())
@@ -798,7 +917,22 @@ let demoModels: DemoModel[] = [
   { id: 'fox_ears', name: 'Лисьи ушки', slot: 'head', price: 59, meshes: [], rev: 1, by: 'BlockMaster', at: Date.now() - 3600_000, status: 'review', author: 'blockmaster' },
   { id: 'wolf_tail', name: 'Волчий хвост', slot: 'tail', price: 79, meshes: [], rev: 3, by: 'BlockMaster', at: Date.now() - 7200_000, status: 'rejected', author: 'blockmaster', note: 'Хвост торчит из спины — сдвиньте ниже' },
 ]
+/** Демо: отчёты о вылетах, новые первыми */
+function demoCrashes() {
+  const row = (i: number, nick: string | null, cause: string, game: string, loader: string, instance: string) => ({ id: `demo${i}`, at: Date.now() - i * 1_800_000, nick, launcher: '2.7.0', instance, game, loader, os: 'windows x86_64', cause, exitCode: 1, comment: '' })
+  return [
+    row(1, 'Steve', 'Не хватило памяти', '1.20.1', 'fabric 0.16.9', 'Выживание'),
+    row(2, 'Alex', 'Несовместимые моды', '1.21.1', 'fabric 0.16.9', 'Техно'),
+    row(3, null, 'Не хватило памяти', '1.20.1', 'forge 47.3.0', 'Магия'),
+    row(4, 'Steve', 'Не хватило памяти', '1.20.1', 'fabric 0.16.9', 'Выживание'),
+    row(5, 'Notch', 'Не хватило памяти', '1.21.1', 'fabric 0.16.9', 'Сборка'),
+    row(6, 'Alex', 'Несовместимые моды', '1.21.1', 'fabric 0.16.9', 'Техно'),
+    row(7, 'Herobrine', 'Ошибка в мире', '1.20.1', 'vanilla', 'Мир'),
+  ]
+}
 const demoStaff = () => demoRole() === 'owner' || demoRole() === 'admin'
+/** Демо: ник активного аккаунта строчными — автор черновиков админа */
+const demoMe = () => (accounts.find((a) => a.active)?.username ?? '').toLowerCase()
 const demoModelList = () => ({ items: demoStaff() ? demoModels : demoModels.filter((m) => m.author === 'blockmaster') })
 let demoWorn: string[] = []
 /** Демо: сняты с продажи (как на сервере — шлем викинга) */
@@ -835,6 +969,31 @@ const demoClosed = new Set<string>()
 // Демо праздника: по умолчанию «включено сейчас» с подарком, чтобы было видно оформление
 let demoHolidayConfig: { mode: 'auto' | 'on' | 'off'; gift: string | null } = { mode: 'on', gift: 'santa_hat' }
 let demoGiftTaken = false
+
+// «Пригласи друга» в демо
+let demoRefConfig: { friend: string | null; three: string | null } = { friend: 'fox_ears', three: 'crown' }
+let demoRefInviter: string | null = null
+const DEMO_REF_NAMES: Record<string, string> = { fox_ears: 'Лисьи ушки', crown: 'Корона', santa_hat: 'Шапка Санты' }
+function demoReferral() {
+  const named = (id: string | null) => (id ? { id, name: DEMO_REF_NAMES[id] ?? id } : null)
+  const day = 86_400_000
+  return {
+    enabled: !!demoRefConfig.friend,
+    code: demoRefConfig.friend ? 'K7M2QX' : null,
+    rewards: { friend: named(demoRefConfig.friend), three: named(demoRefConfig.three) },
+    forThree: 3,
+    maxInvited: 20,
+    invited: [
+      { nick: 'Steve_1', at: Date.now() - 5 * day, done: Date.now() - 4 * day, blocked: false },
+      { nick: 'Kotik', at: Date.now() - day, done: null, blocked: false },
+    ],
+    done: 1,
+    inviter: demoRefInviter,
+    mine: demoRefInviter ? 'waiting' : null,
+    canEnter: !demoRefInviter,
+    enterUntil: Date.now() + 5 * day,
+  }
+}
 function demoHoliday() {
   if (demoHolidayConfig.mode === 'off') return null
   const now = Date.now()
@@ -850,6 +1009,10 @@ function demoHoliday() {
 }
 
 function demoAdmin(action: string, body: Record<string, unknown>): unknown {
+  if (action === 'referral' || action === 'referral/set') {
+    if (action === 'referral/set') demoRefConfig = { friend: (body.friend as string) || null, three: (body.three as string) || null }
+    return { config: demoRefConfig, stats: { entered: 14, rewarded: 9, blocked: 2 } }
+  }
   if (action === 'holiday' || action === 'holiday/set') {
     if (action === 'holiday/set') demoHolidayConfig = { ...demoHolidayConfig, ...(body as object) }
     return { config: demoHolidayConfig, active: demoHoliday() }
@@ -961,10 +1124,13 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
       return demoModelList()
     case 'models/save': {
       const prev = demoModels.find((m) => m.id === body.id)
-      const m: DemoModel = { id: String(body.id), name: String(body.name || prev?.name || body.id), slot: String(body.slot), price: Number(body.price), meshes: [], rev: (prev?.rev ?? 0) + 1, by: 'Hytpotchi', at: Date.now(), ...(!demoStaff() && { status: 'draft' as const, author: 'blockmaster' }) }
+      const m: DemoModel = { id: String(body.id), name: String(body.name || prev?.name || body.id), slot: String(body.slot), price: Number(body.price), meshes: [], rev: (prev?.rev ?? 0) + 1, by: 'Hytpotchi', at: Date.now(), ...(prev?.status ? { status: prev.status, author: prev.author } : !demoStaff() ? { status: 'draft' as const, author: 'blockmaster' } : body.draft === true ? { status: 'draft' as const, author: demoMe() } : {}) }
       demoModels = [...demoModels.filter((x) => x.id !== m.id), m]
       return demoModelList()
     }
+    case 'models/publish':
+      demoModels = demoModels.map((m) => (m.id === body.id ? { ...m, status: undefined, note: undefined } : m))
+      return demoModelList()
     case 'models/delete':
       demoModels = demoModels.filter((m) => m.id !== body.id)
       return demoModelList()
@@ -1025,13 +1191,28 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
           ],
         },
       }
-    case 'crashes':
-      if (body.id) return { crash: { id: 'demo1', cause: 'Не хватило памяти', log: 'java.lang.OutOfMemoryError: Java heap space (демо-лог)' } }
+    case 'crashes': {
+      if (body.id) return { crash: { id: String(body.id), cause: 'Не хватило памяти', log: 'java.lang.OutOfMemoryError: Java heap space (демо-лог)' } }
+      const crashes = demoCrashes()
+      if (body.groups !== true) return { crashes }
+      // Как groupCrashes на сервере: одинаковая причина вместе, частые первыми
+      const map = new Map<string, typeof crashes>()
+      for (const c of crashes) map.set(c.cause, [...(map.get(c.cause) ?? []), c])
       return {
-        crashes: [
-          { id: 'demo1', at: Date.now() - 600_000, nick: 'Steve', launcher: '1.6.0', instance: 'Выживание', game: '1.20.1', loader: 'fabric 0.16.9', os: 'windows x86_64', cause: 'Не хватило памяти', exitCode: 1, comment: '' },
-        ],
+        groups: [...map.values()]
+          .map((list) => ({
+            cause: list[0].cause,
+            count: list.length,
+            players: new Set(list.filter((c) => c.nick).map((c) => c.nick)).size,
+            anon: list.filter((c) => !c.nick).length,
+            first: list[list.length - 1].at,
+            last: list[0].at,
+            games: [...new Set(list.map((c) => `${c.game} ${c.loader}`))],
+            items: list.slice(0, 10),
+          }))
+          .sort((a, b) => b.count - a.count || b.last - a.last),
       }
+    }
     case 'admins': {
       const key = body.role === 'support' ? 'support' : body.role === 'modeler' ? 'modelers' : 'admins'
       if (typeof body.add === 'string' && body.add) demoTeam[key] = [...demoTeam[key], body.add.toLowerCase()]

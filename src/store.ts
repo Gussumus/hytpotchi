@@ -7,6 +7,7 @@ import type {
   FriendsState,
   Instance,
   LaunchProgress,
+  NoticeKind,
   PackProgress,
   SystemInfo,
   VersionsList,
@@ -20,6 +21,7 @@ import {
   type CustomBackground,
 } from './lib/appearance'
 import { festive, themeOf, type HolidayInfo } from './lib/holiday'
+import { referralHello, referralPlayed } from './lib/referral'
 
 export type Screen = 'home' | 'instance' | 'content' | 'friends' | 'skins' | 'cosmetics' | 'accounts' | 'settings' | 'admin'
 
@@ -63,13 +65,25 @@ export interface Prefs {
   holiday: boolean
   /** В праздник — зимний фон вместо своего (игрок выбрал свой фон — выключается само) */
   holidayBg: boolean
+  /** Уведомления Windows, когда лаунчер свёрнут или в трее (ROADMAP 32) */
+  notifyDesktop: boolean
+  /** Какие события присылать уведомлением Windows (в колокольчике видны все) */
+  notify: Record<NoticeKind, boolean>
 }
 
-const DEFAULT_PREFS: Prefs = { hideOnLaunch: false, discord: true, holiday: true, holidayBg: true }
+const DEFAULT_PREFS: Prefs = {
+  hideOnLaunch: false,
+  discord: true,
+  holiday: true,
+  holidayBg: true,
+  notifyDesktop: true,
+  notify: { gift: true, support: true, friend_request: true, friend_accept: true, announce: true, invite: true, playing: true },
+}
 
 function loadPrefs(): Prefs {
   try {
-    return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem('hyt.prefs') ?? '{}') }
+    const saved = JSON.parse(localStorage.getItem('hyt.prefs') ?? '{}') as Partial<Prefs>
+    return { ...DEFAULT_PREFS, ...saved, notify: { ...DEFAULT_PREFS.notify, ...saved.notify } }
   } catch {
     return DEFAULT_PREFS
   }
@@ -482,6 +496,7 @@ export const useStore = create<State>((set, get) => ({
     void get().checkAdmin()
     void get().loadAnnouncement()
     void get().loadHoliday()
+    void referralHello(get().accounts.find((a) => a.active))
     // Объявление — раз в 5 минут, праздник — раз в 30; новые сообщения админам — раз в минуту
     setInterval(() => void get().loadAnnouncement(), 5 * 60_000)
     setInterval(() => void get().loadHoliday(), 30 * 60_000)
@@ -560,6 +575,10 @@ export const useStore = create<State>((set, get) => ({
       await api.instanceLaunch(id, server)
       if (get().prefs.hideOnLaunch) showWindow(false)
       await get().refreshInstances()
+      // «Пригласи друга»: первый запуск игры — награда за приглашение
+      void referralPlayed(get().accounts.find((a) => a.active)).then(
+        (got) => got && get().toast('success', '🎁 Награда за приглашение — уже в «Косметике»', { label: 'Надеть', run: () => get().setScreen('cosmetics') }),
+      )
     } catch (e) {
       const message = (e as Error).message
       set((s) => ({

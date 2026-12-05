@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use futures::StreamExt;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::engine::core::http::{HttpClient, VerifiedDownload};
 use crate::engine::core::paths::{cache_dir, instance_game_dir};
@@ -165,33 +165,89 @@ pub async fn install_mrpack(
 }
 
 /// Скачать последнюю версию модпака с Modrinth
-pub async fn download_from_modrinth(http: &HttpClient, project_id: &str) -> Result<(PathBuf, String)> {
-    #[derive(Deserialize)]
-    struct Version {
-        files: Vec<VFile>,
+#[derive(Deserialize)]
+struct MrVersion {
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    version_number: String,
+    #[serde(default)]
+    game_versions: Vec<String>,
+    #[serde(default)]
+    loaders: Vec<String>,
+    #[serde(default)]
+    version_type: String,
+    #[serde(default)]
+    date_published: String,
+    files: Vec<VFile>,
+}
+#[derive(Deserialize)]
+struct VFile {
+    url: String,
+    filename: String,
+    primary: bool,
+    size: u64,
+    hashes: HashMap<String, String>,
+}
+
+impl MrVersion {
+    fn mrpack(&self) -> Option<&VFile> {
+        self.files
+            .iter()
+            .find(|f| f.primary && f.filename.ends_with(".mrpack"))
+            .or_else(|| self.files.iter().find(|f| f.filename.ends_with(".mrpack")))
     }
-    #[derive(Deserialize)]
-    struct VFile {
-        url: String,
-        filename: String,
-        primary: bool,
-        size: u64,
-        hashes: HashMap<String, String>,
-    }
+}
+
+const API: &str = "https://api.modrinth.com/v2";
+
+/// Версия модпака для выбора: под какие версии игры и загрузчик
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackVersion {
+    pub id: String,
+    pub name: String,
+    pub number: String,
+    pub game_versions: Vec<String>,
+    pub loaders: Vec<String>,
+    pub version_type: String,
+    pub date: String,
+}
+
+/// Все версии модпака с файлом .mrpack, новые первыми (так их отдаёт Modrinth)
+pub async fn pack_versions(http: &HttpClient, project_id: &str) -> Result<Vec<PackVersion>> {
+    let id = urlencoding::encode(project_id);
+    let versions: Vec<MrVersion> = http.get_json(&format!("{API}/project/{id}/version")).await?;
+    Ok(versions
+        .into_iter()
+        .filter(|v| v.mrpack().is_some())
+        .map(|v| PackVersion {
+            id: v.id,
+            name: v.name,
+            number: v.version_number,
+            game_versions: v.game_versions,
+            loaders: v.loaders,
+            version_type: v.version_type,
+            date: v.date_published,
+        })
+        .collect())
+}
+
+/// Скачать .mrpack: выбранную версию модпака или самую новую
+pub async fn download_from_modrinth(http: &HttpClient, project_id: &str, version_id: Option<&str>) -> Result<(PathBuf, String)> {
     #[derive(Deserialize)]
     struct Project {
         title: String,
     }
 
-    let api = "https://api.modrinth.com/v2";
     let id = urlencoding::encode(project_id);
-    let project: Project = http.get_json(&format!("{api}/project/{id}")).await?;
-    let versions: Vec<Version> = http.get_json(&format!("{api}/project/{id}/version")).await?;
-    let file = versions
-        .iter()
-        .flat_map(|v| v.files.iter())
-        .find(|f| f.primary && f.filename.ends_with(".mrpack"))
-        .context("У модпака нет файла .mrpack")?;
+    let project: Project = http.get_json(&format!("{API}/project/{id}")).await?;
+    let versions: Vec<MrVersion> = match version_id {
+        Some(v) => vec![http.get_json(&format!("{API}/version/{}", urlencoding::encode(v))).await?],
+        None => http.get_json(&format!("{API}/project/{id}/version")).await?,
+    };
+    let file = versions.iter().find_map(|v| v.mrpack()).context("У модпака нет файла .mrpack")?;
 
     let dest = cache_dir()?.join("modpacks").join(format!("{}.mrpack", uuid::Uuid::new_v4()));
     let mut expected = VerifiedDownload::new().with_size(file.size);

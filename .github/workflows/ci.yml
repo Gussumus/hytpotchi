@@ -35,6 +35,8 @@ jobs:
         run: |
           node --experimental-strip-types server/skins/test/worker.test.mjs
           node --experimental-strip-types server/skins/test/hub.test.mjs
+          node --experimental-strip-types server/skins/test/inbox.test.mjs
+          node --experimental-strip-types server/skins/test/referral.test.mjs
           node --experimental-strip-types server/skins/test/tunnel.test.mjs
           node --experimental-strip-types server/skins/test/yggdrasil.test.mjs
           node --experimental-strip-types server/skins/test/cosmetics.test.mjs

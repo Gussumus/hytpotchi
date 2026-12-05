@@ -253,6 +253,39 @@ async fn license_proof(http: &HttpClient, mc: &McLicense<'_>) -> Result<Option<(
     }
 }
 
+/// Админка «Аккаунт его — привязать лицензию»: есть ли лицензия с ником `nick`. Спрашивает релей
+/// (Mojang не отвечает серверу на Cloudflare), тот подписывает ответ — сервер проверит подпись.
+/// Some(подтверждение) — лицензия есть; Some(null) — такой лицензии нет; None — релей не настроен.
+pub async fn license_by_name(http: &HttpClient, nick: &str) -> Result<Option<Value>> {
+    let server = server()?;
+    let info = http
+        .oneshot
+        .get(format!("{server}/api/mojang-check"))
+        .timeout(GET_TIMEOUT)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    let Some(relay) = info["url"].as_str() else { return Ok(None) };
+    let answer = http
+        .oneshot
+        .post(format!("{relay}/name"))
+        .json(&json!({ "nick": nick }))
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await?
+        .json::<Value>()
+        .await?;
+    if let Some(proof) = answer.get("proof") {
+        return Ok(Some(proof.clone()));
+    }
+    if answer.get("profile").is_some_and(Value::is_null) {
+        return Ok(Some(Value::Null));
+    }
+    bail!("Релей не ответил: {answer}")
+}
+
 /// Вход лицензией: сервер проверяет лицензию и отдаёт аккаунт Hytpotchi
 /// (свой по UUID лицензии или новый с ником из игры). Ник занят чужим — ошибка с подсказкой.
 pub async fn microsoft_login(http: &HttpClient, mc: &McLicense<'_>) -> Result<MicrosoftReply> {

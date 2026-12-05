@@ -5,6 +5,7 @@ import { ACCENTS, formatCount, formatSize, loaderName, timeAgo } from '../lib/fo
 import type { Instance, LocalContent, ProjectType, SearchHit } from '../lib/types'
 import { IconCheck, IconDownload, IconHeart, IconPackage, IconSearch, IconTrash } from '../components/Icons'
 import { VersionPicker } from '../components/VersionPicker'
+import { PackVersionPicker } from '../components/PackVersionPicker'
 
 const TYPES: { id: ProjectType; label: string }[] = [
   { id: 'modpack', label: 'Модпаки' },
@@ -57,6 +58,11 @@ function Browse({
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const [installing, setInstalling] = useState<Record<string, boolean>>({})
+  /** Модпак, для которого открыт выбор версии */
+  const [choosing, setChoosing] = useState<SearchHit | null>(null)
+  /** Фильтр модпаков по версии игры ('' — любая) */
+  const [packGame, setPackGame] = useState('')
+  const [games, setGames] = useState<string[]>([])
   const q = useDebounced(query, 300)
   const isPack = type === 'modpack'
 
@@ -67,7 +73,7 @@ function Browse({
         const res = await api.search({
           query: q,
           projectType: type,
-          gameVersion: isPack ? undefined : inst?.gameVersion,
+          gameVersion: isPack ? packGame || undefined : inst?.gameVersion,
           loader: type === 'mod' ? (inst?.loader ?? undefined) : undefined,
           sort,
           offset,
@@ -81,20 +87,33 @@ function Browse({
         setLoading(false)
       }
     },
-    [q, type, sort, isPack, inst?.gameVersion, inst?.loader, toast],
+    [q, type, sort, isPack, packGame, inst?.gameVersion, inst?.loader, toast],
   )
+
+  // Версии игры для фильтра модпаков: только релизы, от 1.12
+  useEffect(() => {
+    if (!isPack) return
+    api
+      .versionList()
+      .then((l) =>
+        setGames(l.versions.filter((v) => v.type === 'release' && !/^1\.([0-9]|1[01])(\.|$)/.test(v.id)).map((v) => v.id)),
+      )
+      .catch(() => setGames([]))
+  }, [isPack])
 
   useEffect(() => {
     search(0)
   }, [search])
 
-  async function install(hit: SearchHit) {
+  async function install(hit: SearchHit, versionId?: string) {
+    if (isPack && !versionId) return setChoosing(hit)
+    setChoosing(null)
     setInstalling((s) => ({ ...s, [hit.project_id]: true }))
     try {
       if (isPack) {
         setPack({ label: `Готовим «${hit.title}»`, done: 0, total: 1 })
         const accent = ACCENTS[Math.floor(Math.random() * ACCENTS.length)]
-        const created = await api.modpackInstall(hit.project_id, accent, system?.recommendedMemoryMb ?? 6144)
+        const created = await api.modpackInstall(hit.project_id, accent, system?.recommendedMemoryMb ?? 6144, versionId)
         await refresh()
         toast('success', `Модпак «${created.name}» установлен — можно играть`)
         openInstance(created.id, 'mods')
@@ -125,6 +144,16 @@ function Browse({
             placeholder={isPack ? 'Поиск модпаков на Modrinth' : `Поиск на Modrinth для ${inst?.gameVersion ?? ''}`}
           />
         </div>
+        {isPack && (
+          <select value={packGame} onChange={(e) => setPackGame(e.target.value)} aria-label="Версия игры">
+            <option value="">Любая версия</option>
+            {games.map((g) => (
+              <option key={g} value={g}>
+                {g}
+              </option>
+            ))}
+          </select>
+        )}
         <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Сортировка">
           {SORTS.map(([id, label]) => (
             <option key={id} value={id}>
@@ -143,8 +172,16 @@ function Browse({
       {isPack && (
         <div className="info-box">
           <strong>Модпак ставится как новая сборка</strong>
-          <span>Лаунчер сам скачает версию игры, загрузчик, все моды и подходящую Java.</span>
+          <span>Перед установкой можно выбрать версию игры и версию модпака. Лаунчер сам скачает игру, загрузчик, все моды и подходящую Java.</span>
         </div>
+      )}
+      {choosing && (
+        <PackVersionPicker
+          hit={choosing}
+          preferGame={packGame || undefined}
+          onClose={() => setChoosing(null)}
+          onPick={(id) => install(choosing, id)}
+        />
       )}
 
       <div className="project-list">

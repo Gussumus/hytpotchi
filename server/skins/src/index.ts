@@ -9,7 +9,7 @@
  *   DELETE /api/skins/{ник}
  *
  * Аккаунты и друзья — Durable Object FriendsHub (см. hub.ts):
- *   POST /api/account/*, POST /api/friends/*
+ *   POST /api/account/*, POST /api/friends/*, POST /api/referral/* («Пригласи друга», referral.ts)
  * Плащ (тот же владелец ника): PUT/DELETE /api/capes/{ник}   (PNG 64×32, 128×64, 256×128 или 512×256)
  * Косметика (мод Hytpotchi Cosmetics): GET /api/cosmetics/catalog, GET|PUT /api/cosmetics/{ник} (см. cosmetics.ts)
  * Магазин (см. shop.ts): POST /api/shop/buy (лаунчер), POST /api/shop/order (сайт, по нику), вебхук /api/shop/lava
@@ -40,6 +40,7 @@ import {
   monitorState,
   saveAliases,
   saveMonitorState,
+  shopNotify,
 } from './admin-routes.ts'
 import { seasonKey, THEMES } from './holiday.ts'
 import { serveDownload } from './backup.ts'
@@ -48,7 +49,21 @@ import { achievements } from './achievements.ts'
 import { beatAllowed, cronCheck, onBeat, telegramDiag } from './monitor.ts'
 import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
-import { ShopError, createPayment, handleNotification, owned, paymentRecord, paymentsOf, returnPage, setOwned, settle, settlePending, shopEnabled } from './shop.ts'
+import {
+  ShopError,
+  clearNewGifts,
+  createPayment,
+  handleNotification,
+  newGifts,
+  owned,
+  paymentRecord,
+  paymentsOf,
+  returnPage,
+  setOwned,
+  settle,
+  settlePending,
+  shopEnabled,
+} from './shop.ts'
 
 interface DONamespace {
   idFromName(name: string): unknown
@@ -241,7 +256,7 @@ export default {
     }
     // Счета, по которым не дошёл вебхук LAVA, — выдать оплаченное (ошибка не мешает проверке VPS)
     try {
-      const r = await settlePending(env)
+      const r = await settlePending(env, shopNotify(env))
       if (r.checked) console.log('Перепроверка счетов', JSON.stringify(r))
     } catch (e) {
       console.error('Перепроверка счетов', e)
@@ -331,6 +346,30 @@ async function route(request: Request, env: Env): Promise<Response> {
         }
       }
       return res
+    }
+
+    // «Пригласи друга» (referral.ts): хаб решает, кому положена награда, предметы выдаём здесь (KV own:<ник>)
+    if (path.startsWith('/api/referral/')) {
+      if (!env.FRIENDS) return error('Аккаунты на этом сервере не включены', 501)
+      const res = await hubOf(env).fetch(request)
+      if (!res.ok) return res
+      const body = (await res.json()) as Record<string, unknown> & { grants?: { nick: string; items: string[] }[] }
+      for (const g of body.grants ?? []) {
+        const list = await owned(env, g.nick)
+        const add = g.items.filter((id) => !list.includes(id))
+        if (add.length) await setOwned(env, g.nick, [...list, ...add])
+      }
+      delete body.grants
+      // Названия наград — для «Аккаунтов»
+      const rewards = body.rewards as Record<string, string | null> | undefined
+      if (rewards) {
+        const named = (id: string | null) => {
+          const c = id ? CATALOG.find((x) => x.id === id) : undefined
+          return c ? { id: c.id, name: c.name } : null
+        }
+        body.rewards = { friend: named(rewards.friend), three: named(rewards.three) }
+      }
+      return json(body)
     }
 
     if (path === '/yggdrasil' || path.startsWith('/yggdrasil/')) {
@@ -491,16 +530,34 @@ async function route(request: Request, env: Env): Promise<Response> {
       return r ? json(r, 200, 'public, max-age=60') : error('Такого игрока нет в Hytpotchi', 404)
     }
 
-    // Кабинет на сайте: мои покупки (что, когда, за сколько, статус) — новые первыми
+    // Мои покупки (кабинет на сайте и «Косметика» в лаунчере): что, когда, за сколько, статус — новые первыми.
+    // Подарки: to — кому я подарил, from — кто подарил мне (gift — кому достался предмет)
     if (path === '/api/shop/mine' && request.method === 'GET') {
       const nick = await tokenNick(request, env)
       if (!nick) return error('Войдите в аккаунт Hytpotchi', 401)
       const payments = []
       for (const id of (await paymentsOf(env, nick)).slice(0, 50)) {
         const p = await paymentRecord(env, id)
-        if (p) payments.push({ id, item: p.item, items: p.items ?? [p.item], sum: p.sum, status: p.status, created: p.created })
+        if (!p) continue
+        const row: Record<string, unknown> = { id, item: p.item, items: p.items ?? [p.item], sum: p.sum, status: p.status, created: p.created }
+        if (p.to) {
+          if (p.nick === nick.toLowerCase()) Object.assign(row, { to: p.toName ?? p.to, gift: p.gift ?? null })
+          else row.from = p.fromName ?? p.nick
+        }
+        payments.push(row)
       }
       return json({ nick, payments })
+    }
+
+    // Новые подарки — лаунчер показывает «X подарил вам …» и отмечает, что показал
+    if (path === '/api/shop/gifts' && (request.method === 'GET' || request.method === 'POST')) {
+      const nick = await tokenNick(request, env)
+      if (!nick) return error('Войдите в аккаунт Hytpotchi', 401)
+      if (request.method === 'POST') {
+        await clearNewGifts(env, nick)
+        return json({ ok: true })
+      }
+      return json({ gifts: await newGifts(env, nick) })
     }
 
     const cosMatch = /^\/api\/cosmetics\/([^/]+)$/.exec(path)
@@ -563,15 +620,25 @@ async function route(request: Request, env: Env): Promise<Response> {
 
     // Магазин косметики (см. shop.ts)
     if (path === '/api/shop/buy' && request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as { nick?: unknown; item?: unknown }
+      const body = (await request.json().catch(() => ({}))) as { nick?: unknown; item?: unknown; to?: unknown }
       const nick = typeof body.nick === 'string' ? body.nick : ''
       const item = typeof body.item === 'string' ? body.item : ''
       if (!NAME_RE.test(nick)) return error('bad name', 400)
       if ((await nickAccess(request, env, nick)) !== 'owner') {
         return error('Покупать может только владелец ника — войдите в аккаунт Hytpotchi', 403)
       }
+      // Подарок (ROADMAP 15): любому зарегистрированному нику, кроме заблокированных
+      let to: string | undefined
+      if (body.to !== undefined && body.to !== null && body.to !== '') {
+        const raw = typeof body.to === 'string' ? body.to.trim() : ''
+        if (!NAME_RE.test(raw)) return error('Ник получателя — от 3 до 16 латинских букв, цифр или _', 400)
+        // Ник лицензии, привязанной к аккаунту с другим ником, — дарим этому аккаунту
+        to = await cosmeticsNick(env, raw)
+        if ((await nickAccess(new Request(url), env, to)) === 'free') return error(`Игрока ${raw} нет в Hytpotchi — проверьте ник`, 404)
+        if (await nickBanned(env, to)) return error(`Аккаунт ${raw} заблокирован — подарить нельзя`, 403)
+      }
       try {
-        return json(await createPayment(env, nick, item, url.origin, await currentSales(env)))
+        return json(await createPayment(env, nick, item, url.origin, await currentSales(env), to))
       } catch (e) {
         if (e instanceof ShopError) return error(e.message, e.status)
         throw e
@@ -601,14 +668,15 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (!record) return error('Платёж не найден', 404)
       if ((await nickAccess(request, env, record.nick)) !== 'owner') return error('Это не ваш платёж', 403)
       try {
-        const status = await settle(env, payMatch[1])
-        return json({ status, item: record.item, owned: await owned(env, record.nick) })
+        const status = await settle(env, payMatch[1], shopNotify(env))
+        const fresh = await paymentRecord(env, payMatch[1])
+        return json({ status, item: record.item, owned: await owned(env, record.nick), to: record.toName ?? record.to ?? null, gift: fresh?.gift ?? null })
       } catch (e) {
         if (e instanceof ShopError) return error(e.message, e.status)
         throw e
       }
     }
-    if (path === '/api/shop/lava' && request.method === 'POST') return handleNotification(env, request)
+    if (path === '/api/shop/lava' && request.method === 'POST') return handleNotification(env, request, shopNotify(env))
     if (path === '/shop/return' && request.method === 'GET') return returnPage(url.searchParams.has('fail'))
 
     // Плащ — только владелец аккаунта с этим ником

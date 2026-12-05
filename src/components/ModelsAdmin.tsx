@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useStore } from '../store'
+import { activeAccount, useStore } from '../store'
 import { api } from '../lib/ipc'
 import type { CosmeticDef, CosmeticMeshPart } from '../lib/types'
 import { buildCosmetic, DEFAULT_SETTINGS, loadModel, naturalScale, type ImportResult, type ImportSettings, type LoadedModel } from '../lib/meshImport'
@@ -146,6 +146,12 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
   // Админ: решение по модели на рассмотрении
   const [review, setReview] = useState<{ id: string; mode: 'approve' | 'reject'; name: string; price: number; note: string } | null>(null)
   const checkAdmin = useStore((s) => s.checkAdmin)
+  // Админ: новую модель можно сохранить черновиком (ROADMAP 5) — в магазине её нет, пока не опубликует
+  const [asDraft, setAsDraft] = useState(false)
+  const account = useStore(activeAccount)
+  // Ник, под которым сервер записывает автора черновика (строчными)
+  const me = (account?.kind === 'microsoft' ? account.hytpotchi : account?.username)?.toLowerCase() ?? ''
+  const ownDraft = (m: StoredModel) => !!m.status && !!me && m.author === me
 
   async function loadList() {
     setListBusy(true)
@@ -164,7 +170,8 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
   useEffect(() => {
     void loadList()
     void loadCatalog()
-    if (!staff) api.cosmeticsGet(accountId).then((c) => setWorn(c.items)).catch(() => {})
+    // Что надето — чтобы показать «Снять» у своих черновиков (у модельера и у админа)
+    api.cosmeticsGet(accountId).then((c) => setWorn(c.items)).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps -- один раз при открытии
   }, [accountId])
 
@@ -200,6 +207,7 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
 
   function startNew() {
     setDraft({ id: '', name: '', slot: 'head', spot: 'auto', price: 0, settings: { ...DEFAULT_SETTINGS, ...PRESETS[0].set }, existing: null })
+    setAsDraft(false)
     setModel(null)
     setResult(null)
     setBuildError(null)
@@ -295,14 +303,19 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
         slot: draft.slot,
         ...(draft.spot !== 'auto' && { spot: draft.spot }),
         price: Math.max(0, Math.round(draft.price) || 0),
+        ...(staff && asDraft && !draft.existing && { draft: true }),
         ...payload,
       }
       setItems((await api.adminCall<{ items: StoredModel[] }>(accountId, 'models/save', body)).items)
       toast(
         'success',
-        staff && !draft.existing?.status
+        staff && !draft.existing?.status && !(asDraft && !draft.existing)
           ? 'Модель сохранена. Лаунчер и игра подхватят её в течение минуты'
-          : 'Черновик сохранён. В магазине его нет — проверьте в игре и отправьте на рассмотрение',
+          : staff && (draft.existing ? ownDraft(draft.existing) : asDraft)
+            ? 'Черновик сохранён. В магазине его нет — наденьте его и проверьте в игре, потом нажмите «Опубликовать»'
+            : staff
+              ? 'Черновик модельера сохранён'
+              : 'Черновик сохранён. В магазине его нет — проверьте в игре и отправьте на рассмотрение',
       )
       setDraft(null)
       setModel(null)
@@ -477,6 +490,12 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
             </select>
           </label>
           {base && staff && <div className="muted small admin-form-wide">Это встроенный предмет «{base.name}»: модель заменит прежнюю, старые версии игры покажут его кубами, как раньше.</div>}
+          {staff && !draft.existing && !base && (
+            <label className="models-node admin-form-wide">
+              <input type="checkbox" checked={asDraft} onChange={(e) => setAsDraft(e.target.checked)} />
+              Сохранить черновиком — в магазине не появится, пока не нажмёте «Опубликовать». Можно надеть и проверить в игре
+            </label>
+          )}
 
           {draft.existing && !model ? (
             <div className="muted small admin-form-wide">Сохраним с новыми названием, ценой и местом. Чтобы поменять саму модель или её посадку — выберите файл заново.</div>
@@ -663,7 +682,12 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
                       <IconSend size={14} /> На рассмотрение
                     </button>
                   )}
-                  {!staff && m.status && (
+                  {staff && ownDraft(m) && (
+                    <button className="btn primary sm" disabled={saving || !!draft} onClick={() => void act('models/publish', { id: m.id }, `«${m.name}» опубликован — в магазине в течение минуты`)}>
+                      <IconSend size={14} /> Опубликовать
+                    </button>
+                  )}
+                  {(staff ? ownDraft(m) : !!m.status) && (
                     <button className="btn ghost sm" disabled={saving} onClick={() => void wear(m, !worn.includes(m.id))}>
                       <IconShirt size={14} /> {worn.includes(m.id) ? 'Снять' : 'Надеть в игре'}
                     </button>

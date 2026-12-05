@@ -215,6 +215,15 @@ assert.equal(r.body.crashes[0].log, undefined, 'в списке без лого�
 r = await call('POST', '/api/admin/crashes', { token: helper, body: { id: crashId } })
 assert.equal(r.body.crash.log.length, 60_000)
 assert.equal((await call('POST', '/api/admin/crashes', { token: player, body: {} })).status, 403)
+// Группы по причине (ROADMAP 3): частые первыми, игроки по нику, без аккаунта — отдельно
+r = await call('POST', '/api/admin/crashes', { token: helper, body: { groups: true } })
+assert.deepEqual(
+  r.body.groups.map((g) => [g.cause, g.count, g.players, g.anon]),
+  [['Спам', 7, 0, 7], ['Не хватает памяти', 2, 1, 1], ['Конфликт модов', 1, 0, 1]],
+  JSON.stringify(r.body.groups.map((g) => g.cause)),
+)
+assert.deepEqual(r.body.groups[1].games, ['1.21.1', '1.20.1'], 'версии игры — новые первыми при равенстве')
+assert.equal(r.body.groups[1].items[0].log, undefined, 'в группах без логов')
 
 // Путь входа к другу: только вошедшим, неизвестный путь не считается
 assert.equal((await call('POST', '/api/stats/join', { body: { path: 'relay' } })).status, 401)
@@ -379,6 +388,7 @@ assert.equal(await status(supp, 'support'), 200)
 assert.equal(await status(supp, 'support/reply', { userId, text: 'Сейчас посмотрим' }), 200)
 assert.equal(await status(supp, 'player', { nick: 'Player' }), 200)
 assert.equal(await status(supp, 'crashes', { id: crashId }), 200)
+assert.equal(await status(supp, 'crashes', { groups: true }), 403, 'поддержке — только отчёт по номеру')
 for (const op of ['crashes', 'stats', 'sales', 'sales/save', 'models', 'announce', 'admins', 'player/rename', 'player/link-microsoft', 'payment/recheck', 'models/approve']) {
   assert.equal(await status(supp, op, { nick: 'Player', to: 'Player9' }), 403, `поддержке нельзя ${op}`)
 }
@@ -511,6 +521,29 @@ await call('POST', '/api/admin/admins', { token: helper, body: { remove: 'supp2'
 assert.equal((await call('POST', '/api/admin/me', { token: supp, body: {} })).status, 403)
 await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'maker_orb' } })
 await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'second_orb' } })
+
+// Черновик админа (ROADMAP 5): в магазине нет, примерить может сам, «Опубликовать» — без рассмотрения
+r = await call('POST', '/api/admin/models/save', { token: boss, body: { ...orb({ id: 'boss_draft', price: 49 }), draft: true } })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+assert.equal(r.body.items.find((m) => m.id === 'boss_draft').status, 'draft')
+assert.equal((await catalogItem('boss_draft'))?.draft ?? true, true, 'в магазине черновика нет')
+assert.deepEqual((await call('POST', '/api/admin/models/wear', { token: boss, body: { id: 'boss_draft' } })).body.items.includes('boss_draft'), true, 'примерить можно')
+assert.equal(await status(maker, 'models/publish', { id: 'boss_draft' }), 403, 'модельер не публикует')
+// Поправил — остаётся черновиком
+await call('POST', '/api/admin/models/save', { token: boss, body: orb({ id: 'boss_draft', price: 59 }) })
+assert.equal((await call('POST', '/api/admin/models', { token: boss, body: {} })).body.items.find((m) => m.id === 'boss_draft').status, 'draft')
+r = await call('POST', '/api/admin/models/publish', { token: boss, body: { id: 'boss_draft' } })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+assert.equal(r.body.items.find((m) => m.id === 'boss_draft').status, undefined)
+const published = await catalogItem('boss_draft')
+assert.ok(published && !published.draft && published.price === 59, 'опубликовано — в магазине')
+assert.equal(await status(boss, 'models/publish', { id: 'boss_draft' }), 400, 'уже в магазине')
+assert.equal(await status(boss, 'models/save', { ...orb({ id: 'boss_draft' }), draft: true }), 400, 'опубликованное черновиком не сделать')
+// Чужой черновик модельера — только через рассмотрение
+await call('POST', '/api/admin/models/save', { token: maker, body: orb({ id: 'maker_draft' }) })
+assert.equal(await status(boss, 'models/publish', { id: 'maker_draft' }), 400)
+await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'maker_draft' } })
+await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'boss_draft' } })
 
 // ---------- Снять с продажи и убрать полностью (ROADMAP 38) ----------
 {

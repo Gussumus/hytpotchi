@@ -55,6 +55,8 @@ pub struct LaunchContext<'a> {
     pub account: &'a GameAccount,
     /// Сразу зайти на сервер "host[:port]"
     pub server: Option<&'a str>,
+    /// Свой jar клиента вместо обычного (копия с заставкой Hytpotchi, см. `splash.rs`)
+    pub client_jar: Option<PathBuf>,
 }
 
 /// Поддерживает ли версия Quick Play (1.20+): в манифесте есть аргумент quickPlayMultiplayer
@@ -120,7 +122,10 @@ pub fn plan_launch(ctx: LaunchContext<'_>) -> Result<LaunchPlan> {
     let assets = assets_dir()?;
     let sep = if cfg!(target_os = "windows") { ";" } else { ":" };
 
-    let client_jar = client_jar_path(m)?;
+    let client_jar = match ctx.client_jar.clone() {
+        Some(p) => p,
+        None => client_jar_path(m)?,
+    };
     let mut classpath: Vec<String> = m
         .classpath_entries()
         .into_iter()

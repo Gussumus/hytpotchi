@@ -237,6 +237,14 @@ impl GameWatcher {
                 s.worlds.remove(&instance_id);
             }
             crate::engine::friends::game_exited(&app, &instance_id);
+            // Общие настройки: игра сохранила options.txt при выходе — запоминаем для остальных сборок
+            if crate::engine::core::settings::load().shared_options {
+                if let Ok(inst) = crate::engine::profiles::store::get(&instance_id) {
+                    if let Err(e) = crate::engine::game::shared_options::capture(&inst) {
+                        log::warn!("Общие настройки не запомнены: {e:#}");
+                    }
+                }
+            }
             log::info!("Игра {instance_id} (pid {pid}) завершилась: {exit_code:?}");
             on_exit(&info);
             let _ = app.emit("game-exit", &info);

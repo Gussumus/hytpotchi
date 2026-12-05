@@ -26,6 +26,23 @@
 `server/skins/src/cosmetics.ts`) и строит их из кубов. Новый предмет добавляется на сервере
 без обновления мода. Что надето у игрока — `/api/cosmetics/<ник>`, выбирается в лаунчере («Скины»).
 
+## Заставка Hytpotchi
+
+Мод заменяет логотип Mojang на экране загрузки игры своим (`Splash.java` в каждой версии): после того
+как игра зарегистрировала текстуру `minecraft:textures/gui/title/mojangstudios.png`, мод регистрирует под
+тем же именем `assets/hytpotchi_cosmetics/textures/splash.png` и включает тёмный фон загрузки
+(настройка игры «Монохромный логотип»; в 1.16.5 её нет — фон остаётся красным). Fabric —
+`ClientLifecycleEvents.CLIENT_STARTED`, Forge — `FMLClientSetupEvent`. Выключить: `-Dhytpotchi.splash=false`
+(лаунчер передаёт его, если в сборке свой мод заставки). Без мода заставку ставит сам лаунчер — копией jar
+клиента с этой же картинкой (`src-tauri/src/engine/game/splash.rs`), так что в ванили она тоже есть.
+
+Игра рисует логотип двумя половинами: верх текстуры — левая половина надписи, низ — правая.
+Картинку рисует `splash/Splash.java` (шрифт Kenney Pixel, CC0):
+
+```bash
+java splash/Splash.java ../../node_modules/three/examples/fonts/ttf/kenpixel.ttf   src/client/resources/assets/hytpotchi_cosmetics/textures/splash.png preview.png
+```
+
 ## Сборка
 
 Нужен JDK 25 (у лаунчера своя Java — только среда выполнения, для сборки не подходит).

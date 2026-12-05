@@ -31,6 +31,14 @@ export interface SupportBlockInfo {
 
 type Status = { adminsOnline: number; thread: SupportThread | null; blocked?: SupportBlockInfo | null }
 
+/** Прошлое обращение игрока (ROADMAP 37) — только чтение */
+interface PastTicket {
+  id: string
+  status: 'resolved' | 'closed'
+  at: number
+  messages: SupportMessage[]
+}
+
 const time = (ms: number) => new Date(ms).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 /** Сообщения переписки (общие для игрока и админки) */
@@ -81,6 +89,9 @@ export function Support() {
   const [text, setText] = useState('')
   const [attach, setAttach] = useState(true)
   const [busy, setBusy] = useState(false)
+  /** «Прошлые обращения»: null — показываем текущую переписку */
+  const [history, setHistory] = useState<PastTicket[] | 'loading' | null>(null)
+  const [openTicket, setOpenTicket] = useState<string | null>(null)
   // Лицензия без аккаунта Hytpotchi тоже может написать (сервер проверит её по токену Minecraft)
   const accountId = account ? account.id : null
 
@@ -100,6 +111,13 @@ export function Support() {
       /* сервер недоступен — покажем позже */
     }
   }, [accountId])
+
+  // Колокольчик: «Ответ поддержки» открывает это окно
+  useEffect(() => {
+    const show = () => setOpen(true)
+    window.addEventListener('hyt-open-support', show)
+    return () => window.removeEventListener('hyt-open-support', show)
+  }, [])
 
   // Открыто — обновляем часто; закрыто — редко (чтобы заметить ответ админа)
   useEffect(() => {
@@ -128,6 +146,23 @@ export function Support() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- thread читаем в момент опроса
   }, [accountId, open, refresh])
 
+  async function toggleHistory() {
+    if (history) {
+      setHistory(null)
+      return
+    }
+    if (!accountId) return
+    setHistory('loading')
+    setOpenTicket(null)
+    try {
+      const r = await api.supportCall<{ tickets: PastTicket[] }>(accountId, 'history')
+      setHistory(r.tickets)
+    } catch (e) {
+      setHistory(null)
+      toast('error', (e as Error).message)
+    }
+  }
+
   async function send() {
     if (!accountId || !text.trim()) return
     setBusy(true)
@@ -155,13 +190,37 @@ export function Support() {
       {open && (
         <div className="support" role="dialog" aria-label="Написать админу">
           <div className="row">
-            <strong>Написать админу</strong>
+            <strong>{history ? 'Прошлые обращения' : 'Написать админу'}</strong>
             <span className="spacer" />
+            {accountId && (
+              <button className="btn ghost sm" onClick={() => void toggleHistory()}>
+                {history ? '← Назад' : 'Прошлые обращения'}
+              </button>
+            )}
             <button className="icon-btn sm" aria-label="Закрыть" onClick={() => setOpen(false)}>
               ×
             </button>
           </div>
-          {!accountId ? (
+          {history ? (
+            history === 'loading' ? (
+              <p className="muted small">Загружаем…</p>
+            ) : history.length === 0 ? (
+              <p className="muted small">Прошлых обращений нет. Здесь появятся решённые и закрытые обращения.</p>
+            ) : (
+              <ul className="support-history">
+                {history.map((t) => (
+                  <li key={t.id}>
+                    <button className="support-past" onClick={() => setOpenTicket(openTicket === t.id ? null : t.id)} aria-expanded={openTicket === t.id}>
+                      <span className={`support-past-status ${t.status}`}>{t.status === 'resolved' ? 'Решено' : 'Закрыто'}</span>
+                      <span className="support-past-text">{t.messages[0]?.text ?? ''}</span>
+                      <span className="muted small">{time(t.at)}</span>
+                    </button>
+                    {openTicket === t.id && <Thread messages={t.messages} mineFrom="player" />}
+                  </li>
+                ))}
+              </ul>
+            )
+          ) : !accountId ? (
             <p className="muted small">Чтобы написать админам, войдите в аккаунт Hytpotchi во вкладке «Аккаунты».</p>
           ) : (
             <>

@@ -39,7 +39,12 @@
  */
 
 import { signRelay } from './relaytoken.ts'
-import { verifyProof } from './mojangproof.ts'
+import { verifyNameProof, verifyProof } from './mojangproof.ts'
+import { Inbox, type NoticeKind } from './inbox.ts'
+import { Referrals, RefError } from './referral.ts'
+
+/** Сколько прошлых обращений показывать игроку */
+const MAX_HISTORY = 20
 import { cleanFingerprints, lookupFingerprints, type CfMatch } from './curseforge.ts'
 import { AdminStore, MAX_MESSAGE, STAFF_LISTS, type JoinPath, type JournalEntry, type StaffList } from './admin.ts'
 import type { HolidayConfig } from './holiday.ts'
@@ -76,6 +81,11 @@ export interface User {
   aliases?: string[]
   /** Блокировка (ROADMAP 8): нельзя войти, токены не работают, купленное остаётся */
   ban?: Ban
+  /** «Пригласи друга» (referral.ts): свой код, кто пригласил, когда получена награда, компьютер уже был */
+  refCode?: string
+  refBy?: string
+  refDone?: number
+  refBlocked?: boolean
 }
 
 export interface Ban {
@@ -135,6 +145,9 @@ export const realMojang: Mojang = {
   async byName(nick) {
     const res = await fetch(`https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(nick)}`)
     if (res.status === 204 || res.status === 404) return null
+    if (res.status === 403 && (res.headers.get('content-type') ?? '').includes('text/html')) {
+      throw new HttpError(502, 'Mojang не отвечает серверу Hytpotchi — обновите лаунчер: он спросит лицензию через релей')
+    }
     if (!res.ok) throw new HttpError(502, 'Сервис Mojang недоступен — попробуйте позже')
     return cleanProfile(await res.json())
   },
@@ -368,6 +381,10 @@ export class Hub {
   private mojang: Mojang
   /** Админка: админы, объявление, вылеты, статистика */
   admin: AdminStore
+  /** Уведомления игроков (колокольчик, ROADMAP 32) */
+  inbox: Inbox
+  /** «Пригласи друга» (ROADMAP 22) */
+  referrals: Referrals
 
   constructor(
     storage: StorageLike,
@@ -384,6 +401,24 @@ export class Hub {
     this.curseforge = curseforge
     this.mojang = mojang
     this.admin = new AdminStore(storage, now)
+    this.inbox = new Inbox(storage, now)
+    this.referrals = new Referrals({
+      storage,
+      now,
+      user: (id) => this.user(id),
+      save: (u) => storage.put(`acc:${u.id}`, u),
+      banned: (u) => banActive((u as User).ban, this.now()),
+      befriend: async (a, b) => {
+        if (await this.isFriend(a, b)) return
+        if ((await this.list<string>(`f:${a}`)).length >= MAX_FRIENDS) return
+        if ((await this.list<string>(`f:${b}`)).length >= MAX_FRIENDS) return
+        await this.dropRequest(a, b)
+        await this.dropRequest(b, a)
+        await this.link(a, b)
+      },
+      notify: (id, text, from) => this.inbox.add(id, 'gift', text, from),
+      sha256: sha256Hex,
+    })
   }
 
   /** Игроки для статистики: всего, новые за неделю, были за сутки, в сети сейчас */
@@ -462,10 +497,20 @@ export class Hub {
    * Админ: отдать аккаунт с ником `nick` лицензии с тем же ником (игрок доказал админу, что аккаунт его).
    * Следующий вход этой лицензией попадёт в этот аккаунт.
    */
-  private async adminLinkMicrosoft(nick: string) {
+  private async adminLinkMicrosoft(nick: string, proof: unknown) {
     const user = await this.userByNick(nick)
     if (!user) throw new HttpError(404, 'Такого игрока нет в Hytpotchi')
-    const profile = await this.mojang.byName(nick)
+    let profile: McProfile | null
+    if (proof && this.via) {
+      // Mojang не отвечает Cloudflare: лицензию по нику нашёл релей, лаунчер админа принёс его подпись
+      profile = await verifyNameProof(this.via.key, proof, this.now())
+      if (!profile) throw new HttpError(400, 'Подтверждение лицензии не подошло — попробуйте ещё раз')
+      if (profile.name.toLowerCase() !== nick.toLowerCase()) throw new HttpError(400, `Лицензия ${profile.name} не совпадает с ником ${nick}`)
+    } else if (proof === null) {
+      throw new HttpError(404, `Лицензии с ником ${nick} нет`)
+    } else {
+      profile = await this.mojang.byName(nick)
+    }
     if (!profile) throw new HttpError(404, `Лицензии с ником ${nick} нет`)
     await this.attachMicrosoft(user, profile)
     return await this.playerInfo(nick)
@@ -542,6 +587,16 @@ export class Hub {
           blocked: block ? { until: block.until, reason: block.reason } : null,
         }
       }
+      // Игрок: свои прошлые (решённые и закрытые) обращения, новые первыми — только чтение (ROADMAP 37)
+      case 'support/history': {
+        const me = await this.supportUser(token, body)
+        const tickets = []
+        for (const row of (await this.admin.archive({ userId: me.id })).slice(0, MAX_HISTORY)) {
+          const t = await this.admin.archived(row.id)
+          if (t) tickets.push({ id: t.id, status: t.status, at: t.at, messages: t.messages })
+        }
+        return { tickets }
+      }
       case 'support/send': {
         const me = await this.supportUser(token, body)
         const block = await this.admin.block(me.id)
@@ -601,6 +656,8 @@ export class Hub {
         if (!text) throw new HttpError(400, 'Напишите ответ')
         const thread = await this.admin.adminReply(String(body.userId ?? ''), String(body.by ?? ''), text)
         if (!thread) throw new HttpError(404, 'Переписка не найдена')
+        // Лицензия без аккаунта (ms-<uuid>) уведомлений не получает — ответ увидит в окне поддержки
+        if (!String(body.userId).startsWith('ms-')) await this.inbox.add(String(body.userId), 'support', `Поддержка ответила: ${text}`)
         return { thread }
       }
       case 'sales':
@@ -645,6 +702,10 @@ export class Hub {
       case 'monitor/set':
         await this.storage.put('monitor', body.state)
         return { state: body.state }
+      case 'referral':
+        return { config: await this.referrals.config(), stats: await this.referrals.stats() }
+      case 'referral/set':
+        return { config: await this.referrals.setConfig(body.config), stats: await this.referrals.stats() }
       case 'holiday':
         return { config: await this.admin.holidayConfig() }
       case 'holiday/set':
@@ -653,8 +714,18 @@ export class Hub {
         return { config: await this.admin.setSalesConfig(body.config as SalesConfig) }
       case 'announce':
         return { announcement: await this.admin.announcement() }
-      case 'announce/set':
-        return { announcement: await this.admin.setAnnouncement(String(body.text ?? ''), String(body.by ?? '')) }
+      case 'announce/set': {
+        const announcement = await this.admin.setAnnouncement(String(body.text ?? ''), String(body.by ?? ''))
+        if (announcement) await this.inbox.addAll('announce', announcement.text)
+        return { announcement }
+      }
+      // Уведомление игроку от воркера (подарок из магазина и т. п.) — по нику
+      case 'notify': {
+        const user = await this.userByNick(cleanNick(body.nick))
+        if (!user) return { ok: false }
+        await this.inbox.add(user.id, String(body.kind ?? '') as NoticeKind, String(body.text ?? ''), typeof body.from === 'string' ? body.from : undefined)
+        return { ok: true }
+      }
       case 'sale':
         await this.admin.sale(Array.isArray(body.items) ? body.items.map(String) : [], Number(body.sum) || 0)
         return { ok: true }
@@ -673,6 +744,8 @@ export class Hub {
       }
       case 'crash/list':
         return { crashes: await this.admin.crashes(Number(body.limit) || 50) }
+      case 'crash/groups':
+        return { groups: await this.admin.crashGroups() }
       case 'crash/get': {
         const crash = await this.admin.crash(String(body.id ?? ''))
         if (!crash) throw new HttpError(404, 'Отчёт не найден')
@@ -683,7 +756,7 @@ export class Hub {
       case 'player':
         return await this.playerInfo(cleanNick(body.nick))
       case 'player/link-microsoft':
-        return await this.adminLinkMicrosoft(cleanNick(body.nick))
+        return await this.adminLinkMicrosoft(cleanNick(body.nick), body.proof)
       case 'player/rename':
         return await this.adminRename(cleanNick(body.nick), cleanNick(body.to))
       case 'player/ban':
@@ -1037,7 +1110,8 @@ export class Hub {
       relay && this.via
         ? { ...relay, via: { url: this.via.url, token: await signRelay(this.via.key, 'h', relay.hostId, this.now() + HOST_PASS_TTL) } }
         : relay
-    return this.snapshot(me, mine)
+    // Колокольчик: сколько непрочитанных — лаунчер подгрузит список, когда last изменится
+    return { ...(await this.snapshot(me, mine)), inbox: await this.inbox.summary(me.id, me.created) }
   }
 
   async offline(me: User) {
@@ -1165,6 +1239,7 @@ export class Hub {
     if (mine.some((r) => r.from === target.id)) {
       await this.dropRequest(me.id, target.id)
       await this.link(me.id, target.id)
+      await this.inbox.add(target.id, 'friend_accept', `${me.nick} теперь ваш друг`, me.nick)
       return { ok: true, accepted: true }
     }
     const theirs = await this.list<FriendRequest>(`req:${target.id}`)
@@ -1174,6 +1249,7 @@ export class Hub {
     await this.storage.put(`req:${target.id}`, [...theirs, { from: me.id, at }])
     const out = await this.list<FriendRequest>(`out:${me.id}`)
     await this.storage.put(`out:${me.id}`, [...out, { from: target.id, at }])
+    await this.inbox.add(target.id, 'friend_request', `${me.nick} хочет добавить вас в друзья`, me.nick)
     return { ok: true, accepted: false }
   }
 
@@ -1182,7 +1258,10 @@ export class Hub {
     const incoming = await this.list<FriendRequest>(`req:${me.id}`)
     if (!incoming.some((r) => r.from === from)) throw new HttpError(404, 'Заявка не найдена')
     await this.dropRequest(me.id, from)
-    if (body.accept === true) await this.link(me.id, from)
+    if (body.accept === true) {
+      await this.link(me.id, from)
+      await this.inbox.add(from, 'friend_accept', `${me.nick} принял(а) вашу заявку в друзья`, me.nick)
+    }
     return { ok: true }
   }
 
@@ -1401,6 +1480,10 @@ export class Hub {
           return json(await this.logout(me, tokenHash))
         case '/api/account/link-microsoft':
           return json(await this.linkMicrosoft(me, body))
+        case '/api/account/notices':
+          return json(await this.inbox.list(me.id, me.created))
+        case '/api/account/notices/read':
+          return json(await this.inbox.markRead(me.id, body.at, me.created))
         case '/api/friends/sync':
           return json(await this.sync(me, body))
         case '/api/friends/offline':
@@ -1433,11 +1516,17 @@ export class Hub {
           return json(await this.getPack(me, body))
         case '/api/friends/cf/fingerprints':
           return json(await this.cfFingerprints(body))
+        case '/api/referral/me':
+          return json(await this.referrals.view(me))
+        case '/api/referral/enter':
+          return json(await this.referrals.enter(me, body.code))
+        case '/api/referral/device':
+          return json(await this.referrals.device(me, body))
         default:
           throw new HttpError(404, 'Нет такого действия')
       }
     } catch (e) {
-      if (e instanceof HttpError) return json({ error: e.message }, e.status)
+      if (e instanceof HttpError || e instanceof RefError) return json({ error: e.message }, e.status)
       return json({ error: 'Внутренняя ошибка сервера' }, 500)
     }
   }

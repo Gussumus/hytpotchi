@@ -122,4 +122,31 @@ assert.equal(relay.stats().tunnels, 0)
   assert.equal((await check.handle({ username: 'Steve', hash }, '2.2.2.2'))[0], 200)
 }
 
+// ---------- Лицензия по нику для админки (mojang.ts, byName) ----------
+{
+  const { MojangCheck, PER_MINUTE } = await import(new URL('../mojang.ts', import.meta.url).href)
+  const { verifyNameProof, verifyProof } = await import(new URL('../../skins/src/mojangproof.ts', import.meta.url).href)
+  const fetcher = async (url) => {
+    const u = new URL(url)
+    assert.equal(u.origin, 'https://api.mojang.com')
+    const nick = u.pathname.split('/').pop()
+    if (nick === 'Down') return new Response('', { status: 503 })
+    if (nick.toLowerCase() === 'notch') return new Response(JSON.stringify({ id: '069a79f444e94726a5befca90e38aaf5', name: 'Notch' }))
+    return new Response('', { status: 404 })
+  }
+  let now = 2_000_000
+  const check = new MojangCheck(key, fetcher, () => now)
+  let [st, body] = await check.byName({ nick: 'notch' }, '3.3.3.3')
+  assert.equal(st, 200)
+  assert.deepEqual(body.profile, { id: '069a79f444e94726a5befca90e38aaf5', name: 'Notch' }, 'ник — как у Mojang')
+  assert.deepEqual(await verifyNameProof(key, body.proof, now), body.profile, 'подпись сходится')
+  assert.equal(await verifyProof(key, body.proof, 'q'.repeat(48), now), null, 'для входа не годится')
+  ;[st, body] = await check.byName({ nick: 'Nobody' }, '3.3.3.3')
+  assert.deepEqual([st, body], [200, { profile: null }])
+  assert.equal((await check.byName({ nick: 'Down' }, '3.3.3.3'))[0], 502)
+  assert.equal((await check.byName({ nick: 'bad nick!' }, '3.3.3.3'))[0], 400)
+  for (let i = 0; i < PER_MINUTE; i++) await check.byName({ nick: 'Nobody' }, '4.4.4.4')
+  assert.equal((await check.byName({ nick: 'Nobody' }, '4.4.4.4'))[0], 429)
+}
+
 console.log('relay: все проверки пройдены')

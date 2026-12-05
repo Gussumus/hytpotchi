@@ -20,6 +20,7 @@ import { Admin } from './screens/Admin'
 import { Support } from './components/Support'
 import { UpdateBar } from './components/UpdateBar'
 import { WhatsNew } from './components/WhatsNew'
+import { GiftNotices } from './components/GiftNotices'
 
 export default function App() {
   const screen = useStore((s) => s.screen)
@@ -54,6 +55,7 @@ export default function App() {
       {modal?.type === 'login' && <LoginModal />}
       <PackProgress />
       <WhatsNew />
+      <GiftNotices />
       <Toasts />
       <Support />
     </div>

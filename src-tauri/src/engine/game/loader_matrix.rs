@@ -92,6 +92,7 @@ async fn run_case(http: &HttpClient, loader: &str, mc: &str, dir: &Path) -> Resu
             extra_jvm_args: &[],
             account: &account,
             server: None,
+            client_jar: None,
         })?;
         std::fs::write(dir.join("command.txt"), plan.args.join("\n"))?;
 

@@ -52,6 +52,61 @@ export interface CrashReport {
   log: string
 }
 
+/** Группа одинаковых вылетов (ROADMAP 3) */
+export interface CrashGroup {
+  /** Причина, как в самом новом отчёте группы */
+  cause: string
+  /** Сколько отчётов */
+  count: number
+  /** Сколько разных игроков (по нику); отчёты без аккаунта — отдельно в anon */
+  players: number
+  anon: number
+  first: number
+  last: number
+  /** Версии игры и загрузчики — чаще всего встречающиеся первыми */
+  games: string[]
+  /** Последние отчёты группы, без логов */
+  items: Omit<CrashReport, 'log'>[]
+}
+
+/** Отчётов группы, которые отдаём списком (остальные — только в счётчике) */
+export const GROUP_ITEMS = 10
+
+/** Ключ группы: регистр, лишние пробелы и числа (размер памяти, номер строки) не важны */
+export const crashKey = (cause: string) =>
+  cause.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim() || 'неизвестная причина'
+
+/** Свести отчёты (новые первыми) в группы по причине: сначала самые частые, при равенстве — свежие */
+export function groupCrashes(rows: Omit<CrashReport, 'log'>[]): CrashGroup[] {
+  const groups = new Map<string, CrashGroup & { nicks: Set<string>; gameN: Map<string, number> }>()
+  for (const r of rows) {
+    const key = crashKey(r.cause)
+    let g = groups.get(key)
+    if (!g) {
+      g = { cause: r.cause, count: 0, players: 0, anon: 0, first: r.at, last: r.at, games: [], items: [], nicks: new Set(), gameN: new Map() }
+      groups.set(key, g)
+    }
+    g.count++
+    if (r.nick) g.nicks.add(r.nick.toLowerCase())
+    else g.anon++
+    if (r.at > g.last) {
+      g.last = r.at
+      g.cause = r.cause
+    }
+    if (r.at < g.first) g.first = r.at
+    const game = [r.game, r.loader].filter(Boolean).join(' ')
+    if (game) g.gameN.set(game, (g.gameN.get(game) ?? 0) + 1)
+    if (g.items.length < GROUP_ITEMS) g.items.push(r)
+  }
+  return [...groups.values()]
+    .map(({ nicks, gameN, ...g }) => ({
+      ...g,
+      players: nicks.size,
+      games: [...gameN].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k]) => k),
+    }))
+    .sort((a, b) => b.count - a.count || b.last - a.last)
+}
+
 /** Сообщений в переписке, переписок всего, сообщений игрока в час, длина сообщения */
 export const MAX_THREAD = 100
 export const MAX_THREADS = 500
@@ -509,6 +564,11 @@ export class AdminStore {
       }
     }
     return out
+  }
+
+  /** Все хранимые отчёты, сгруппированные по причине */
+  async crashGroups(): Promise<CrashGroup[]> {
+    return groupCrashes(await this.crashes(MAX_CRASHES))
   }
 
   async crash(id: string): Promise<CrashReport | null> {

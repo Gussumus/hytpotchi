@@ -23,6 +23,9 @@ pub struct LauncherSettings {
     /// Ставить e4mc в сборки с загрузчиком, чтобы «Открыть для сети» открывало мир друзьям через интернет
     #[serde(default)]
     pub friends_hosting: bool,
+    /// Одни настройки игры во всех сборках (options.txt переносится перед запуском, ROADMAP 33)
+    #[serde(default)]
+    pub shared_options: bool,
 }
 
 fn online() -> String {
@@ -41,6 +44,7 @@ impl Default for LauncherSettings {
             friends: true,
             friends_status: online(),
             friends_hosting: false,
+            shared_options: false,
         }
     }
 }

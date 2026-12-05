@@ -6,7 +6,10 @@ import {
   Bug,
   ChartColumn,
   ChevronRight,
+  Bell,
+  Gift,
   Inbox,
+  Receipt,
   Megaphone,
   MessageSquareText,
   Pencil,
@@ -116,6 +119,9 @@ export const IconBug = icon(Bug)
 export const IconMessage = icon(MessageSquareText)
 export const IconMegaphone = icon(Megaphone)
 export const IconInbox = icon(Inbox)
+export const IconGift = icon(Gift)
+export const IconBell = icon(Bell)
+export const IconReceipt = icon(Receipt)
 export const IconChevronRight = icon(ChevronRight)
 export const IconPencil = icon(Pencil)
 

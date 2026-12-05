@@ -122,3 +122,40 @@
 .crash-report .repair-link {
   margin-left: 8px;
 }
+
+/* Режимы ускорения */
+.speedup-modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.speedup-mode {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+.speedup-mode:hover {
+  border-color: var(--border-strong);
+}
+.speedup-mode.on {
+  border-color: var(--mint);
+  background: color-mix(in srgb, var(--mint) 10%, var(--surface));
+}
+.speedup-mode-icon {
+  font-size: 20px;
+  line-height: 1;
+}
+.speedup-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

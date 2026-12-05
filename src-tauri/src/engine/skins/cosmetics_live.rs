@@ -145,6 +145,7 @@ async fn start_client(
         extra_jvm_args: &jvm,
         account: &account,
         server: Some(&address),
+        client_jar: None,
     })?;
     start_game(&plan)
 }
@@ -295,4 +296,64 @@ async fn cosmetics_multiplayer() {
         }
     }
     assert!(failed.is_empty(), "не вышло: {}", failed.join(", "));
+}
+
+/// Заставка Hytpotchi без мода: игра Fabric, как в лаунчере, с подменённым jar клиента (`splash.rs`),
+/// заставка мода выключена (-Dhytpotchi.splash=false); мод только снимает экран загрузки
+/// (-Dhytpotchi.splash.shot) в `<сборка>/screenshots/splash.png`.
+///
+/// ```text
+/// SPLASH_MC=1.21.4 cargo test --lib splash_without_mod -- --ignored --nocapture
+/// ```
+#[tokio::test]
+#[ignore = "запускает игру — только вручную"]
+async fn splash_without_mod() {
+    let http = HttpClient::new().unwrap();
+    let mc = std::env::var("SPLASH_MC").unwrap_or_else(|_| "1.21.4".into());
+    let no_bytes = |_: u64, _: Option<u64>| {};
+    let no_files = |_: &str, _: u64, _: u64| {};
+    let (id, _) = install_loader(&http, "fabric", &mc, None).await.unwrap();
+    let manifest = resolve_version(&http, &id).await.unwrap();
+    let java = ensure_java(&http, normalize_major(manifest.required_java()), &no_bytes).await.unwrap();
+    ensure_version_files(&http, &manifest, &no_files).await.unwrap();
+    let inst = temp_instance("fabric", &mc, &id, "splash");
+    let natives = instance_path(&inst.id).unwrap().join("natives");
+    extract_natives(&manifest, &natives).await.unwrap();
+    cosmetics::install(&http, &inst).await.unwrap();
+    let game_dir = instance_game_dir(&inst.id).unwrap();
+    let shots = game_dir.join("screenshots");
+    let _ = std::fs::remove_dir_all(&shots);
+    let _ = std::fs::remove_file(game_dir.join("options.txt"));
+    crate::engine::game::splash::dark_background(&game_dir, &mc).unwrap();
+    let original = crate::engine::game::install::client_jar_path(&manifest).unwrap();
+    let client_jar = crate::engine::game::splash::patched_jar(&original).unwrap();
+    assert!(client_jar.is_some(), "в {mc} нет логотипа Mojang в jar");
+    let jvm = vec!["-Dhytpotchi.splash=false".to_string(), "-Dhytpotchi.splash.shot=1".to_string()];
+    let account = GameAccount { uuid: format!("{:032x}", 4242), username: "HytSplash".into(), access_token: "0".into(), user_type: "legacy".into() };
+    let plan = plan_launch(LaunchContext {
+        manifest: &manifest,
+        java: &java,
+        game_dir: &game_dir,
+        natives_dir: &natives,
+        game_assets_dir: legacy_assets_dir(&manifest).unwrap(),
+        memory_mb: 2048,
+        extra_jvm_args: &jvm,
+        account: &account,
+        server: None,
+        client_jar,
+    })
+    .unwrap();
+    let mut child = start_game(&plan).unwrap();
+    let shot = shots.join("splash.png");
+    let start = Instant::now();
+    while !shot.exists() && start.elapsed() < Duration::from_secs(180) {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let _ = child.kill().await;
+    assert!(shot.exists(), "снимка нет — смотрите {}", game_dir.join("logs").display());
+    println!("снимок экрана загрузки: {}", shot.display());
 }

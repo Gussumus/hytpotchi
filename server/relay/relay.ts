@@ -55,6 +55,13 @@ const server = Bun.serve<Accepted>({
       const [status, body] = await mojang.handle(await req.json().catch(() => null), srvIp(srv, req))
       return Response.json(body, { status })
     }
+    // Есть ли лицензия с таким ником — для админки (mojang.ts, byName)
+    if (url.pathname === '/mojang/name') {
+      if (req.method === 'OPTIONS') return new Response(null, { status: 204 })
+      if (req.method !== 'POST') return jsonError(405, 'Только POST')
+      const [status, body] = await mojang.byName(await req.json().catch(() => null), srvIp(srv, req))
+      return Response.json(body, { status })
+    }
     if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket') return jsonError(426, 'Нужен WebSocket')
     try {
       const auth = req.headers.get('authorization') ?? ''

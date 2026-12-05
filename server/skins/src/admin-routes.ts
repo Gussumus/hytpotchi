@@ -24,7 +24,7 @@
  *   admins {add?, remove?, role?}      → {owners, admins, support, modelers}
  *       role: admin (по умолчанию; менять — только владельцам) | support | modeler (владельцы и админы)
  *   stats                              → {players, day, week, month, chart}
- *   crashes {id?, limit?}              → {crashes} | {crash}
+ *   crashes {id?, limit?, groups?}     → {crashes} | {crash} | {groups}  groups: одинаковые причины вместе (ROADMAP 3)
  *   player {nick}                      → карточка игрока: аккаунт, купленное, счета
  *   payment/recheck {id}               → {status}                 перепроверить счёт у LAVA
  *   announce {text}                    → {announcement}           пустой text — убрать
@@ -34,6 +34,8 @@
  *   sales/holiday {id, enabled}        → {holidays, custom}       включить / отключить праздник
  *   holiday                            → {config, active}         праздничное оформление (см. holiday.ts)
  *   holiday/set {mode?, gift?}         → {config, active}
+ *   referral                           → {config, stats}          «Пригласи друга»: награды (referral.ts)
+ *   referral/set {friend, three}       → {config, stats}          id предметов; friend: null — приглашения выключены
  *   server                             → {backups, monitor, telegram, backupReady}   только владельцу
  *   server/backup                      → {snapshot}               сделать копию сейчас
  *   server/link {date}                 → {url}                    одноразовая ссылка на скачивание (10 мин)
@@ -43,6 +45,7 @@
  *   models/submit {id}                 — модельер отправляет черновик на рассмотрение
  *   models/approve {id, name?, price?} — админ: в магазин, автору — бесплатно
  *   models/reject {id, note}           — админ: вернуть автору с комментарием
+ *   models/publish {id}                — админ: свой черновик (models/save {draft: true}) — сразу в магазин
  *   models/wear {id, on}               → {items}   модельер надевает свой черновик, чтобы проверить в игре
  *   models/states                      → {retired, removed}  сняты с продажи / убраны полностью
  *   models/state {id, state}           → то же   state: sale | retired (у купивших остаётся) | removed (нет ни у кого)
@@ -51,13 +54,15 @@
  * добавляют владельцы; список хранится в хабе.
  */
 import { summarize, type DayStats, type JoinPath, type JournalEntry } from './admin.ts'
-import { cleanSelection } from './cosmetics.ts'
+import { CATALOG, cleanSelection, isRemoved, isRetired } from './cosmetics.ts'
+import { cleanConfig } from './referral.ts'
 import {
   approveModel,
   deleteModel,
   listModels,
   ModelError,
   ownDraft,
+  publishModel,
   rejectModel,
   renameAuthor,
   saveModel,
@@ -173,8 +178,19 @@ export async function notifyOwner(env: AdminEnv, text: string) {
   }
 }
 
+/** Сообщение владельцу о спорном подарке (магазин, shop.ts): в Telegram и в журнал админов */
+export function shopNotify(env: AdminEnv) {
+  return async (text: string) => {
+    await notifyOwner(env, text)
+    await addJournal(env, {
+      at: Date.now(), by: 'сервер', role: 'server', op: 'shop/gift', target: null, details: text, before: null,
+      ok: false, error: 'Нужно вернуть деньги в LAVA', source: 'server',
+    })
+  }
+}
+
 /** Данные игрока в KV, привязанные к нику: скин, плащ, право на ник, косметика, покупки */
-const NICK_KEYS = ['profile', 'claim', 'cape', 'cos', 'own', 'pays', 'ban'] as const
+const NICK_KEYS = ['profile', 'claim', 'cape', 'cos', 'own', 'pays', 'ban', 'gnew'] as const
 
 /** Переименование аккаунта: переносим данные со старого ника на новый (новый ник пустой) */
 export async function moveNickData(env: AdminEnv, from: string, to: string) {
@@ -380,6 +396,11 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
         await hubAdmin(env, 'support/status', { admins: [...new Set([...owners(env), ...admins, ...support])], mcToken: body.mcToken, proof: body.proof, secret: body.secret }, request),
       )
     }
+    // Свои прошлые обращения (ROADMAP 37)
+    if (path === '/api/support/history' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+      return json(await hubAdmin(env, 'support/history', { mcToken: body.mcToken, proof: body.proof, secret: body.secret }, request))
+    }
     if (path === '/api/support/send' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
       const r = await hubAdmin<{ thread: { nick: string; unreadAdmin: number; messages: { text: string; crashId: string | null }[] } }>(
@@ -426,6 +447,7 @@ const READ_OPS = new Set([
   'player',
   'sales',
   'holiday',
+  'referral',
   'server',
   'models',
   'models/states',
@@ -475,6 +497,7 @@ async function beforeOf(env: AdminEnv, op: string, body: Record<string, unknown>
   try {
     if (op === 'announce') return brief((await hubAdmin<{ announcement: { text: string } | null }>(env, 'announce')).announcement?.text ?? null)
     if (op === 'holiday/set') return brief((await hubAdmin<{ config: unknown }>(env, 'holiday')).config)
+    if (op === 'referral/set') return brief((await hubAdmin<{ config: unknown }>(env, 'referral')).config)
     if (op === 'sales/save' || op === 'sales/delete' || op === 'sales/holiday') {
       const { config } = await hubAdmin<{ config: SalesConfig }>(env, 'sales')
       const id = op === 'sales/save' ? (body.sale as Record<string, unknown> | undefined)?.id : body.id
@@ -592,6 +615,7 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
 
       case 'crashes': {
         if (typeof body.id === 'string') return json(await hubAdmin(env, 'crash/get', { id: body.id }))
+        if (body.groups === true) return json(await hubAdmin(env, 'crash/groups', {}))
         return json(await hubAdmin(env, 'crash/list', { limit: Number(body.limit) || 50 }))
       }
 
@@ -611,7 +635,7 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
       case 'player/link-microsoft': {
         const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
         if (!NAME_RE.test(nick)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
-        const info = await hubAdmin<{ nick?: string; aliases?: string[] }>(env, 'player/link-microsoft', { nick })
+        const info = await hubAdmin<{ nick?: string; aliases?: string[] }>(env, 'player/link-microsoft', { nick, proof: body.proof })
         if (info.nick) await saveAliases(env, info.nick, info.aliases)
         return json(info)
       }
@@ -663,7 +687,7 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
       case 'payment/recheck': {
         const id = typeof body.id === 'string' ? body.id : ''
         if (!(await paymentRecord(env, id))) return json({ error: 'Счёт не найден' }, 404)
-        return json({ status: await settle(env, id) })
+        return json({ status: await settle(env, id, shopNotify(env)) })
       }
 
       case 'announce': {
@@ -762,6 +786,18 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         return json({ config, active: activeHoliday(config, await currentSales(env)) })
       }
 
+      case 'referral':
+        return json(await hubAdmin(env, 'referral'))
+      case 'referral/set': {
+        const config = cleanConfig(body)
+        for (const id of [config.friend, config.three]) {
+          const item = id ? CATALOG.find((c) => c.id === id) : undefined
+          if (id && (!item || item.draft || isRetired(id) || isRemoved(id))) return json({ error: `Нет такого предмета в магазине: ${id}` }, 400)
+        }
+        if (config.three && !config.friend) return json({ error: 'Сначала выберите награду за друга' }, 400)
+        return json(await hubAdmin(env, 'referral/set', { config }))
+      }
+
       // 3D-модели косметики, загруженные из лаунчера (cosmetics-custom.ts)
       case 'models':
         return json(await listModels(env, actor))
@@ -782,6 +818,8 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
       }
       case 'models/reject':
         return json(await rejectModel(env, body, actor))
+      case 'models/publish':
+        return json(await publishModel(env, body.id, actor))
       case 'models/states':
         return json(await itemStates(env))
       case 'models/state':

@@ -11,6 +11,8 @@ pub mod nbt;
 pub mod now_playing;
 pub mod ping;
 pub mod serversdat;
+pub mod shared_options;
+pub mod splash;
 pub mod pipeline;
 
 pub use java::{JavaRuntime, ensure_java};

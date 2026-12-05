@@ -280,5 +280,73 @@ assert.deepEqual(a.owned, [another.id])
 assert.deepEqual((await (await acall({ nick: 'Steve' })).json()).owned, [another.id])
 assert.deepEqual((await (await call('GET', '/api/cosmetics/Steve')).json()).owned, [another.id])
 
+// ---------- Подарки (ROADMAP 15) ----------
+{
+  const giver = await register('Giver')
+  const friend = await register('Friendo')
+  await register('Banned')
+  store.set('ban:banned', JSON.stringify({ reason: 'тест', until: null }))
+  const [g1, g2, g3] = CATALOG.filter((c) => c.price > 0).slice(4, 7)
+  assert.ok(g1 && g2 && g3)
+  const gift = (body, token = giver) => call('POST', '/api/shop/buy', { token, body: { nick: 'Giver', ...body } })
+  const pay = async (id) => {
+    setInv(id, { status: 'success' })
+    return await (await call('GET', `/api/shop/payment/${id}`, { token: giver })).json()
+  }
+  const ownedBy = async (nick) => (await (await call('GET', `/api/cosmetics/${nick}`)).json()).owned
+
+  assert.equal((await gift({ item: g1.id, to: 'NoSuchPlayer' })).status, 404, 'получатель должен существовать')
+  assert.equal((await gift({ item: g1.id, to: 'плохо' })).status, 400)
+  assert.equal((await gift({ item: g1.id, to: 'Banned' })).status, 403, 'заблокированному нельзя')
+  assert.equal((await gift({ item: g1.id, to: 'giver' })).status, 400, 'себе нельзя')
+  assert.equal((await gift({ item: 'bundle_x', to: 'Friendo' })).status, 400, 'наборы не дарим')
+
+  // Обычный подарок: платит даритель, предмет — получателю и только после оплаты
+  let r = await gift({ item: g1.id, to: 'friendo' })
+  assert.equal(r.status, 200)
+  const p1 = (await r.json()).paymentId
+  assert.equal(JSON.parse(lavaInv.get(p1).sent.customFields).to, 'friendo', 'получатель записан в счёт')
+  assert.deepEqual(await ownedBy('Friendo'), [], 'до оплаты ничего')
+  assert.equal((await call('GET', `/api/shop/payment/${p1}`, { token: friend })).status, 403, 'статус видит даритель')
+  let st = await pay(p1)
+  assert.deepEqual([st.status, st.gift, st.to], ['succeeded', 'to', 'friendo'])
+  assert.deepEqual(await ownedBy('Friendo'), [g1.id])
+  assert.deepEqual(await ownedBy('Giver'), [], 'дарителю — ничего')
+  assert.equal((await gift({ item: g1.id, to: 'Friendo' })).status, 409, 'у получателя уже есть')
+
+  // Получатель узнаёт о подарке один раз
+  assert.equal((await call('GET', '/api/shop/gifts')).status, 401)
+  let notes = (await (await call('GET', '/api/shop/gifts', { token: friend })).json()).gifts
+  assert.deepEqual(notes.map((n) => [n.from, n.item]), [['Giver', g1.id]])
+  await call('POST', '/api/shop/gifts', { token: friend })
+  // …и в колокольчике (inbox.ts)
+  const bell = await (await call('POST', '/api/account/notices', { token: friend })).json()
+  assert.deepEqual([bell.items[0].kind, bell.items[0].from], ['gift', 'Giver'])
+  assert.match(bell.items[0].text, new RegExp(g1.name))
+  assert.deepEqual((await (await call('GET', '/api/shop/gifts', { token: friend })).json()).gifts, [])
+
+  // История: у дарителя «кому», у получателя «от кого»
+  const mineOf = async (token) => (await (await call('GET', '/api/shop/mine', { token })).json()).payments
+  assert.deepEqual((await mineOf(giver)).map((p) => [p.item, p.to, p.gift, p.status]), [[g1.id, 'friendo', 'to', 'succeeded']])
+  assert.deepEqual((await mineOf(friend)).map((p) => [p.item, p.from, p.to]), [[g1.id, 'Giver', undefined]])
+
+  // Пока даритель платил, получатель купил сам — предмет достаётся дарителю
+  const p2 = (await (await gift({ item: g2.id, to: 'Friendo' })).json()).paymentId
+  await call('POST', '/api/admin/cosmetics', { token: await register('Boss2'), body: { nick: 'Friendo', grant: [g1.id, g2.id] }, e: { ...env, ADMIN_NICKS: 'boss2' } })
+  st = await pay(p2)
+  assert.deepEqual([st.status, st.gift], ['succeeded', 'payer'])
+  assert.deepEqual(await ownedBy('Giver'), [g2.id])
+  assert.equal((await (await call('GET', '/api/shop/gifts', { token: friend })).json()).gifts.length, 0, 'получателю не сообщаем')
+
+  // Есть у обоих — никому, запись в журнале админов (и сообщение в Telegram, если бот подключён)
+  const p3 = (await (await gift({ item: g3.id, to: 'Friendo' })).json()).paymentId
+  await call('POST', '/api/admin/cosmetics', { token: await register('Boss3'), body: { nick: 'Friendo', grant: [g1.id, g2.id, g3.id] }, e: { ...env, ADMIN_NICKS: 'boss3' } })
+  await call('POST', '/api/admin/cosmetics', { token: await register('Boss4'), body: { nick: 'Giver', grant: [g2.id, g3.id] }, e: { ...env, ADMIN_NICKS: 'boss4' } })
+  st = await pay(p3)
+  assert.deepEqual([st.status, st.gift], ['succeeded', 'none'])
+  const journal = await (await hub.fetch(new Request('https://hub/internal/admin/journal', { method: 'POST', body: '{}' }))).json()
+  assert.ok(JSON.stringify(journal).includes(p3), 'спорный подарок — в журнале админов')
+}
+
 globalThis.fetch = realFetch
 console.log('shop: все проверки пройдены')

@@ -1064,3 +1064,66 @@
 .admin-ban-box.on strong {
   color: #ff9a9a;
 }
+
+/* Прошлые обращения игрока (ROADMAP 37) */
+.support-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 340px;
+  overflow-y: auto;
+}
+.support-past {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  text-align: left;
+  font-size: 13px;
+}
+.support-past:hover {
+  background: var(--surface-2);
+}
+.support-past-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.support-past-status {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.support-past-status.resolved {
+  color: var(--mint);
+  background: rgba(var(--mint-rgb), 0.12);
+}
+.support-past-status.closed {
+  color: var(--muted);
+  background: var(--surface-2);
+}
+/* Вылеты по причинам (ROADMAP 3): отчёты группы — вложенным списком */
+.admin-crash-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 14px 12px 40px;
+}
+.admin-crash-group > .admin-crash {
+  border-left: 2px solid var(--border-strong);
+}
+.admin-crash-group > p {
+  margin: 6px 0 0;
+}

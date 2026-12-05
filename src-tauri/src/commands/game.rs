@@ -239,3 +239,40 @@ pub async fn instance_stop(watcher: State<'_, GameWatcher>, id: String) -> CmdRe
 pub async fn game_logs(watcher: State<'_, GameWatcher>, id: String) -> CmdResult<Vec<String>> {
     Ok(watcher.logs(&id))
 }
+
+/// «Общие настройки» (ROADMAP 33): включены ли и откуда взяты запомненные
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedOptionsView {
+    pub enabled: bool,
+    /// Сборка, из которой запомнены настройки, и когда
+    pub from: Option<String>,
+    pub at: Option<String>,
+}
+
+fn shared_options_view() -> SharedOptionsView {
+    let saved = crate::engine::game::shared_options::load();
+    SharedOptionsView {
+        enabled: crate::engine::core::settings::load().shared_options,
+        from: saved.as_ref().map(|s| s.instance_name.clone()),
+        at: saved.map(|s| s.at),
+    }
+}
+
+#[command]
+pub fn shared_options_get() -> SharedOptionsView {
+    shared_options_view()
+}
+
+/// Включить или выключить. Включили — сразу запоминаем настройки последней сыгранной сборки
+#[command]
+pub fn shared_options_set(enabled: bool) -> CmdResult<SharedOptionsView> {
+    let mut cfg = crate::engine::core::settings::load();
+    cfg.shared_options = enabled;
+    crate::engine::core::settings::save(&cfg).map_err(err)?;
+    if enabled {
+        let list = store::list().map_err(err)?;
+        crate::engine::game::shared_options::capture_latest(&list);
+    }
+    Ok(shared_options_view())
+}

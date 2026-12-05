@@ -184,6 +184,29 @@ pub async fn achievements(http: &HttpClient, vault: &SecretsVault, server: &str,
     authed(http, vault, account, |c| c.post(format!("{server}/api/achievements/report")).json(&json!({ "ids": ids }))).await
 }
 
+/// «Пригласи друга»: me | enter {code} | device {device, played}
+pub async fn referral(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, action: &str, body: Value) -> Result<Value> {
+    authed(http, vault, account, |c| c.post(format!("{server}/api/referral/{action}")).json(&body)).await
+}
+
+/// Метка этого компьютера для защиты «Пригласи друга» от накрутки: случайная строка, создаётся один раз.
+/// Ничего о компьютере в ней нет; сервер хранит только её хеш
+pub fn device_id() -> Result<String> {
+    let path = crate::engine::core::paths::app_dir()?.join("device-id");
+    if let Ok(s) = std::fs::read_to_string(&path) {
+        let s = s.trim();
+        if s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(s.to_ascii_lowercase());
+        }
+    }
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, &id)?;
+    Ok(id)
+}
+
 /// Объявление админов для всех лаунчеров: {announcement: {text, at} | null}
 pub async fn announcement(http: &HttpClient, server: &str) -> Result<Value> {
     get_json(http, &format!("{server}/api/announcement")).await
@@ -292,11 +315,25 @@ pub async fn set_selection(
 }
 
 /// Начать покупку предмета: сервер создаёт счёт LAVA и отдаёт страницу оплаты
-pub async fn buy(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, item: &str) -> Result<Value> {
+/// `to` — подарок: ник получателя (сервер проверит, что он есть и не заблокирован)
+pub async fn buy(
+    http: &HttpClient,
+    vault: &SecretsVault,
+    server: &str,
+    account: &Account,
+    item: &str,
+    to: Option<&str>,
+) -> Result<Value> {
     if item.is_empty() || item.len() > 32 || !item.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
         bail!("Такого предмета нет");
     }
-    let body = json!({ "nick": account.username, "item": item });
+    let mut body = json!({ "nick": account.username, "item": item });
+    if let Some(to) = to.map(str::trim).filter(|t| !t.is_empty()) {
+        if to.len() < 3 || to.len() > 16 || !to.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            bail!("Ник получателя — от 3 до 16 латинских букв, цифр или _");
+        }
+        body["to"] = to.into();
+    }
     let v = authed(http, vault, account, |c| c.post(format!("{server}/api/shop/buy")).json(&body)).await?;
     let url = v["url"].as_str().unwrap_or_default();
     // Открываем в браузере только настоящую страницу оплаты
@@ -312,6 +349,30 @@ pub async fn payment(http: &HttpClient, vault: &SecretsVault, server: &str, acco
         bail!("Неверный номер платежа");
     }
     authed(http, vault, account, |c| c.get(format!("{server}/api/shop/payment/{id}"))).await
+}
+
+/// Мои покупки и подарки (новые первыми): GET /api/shop/mine
+pub async fn purchases(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account) -> Result<Value> {
+    authed(http, vault, account, |c| c.get(format!("{server}/api/shop/mine"))).await
+}
+
+/// Новые подарки (seen = false) или отметить, что показали (seen = true): /api/shop/gifts
+pub async fn new_gifts(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, seen: bool) -> Result<Value> {
+    if seen {
+        authed(http, vault, account, |c| c.post(format!("{server}/api/shop/gifts")).json(&json!({}))).await
+    } else {
+        authed(http, vault, account, |c| c.get(format!("{server}/api/shop/gifts"))).await
+    }
+}
+
+/// Уведомления игрока (колокольчик): POST /api/account/notices
+pub async fn notices(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account) -> Result<Value> {
+    authed(http, vault, account, |c| c.post(format!("{server}/api/account/notices")).json(&json!({}))).await
+}
+
+/// Отметить прочитанными уведомления до `at` (мс): POST /api/account/notices/read
+pub async fn notices_read(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, at: f64) -> Result<Value> {
+    authed(http, vault, account, |c| c.post(format!("{server}/api/account/notices/read")).json(&json!({ "at": at }))).await
 }
 
 /// Админка: без ника — проверка доступа ({admin: true} или ошибка «Нет доступа»),
@@ -353,7 +414,7 @@ pub async fn admin_call(
     authed(http, vault, account, |c| c.post(format!("{server}/api/admin/{action}")).json(&body)).await
 }
 
-/// «Написать админу»: POST /api/support/<status|send>
+/// «Написать админу»: POST /api/support/<status|send|history>
 pub async fn support_call(
     http: &HttpClient,
     vault: &SecretsVault,
@@ -362,7 +423,7 @@ pub async fn support_call(
     action: &str,
     body: Value,
 ) -> Result<Value> {
-    if !matches!(action, "status" | "send") {
+    if !matches!(action, "status" | "send" | "history") {
         bail!("Неизвестное действие поддержки");
     }
     authed(http, vault, account, |c| c.post(format!("{server}/api/support/{action}")).json(&body)).await
@@ -370,7 +431,7 @@ pub async fn support_call(
 
 /// «Написать админу» без аккаунта Hytpotchi: в теле — токен Minecraft лицензии (mcToken)
 pub async fn support_call_anon(http: &HttpClient, server: &str, action: &str, body: Value) -> Result<Value> {
-    if !matches!(action, "status" | "send") {
+    if !matches!(action, "status" | "send" | "history") {
         bail!("Неизвестное действие поддержки");
     }
     let resp = http

@@ -467,3 +467,10 @@
 .version-choice.current {
   border-color: rgba(var(--mint-rgb), 0.35);
 }
+
+/* Выбор версии модпака */
+.pack-games {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

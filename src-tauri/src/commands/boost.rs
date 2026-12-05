@@ -1,6 +1,9 @@
 //! «Ускорить игру» (ROADMAP 31): одной кнопкой поставить проверенные моды оптимизации под
 //! версию и загрузчик сборки и подобрать память. Всё, что поменяли, записываем в
 //! `<сборка>/speedup-backup.json` — «Вернуть как было» убирает ровно это.
+//!
+//! Режимы: «Супер» — все моды и графика на минимум (options.txt), «Среднее» — все моды и мягкие
+//! ограничения графики, «Красиво» — только моды, которые не меняют картинку, графику не трогаем.
 
 use std::collections::HashSet;
 
@@ -27,15 +30,17 @@ struct Candidate {
     about: &'static str,
     /// Заменяет движок отрисовки — несовместим с OptiFine и другими такими же модами
     renderer: bool,
+    /// Работает незаметно (картинка не меняется) — ставим и в режиме «Красиво»
+    quiet: bool,
 }
 
-const SODIUM: Candidate = Candidate { slug: "sodium", about: "Новый движок отрисовки — обычно FPS вырастает в 2–3 раза", renderer: true };
-const EMBEDDIUM: Candidate = Candidate { slug: "embeddium", about: "Движок отрисовки как Sodium, но для Forge — заметно больше FPS", renderer: true };
-const LITHIUM: Candidate = Candidate { slug: "lithium", about: "Ускоряет мир: мобов, механизмы, физику — меньше лагов", renderer: false };
-const FERRITE: Candidate = Candidate { slug: "ferrite-core", about: "Игра занимает меньше памяти — реже подвисает", renderer: false };
-const MODERNFIX: Candidate = Candidate { slug: "modernfix", about: "Быстрее запуск и меньше памяти, особенно в больших сборках", renderer: false };
-const CULLING: Candidate = Candidate { slug: "entityculling", about: "Не рисует мобов и сундуки за стенами — больше FPS", renderer: false };
-const IMMEDIATELY: Candidate = Candidate { slug: "immediatelyfast", about: "Быстрее рисует интерфейс, текст и карты", renderer: false };
+const SODIUM: Candidate = Candidate { slug: "sodium", about: "Новый движок отрисовки — обычно FPS вырастает в 2–3 раза", renderer: true, quiet: false };
+const EMBEDDIUM: Candidate = Candidate { slug: "embeddium", about: "Движок отрисовки как Sodium, но для Forge — заметно больше FPS", renderer: true, quiet: false };
+const LITHIUM: Candidate = Candidate { slug: "lithium", about: "Ускоряет мир: мобов, механизмы, физику — меньше лагов", renderer: false, quiet: true };
+const FERRITE: Candidate = Candidate { slug: "ferrite-core", about: "Игра занимает меньше памяти — реже подвисает", renderer: false, quiet: true };
+const MODERNFIX: Candidate = Candidate { slug: "modernfix", about: "Быстрее запуск и меньше памяти, особенно в больших сборках", renderer: false, quiet: true };
+const CULLING: Candidate = Candidate { slug: "entityculling", about: "Не рисует мобов и сундуки за стенами — больше FPS", renderer: false, quiet: false };
+const IMMEDIATELY: Candidate = Candidate { slug: "immediatelyfast", about: "Быстрее рисует интерфейс, текст и карты", renderer: false, quiet: false };
 
 fn candidates(loader: &str) -> Vec<Candidate> {
     match loader {
@@ -50,6 +55,171 @@ fn candidates(loader: &str) -> Vec<Candidate> {
 /// Файлы, при которых свой движок отрисовки ставить нельзя (или он уже есть)
 const RENDERER_MARKERS: &[&str] = &["optifine", "optifabric", "sodium", "embeddium", "rubidium", "magnesium"];
 
+/// Режим ускорения
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Super,
+    Medium,
+    Pretty,
+}
+
+impl Mode {
+    pub fn parse(s: Option<&str>) -> Mode {
+        match s {
+            Some("super") => Mode::Super,
+            Some("pretty") => Mode::Pretty,
+            _ => Mode::Medium,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Mode::Super => "super",
+            Mode::Medium => "medium",
+            Mode::Pretty => "pretty",
+        }
+    }
+}
+
+/// Режимы, в которые входит мод
+fn modes_for(c: &Candidate) -> Vec<String> {
+    let mut m = vec![Mode::Super.name().to_string(), Mode::Medium.name().to_string()];
+    if c.quiet {
+        m.push(Mode::Pretty.name().to_string());
+    }
+    m
+}
+
+/// Как поменять строку options.txt
+#[derive(Clone, Copy)]
+enum Want {
+    /// Не больше
+    AtMost(f64),
+    /// Не меньше (частицы: больше число — меньше частиц)
+    AtLeast(f64),
+    /// Вкл/выкл (старые версии хранят часть флагов числами: 0 — выкл)
+    Flag(bool),
+    /// Слово (облака: false / fast / true); кавычки — как в файле
+    Word(&'static str),
+}
+
+/// Что меняет режим в настройках игры. Трогаем только строки, которые уже есть в options.txt этой
+/// версии, — так у каждой версии меняется только то, что она понимает
+fn graphics(mode: Mode) -> &'static [(&'static str, Want)] {
+    match mode {
+        Mode::Super => &[
+            ("renderDistance", Want::AtMost(6.0)),
+            ("simulationDistance", Want::AtMost(5.0)),
+            ("graphicsMode", Want::AtMost(0.0)),
+            ("fancyGraphics", Want::Flag(false)),
+            ("particles", Want::AtLeast(2.0)),
+            ("ao", Want::Flag(false)),
+            ("renderClouds", Want::Word("false")),
+            ("clouds", Want::Word("false")),
+            ("entityShadows", Want::Flag(false)),
+            ("biomeBlendRadius", Want::AtMost(0.0)),
+            ("mipmapLevels", Want::AtMost(0.0)),
+            ("entityDistanceScaling", Want::AtMost(0.5)),
+            ("enableVsync", Want::Flag(false)),
+        ],
+        Mode::Medium => &[
+            ("renderDistance", Want::AtMost(12.0)),
+            ("simulationDistance", Want::AtMost(8.0)),
+            ("graphicsMode", Want::AtMost(1.0)),
+            ("particles", Want::AtLeast(1.0)),
+            ("renderClouds", Want::Word("fast")),
+            ("clouds", Want::Word("fast")),
+            ("biomeBlendRadius", Want::AtMost(2.0)),
+        ],
+        Mode::Pretty => &[],
+    }
+}
+
+fn num(v: &str) -> Option<f64> {
+    v.trim_matches('"').parse().ok()
+}
+
+fn fmt_num(old: &str, n: f64) -> String {
+    let s = if old.contains('.') { format!("{n:.1}") } else { format!("{}", n as i64) };
+    if old.starts_with('"') { format!("\"{s}\"") } else { s }
+}
+
+/// Новое значение строки или None — уже как надо / формат не тот
+fn adjust(old: &str, want: Want) -> Option<String> {
+    let new = match want {
+        Want::AtMost(n) => (num(old)? > n).then(|| fmt_num(old, n))?,
+        Want::AtLeast(n) => (num(old)? < n).then(|| fmt_num(old, n))?,
+        Want::Flag(b) => match old.trim_matches('"') {
+            "true" | "false" => b.to_string(),
+            // Старые версии: мягкое освещение 0..2
+            v if v.parse::<f64>().is_ok() => if b { (num(v)? == 0.0).then(|| "2".to_string())? } else { "0".to_string() },
+            _ => return None,
+        },
+        Want::Word(w) => {
+            if old.starts_with('"') { format!("\"{w}\"") } else { w.to_string() }
+        }
+    };
+    (new != old).then_some(new)
+}
+
+/// Строки options.txt, которые поменяет режим: (ключ, было, станет)
+pub fn graphics_changes(options: &str, mode: Mode) -> Vec<(String, String, String)> {
+    let lines = crate::engine::game::shared_options::parse(options);
+    let mut out = Vec::new();
+    for (key, want) in graphics(mode) {
+        if let Some((_, old)) = lines.iter().find(|(k, _)| k == key) {
+            if let Some(new) = adjust(old, *want) {
+                out.push((key.to_string(), old.clone(), new));
+            }
+        }
+    }
+    out
+}
+
+/// Понятное название настройки и значения
+fn describe(key: &str, value: &str) -> (String, String) {
+    let v = value.trim_matches('"');
+    let flag = |v: &str| if v == "true" || (v != "false" && v != "0") { "вкл" } else { "выкл" }.to_string();
+    match key {
+        "renderDistance" => ("Дальность прорисовки".into(), format!("{v} чанков")),
+        "simulationDistance" => ("Дальность симуляции".into(), format!("{v} чанков")),
+        "graphicsMode" => ("Графика".into(), match v { "0" => "быстрая", "1" => "детальная", _ => "превосходная" }.into()),
+        "fancyGraphics" => ("Графика".into(), if v == "true" { "детальная" } else { "быстрая" }.into()),
+        "particles" => ("Частицы".into(), match v { "0" => "все", "1" => "меньше", _ => "минимум" }.into()),
+        "ao" => ("Мягкое освещение".into(), flag(v)),
+        "renderClouds" | "clouds" => ("Облака".into(), match v { "false" => "выкл", "fast" => "быстрые", _ => "детальные" }.into()),
+        "entityShadows" => ("Тени существ".into(), flag(v)),
+        "biomeBlendRadius" => ("Смешивание биомов".into(), if v == "0" { "выкл".into() } else { format!("{v}") }),
+        "mipmapLevels" => ("MIP-текстуры".into(), if v == "0" { "выкл".into() } else { format!("уровень {v}") }),
+        "entityDistanceScaling" => ("Дальность существ".into(), format!("{}%", (num(v).unwrap_or(1.0) * 100.0).round())),
+        "enableVsync" => ("Вертикальная синхронизация".into(), flag(v)),
+        _ => (key.into(), v.into()),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeedupSetting {
+    pub key: String,
+    pub label: String,
+    pub from: String,
+    pub to: String,
+}
+
+fn settings_view(options: &str, mode: Mode) -> Vec<SpeedupSetting> {
+    graphics_changes(options, mode)
+        .into_iter()
+        .map(|(key, old, new)| {
+            let (label, from) = describe(&key, &old);
+            let (_, to) = describe(&key, &new);
+            SpeedupSetting { key, label, from, to }
+        })
+        .collect()
+}
+
+fn options_path(instance_id: &str) -> Result<std::path::PathBuf> {
+    Ok(crate::engine::core::paths::instance_game_dir(instance_id)?.join("options.txt"))
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpeedupMod {
@@ -61,6 +231,8 @@ pub struct SpeedupMod {
     /// add — поставим; have — уже есть; conflict — мешает другой мод; none — нет для этой версии
     pub status: String,
     pub note: Option<String>,
+    /// В какие режимы входит: super / medium / pretty
+    pub modes: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -81,6 +253,19 @@ pub struct SpeedupPlan {
     pub memory: SpeedupMemory,
     /// Есть что вернуть («Вернуть как было»)
     pub can_undo: bool,
+    /// Что поменяем в настройках игры — по режимам
+    pub settings: SpeedupSettings,
+    /// В сборку ещё не играли (нет options.txt) — графику настроить пока нельзя
+    pub no_options: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeedupSettings {
+    #[serde(rename = "super")]
+    pub super_: Vec<SpeedupSetting>,
+    pub medium: Vec<SpeedupSetting>,
+    pub pretty: Vec<SpeedupSetting>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -95,6 +280,9 @@ struct Backup {
     /// Новые файлы в mods
     #[serde(default)]
     added_files: Vec<String>,
+    /// Строки options.txt до ускорения (ключ → прежнее значение)
+    #[serde(default)]
+    options: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     at: String,
 }
@@ -164,7 +352,7 @@ pub async fn speedup_plan(http: State<'_, HttpClient>, instance_id: String) -> C
     if list.is_empty() {
         unsupported = Some(
             "Ускоряющие моды ставятся только в сборку с загрузчиком (Fabric, Quilt, Forge или NeoForge). \
-             Здесь можно подобрать только память."
+             Здесь можно подобрать только память и графику."
                 .to_string(),
         );
     } else {
@@ -173,6 +361,8 @@ pub async fn speedup_plan(http: State<'_, HttpClient>, instance_id: String) -> C
 
     let adding = mods.iter().filter(|m| m.status == "add").count();
     let mod_count = files.len() + adding;
+    let options = std::fs::read_to_string(options_path(&instance_id).map_err(err)?).ok();
+    let opts = options.as_deref().unwrap_or("");
     Ok(SpeedupPlan {
         unsupported,
         mods,
@@ -183,6 +373,12 @@ pub async fn speedup_plan(http: State<'_, HttpClient>, instance_id: String) -> C
             total_mb: total,
         },
         can_undo,
+        settings: SpeedupSettings {
+            super_: settings_view(opts, Mode::Super),
+            medium: settings_view(opts, Mode::Medium),
+            pretty: settings_view(opts, Mode::Pretty),
+        },
+        no_options: options.is_none(),
     })
 }
 
@@ -271,6 +467,7 @@ async fn plan_mods(
             icon_url: p.icon_url.clone(),
             status: status.to_string(),
             note,
+            modes: modes_for(c),
         });
     }
     Ok(out)
@@ -282,6 +479,27 @@ pub struct SpeedupResult {
     pub installed: Vec<String>,
     pub failed: Vec<String>,
     pub memory_mb: u32,
+    /// Сколько настроек графики поменяли
+    pub settings_changed: usize,
+}
+
+/// Заменить значения строк options.txt (остальное — как было, порядок тот же)
+fn set_options<'a>(text: &str, values: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    let values: Vec<(&str, &str)> = values.collect();
+    let mut out = String::new();
+    for line in text.lines() {
+        let key = line.split_once(':').map(|(k, _)| k);
+        match key.and_then(|k| values.iter().find(|(vk, _)| *vk == k)) {
+            Some((k, v)) => {
+                out.push_str(k);
+                out.push(':');
+                out.push_str(v);
+            }
+            None => out.push_str(line.trim_end_matches('\r')),
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// Поставить выбранные моды и выставить память. Прежнее состояние запоминаем для отката.
@@ -292,6 +510,8 @@ pub async fn speedup_apply(
     instance_id: String,
     project_ids: Vec<String>,
     memory_mb: Option<u32>,
+    mode: Option<String>,
+    graphics: Option<bool>,
 ) -> CmdResult<SpeedupResult> {
     let Some(_guard) = watcher.begin_prepare(&instance_id) else {
         return Err("Сборка сейчас запущена — закройте игру и попробуйте снова".into());
@@ -335,7 +555,25 @@ pub async fn speedup_apply(
         store::save(&instance).map_err(err)?;
     }
 
-    if backup.memory_mb.is_some() || !backup.added_files.is_empty() {
+    // Графика по режиму: прежние значения — в резервную копию (только первое, чтобы вернуть исходные)
+    let mut settings_changed = 0;
+    if graphics.unwrap_or(true) {
+        let mode = Mode::parse(mode.as_deref());
+        let path = options_path(&instance_id).map_err(err)?;
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let changes = graphics_changes(&text, mode);
+            if !changes.is_empty() {
+                for (k, old, _) in &changes {
+                    backup.options.entry(k.clone()).or_insert_with(|| old.clone());
+                }
+                let next = set_options(&text, changes.iter().map(|(k, _, v)| (k.as_str(), v.as_str())));
+                std::fs::write(&path, next).map_err(|e| e.to_string())?;
+                settings_changed = changes.len();
+            }
+        }
+    }
+
+    if backup.memory_mb.is_some() || !backup.added_files.is_empty() || !backup.options.is_empty() {
         if backup.at.is_empty() {
             backup.at = chrono::Local::now().to_rfc3339();
         }
@@ -343,7 +581,7 @@ pub async fn speedup_apply(
         std::fs::write(path, serde_json::to_vec_pretty(&backup).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
     }
-    Ok(SpeedupResult { installed, failed, memory_mb: instance.memory_mb })
+    Ok(SpeedupResult { installed, failed, memory_mb: instance.memory_mb, settings_changed })
 }
 
 /// «Вернуть как было»: убрать поставленные ускорением моды и вернуть память
@@ -372,6 +610,13 @@ pub async fn speedup_undo(watcher: State<'_, GameWatcher>, instance_id: String) 
     index.entries.retain(|k, _| !backup.added_projects.contains(k));
     save_index(&instance_id, &index).map_err(err)?;
 
+    if !backup.options.is_empty() {
+        let path = options_path(&instance_id).map_err(err)?;
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let next = set_options(&text, backup.options.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+            std::fs::write(&path, next).map_err(|e| e.to_string())?;
+        }
+    }
     if let Some(mb) = backup.memory_mb {
         let mut instance = store::get(&instance_id).map_err(err)?;
         instance.memory_mb = mb;
@@ -383,7 +628,41 @@ pub async fn speedup_undo(watcher: State<'_, GameWatcher>, instance_id: String) 
 
 #[cfg(test)]
 mod tests {
-    use super::suggest_memory;
+    use super::*;
+
+    #[test]
+    fn modes_change_graphics() {
+        let modern = "version:3465\nrenderDistance:16\nsimulationDistance:12\ngraphicsMode:2\nparticles:0\nao:true\nrenderClouds:\"true\"\nentityShadows:true\nbiomeBlendRadius:2\nmipmapLevels:4\nentityDistanceScaling:1.0\nenableVsync:true\n";
+        let sup = graphics_changes(modern, Mode::Super);
+        let get = |c: &Vec<(String, String, String)>, k: &str| c.iter().find(|x| x.0 == k).map(|x| x.2.clone());
+        assert_eq!(get(&sup, "renderDistance").as_deref(), Some("6"));
+        assert_eq!(get(&sup, "renderClouds").as_deref(), Some("\"false\""));
+        assert_eq!(get(&sup, "entityDistanceScaling").as_deref(), Some("0.5"));
+        assert_eq!(get(&sup, "ao").as_deref(), Some("false"));
+        assert_eq!(sup.len(), 11, "fancyGraphics и clouds в этой версии нет — не трогаем");
+        let mid = graphics_changes(modern, Mode::Medium);
+        assert_eq!(get(&mid, "renderDistance").as_deref(), Some("12"));
+        assert_eq!(get(&mid, "graphicsMode").as_deref(), Some("1"));
+        assert_eq!(get(&mid, "biomeBlendRadius"), None, "2 — уже в пределах");
+        assert!(graphics_changes(modern, Mode::Pretty).is_empty());
+        // Уже низко — не поднимаем
+        assert!(graphics_changes("renderDistance:4\n", Mode::Medium).is_empty());
+        // Старая версия: мягкое освещение числом, графика флагом
+        let old = graphics_changes("ao:2\nfancyGraphics:true\nclouds:true\n", Mode::Super);
+        assert_eq!(old.iter().map(|x| x.2.as_str()).collect::<Vec<_>>(), ["false", "0", "false"]);
+    }
+
+    #[test]
+    fn options_rewritten_in_place() {
+        let text = "version:1\r\nrenderDistance:16\r\nlang:ru_ru\r\n";
+        assert_eq!(set_options(text, [("renderDistance", "6")].into_iter()), "version:1\nrenderDistance:6\nlang:ru_ru\n");
+    }
+
+    #[test]
+    fn quiet_mods_only_in_pretty() {
+        assert!(!modes_for(&SODIUM).contains(&"pretty".to_string()));
+        assert!(modes_for(&LITHIUM).contains(&"pretty".to_string()));
+    }
 
     #[test]
     fn memory_follows_mod_count_and_ram() {

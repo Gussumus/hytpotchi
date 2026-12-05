@@ -21,6 +21,9 @@
  * Готовый черновик модельер отправляет на рассмотрение (models/submit), админ одобряет
  * (models/approve — предмет уходит в магазин, автору выдаётся бесплатно) или отклоняет с
  * комментарием (models/reject). Модельер видит и меняет только свои черновики.
+ *
+ * Админ тоже может сохранить модель черновиком (models/save {draft: true}, ROADMAP 5): её нет в магазине,
+ * примерить может только он; «Опубликовать» (models/publish) — сразу в магазин, без рассмотрения.
  */
 import { BASE_CATALOG, CATALOG, DEFAULT_RETIRED, removedList, retiredList, setCustomItems, setRemoved, setRetired, type CustomItem, type MeshPart } from './cosmetics.ts'
 
@@ -391,10 +394,15 @@ export async function saveModel(env: ModelsEnv, body: Record<string, unknown>, a
     model.status = 'draft'
     model.author = me
   } else if (prev?.status) {
-    // Админ поправил чужой черновик — он остаётся черновиком того же автора
+    // Админ поправил черновик — он остаётся черновиком того же автора
     model.status = prev.status
     model.author = prev.author
     if (prev.note) model.note = prev.note
+  } else if (body.draft === true) {
+    // Админ сохраняет новую модель черновиком: в магазине её нет, пока не опубликует
+    if (prev) throw new ModelError('Эта модель уже в магазине — чтобы спрятать её, снимите с продажи')
+    model.status = 'draft'
+    model.author = me
   }
   const dir = dirOf(model.id)
   for (const [name, data] of files) await env.SKINS.put(`${FILE_PREFIX}${dir}/${name}`, data)
@@ -443,6 +451,20 @@ export async function approveModel(env: ModelsEnv, body: Record<string, unknown>
     list.map((m) => (m.id === model.id ? { ...rest, name, price } : m)),
   )
   return { ...(await listModels(env, actor)), author: model.author ?? '' }
+}
+
+/** Админ: опубликовать свой черновик — сразу в магазин, без рассмотрения (чужой — через «Одобрить») */
+export async function publishModel(env: ModelsEnv, id: unknown, actor: ModelActor) {
+  if (!actor.staff) throw new ModelError('Опубликовать может только админ', 403)
+  const { list, model } = await editable(env, id, actor)
+  if (!model.status) throw new ModelError('Эта модель уже в магазине')
+  if (model.author !== actor.nick.toLowerCase()) throw new ModelError('Это черновик модельера — одобрите его после рассмотрения')
+  const { status: _s, note: _n, ...rest } = model
+  await writeIndex(
+    env,
+    list.map((m) => (m.id === model.id ? rest : m)),
+  )
+  return listModels(env, actor)
 }
 
 /** Админ: вернуть модель автору с комментарием, что исправить */

@@ -230,6 +230,34 @@ assert.equal(await cosmeticsNick(env, 'Stranger'), 'Stranger')
   assert.equal((await call2('/api/account/microsoft', { mcToken: mc, proof, secret })).status, 401, 'истекло')
   assert.equal(await verifyProof(KEY, null, secret), null)
   assert.equal(await verifyProof(KEY, { ...proof, exp: Date.now() + 10 * PROOF_TTL }, secret), null, 'слишком долгий срок')
+
+  // Админка «Аккаунт его — привязать лицензию» (ROADMAP 39): лицензию по нику нашёл релей
+  const { signNameProof } = await import(new URL('../src/mojangproof.ts', import.meta.url).href)
+  const reg = await call2('/api/account/register', { nick: 'Linked', password: 'password-1' })
+  assert.equal(reg.status, 200, JSON.stringify(reg.body))
+  const lic = { id: uuid(11), name: 'Linked' }
+  const np = await signNameProof(KEY, lic, clock)
+  const link = (proof, nick = 'Linked') => call2('/internal/admin/player/link-microsoft', { nick, proof })
+  assert.equal((await link(undefined)).status, 404, 'без релея Mojang (заблокирован) — лицензии не найти')
+  assert.equal((await link(null)).status, 404, 'релей сказал: такой лицензии нет')
+  assert.equal((await link(await signNameProof('w'.repeat(40), lic, clock))).status, 400, 'чужой ключ')
+  assert.equal((await link({ ...np, name: 'Other' })).status, 400, 'подменённый ник')
+  assert.equal((await link('junk')).status, 400, 'мусор вместо подтверждения')
+  assert.equal((await link(proof)).status, 400, 'подтверждение входа не годится для поиска по нику')
+  const other = await call2('/api/account/register', { nick: 'Another', password: 'password-1' })
+  assert.equal(other.status, 200)
+  assert.equal((await link(np, 'Another')).status, 400, 'лицензия другого ника')
+  const ok = await link(np)
+  assert.equal(ok.status, 200, JSON.stringify(ok.body))
+  assert.equal(ok.body.microsoft, true)
+  // Вход этой лицензией попадает в тот же аккаунт
+  const lsecret = 'l'.repeat(48)
+  const lproof = await signProof(KEY, lic, await sha256Hex(lsecret), clock)
+  const login = await call2('/api/account/microsoft', { mcToken: mc, proof: lproof, secret: lsecret })
+  assert.equal(login.status, 200, JSON.stringify(login.body))
+  assert.equal(login.body.user.id, reg.body.user.id)
+  clock += PROOF_TTL + 1
+  assert.equal((await link(np)).status, 400, 'истекло')
 }
 
 console.log('microsoft: все проверки пройдены')

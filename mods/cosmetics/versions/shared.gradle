@@ -50,6 +50,7 @@ loom {
 		client {
 			vmArg '-Dhytpotchi.server=https://hytpotchi-skins.akiom31.workers.dev'
 			vmArg '-Dhytpotchi.cosmetics.screenshot=10'
+			vmArg '-Dhytpotchi.splash.shot=1'
 			programArgs '--username', 'gussumus'
 		}
 	}

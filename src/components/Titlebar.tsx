@@ -1,5 +1,6 @@
 import { windowAction } from '../lib/ipc'
 import { IconMinus, IconSquare, IconX, Logo } from './Icons'
+import { Bell } from './Bell'
 
 export function Titlebar() {
   return (
@@ -9,6 +10,7 @@ export function Titlebar() {
         <span data-tauri-drag-region>Hytpotchi</span>
       </div>
       <div className="titlebar-controls">
+        <Bell />
         <button className="win-btn" onClick={() => windowAction('minimize')} aria-label="Свернуть">
           <IconMinus size={14} />
         </button>

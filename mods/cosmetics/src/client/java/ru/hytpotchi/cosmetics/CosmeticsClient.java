@@ -17,6 +17,7 @@ public final class CosmeticsClient implements ClientModInitializer {
 	@Override
 	@SuppressWarnings({"unchecked", "rawtypes"})
 	public void onInitializeClient() {
+		Splash.install();
 		Cosmetics.init(System.getProperty("hytpotchi.server"));
 		LivingEntityRenderLayerRegistrationCallback.EVENT.register((type, renderer, helper, context) -> {
 			if (renderer instanceof AvatarRenderer avatar) {

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { activeAccount, useStore } from '../store'
 import { api, openExternal } from '../lib/ipc'
-import type { ActiveSale, CosmeticDef, SkinProfile } from '../lib/types'
+import type { ActiveSale, CosmeticDef, Purchase, SkinProfile } from '../lib/types'
 import { SkinViewer3D } from '../components/SkinViewer3D'
-import { IconCheck, IconCrown, IconExternal, IconRefresh } from '../components/Icons'
+import { Modal } from '../components/Modal'
+import { IconCheck, IconCrown, IconExternal, IconGift, IconReceipt, IconRefresh } from '../components/Icons'
 
 /** Фильтры витрины: по месту на персонаже и «моё» */
 const FILTERS = [
@@ -24,7 +25,8 @@ type Filter = (typeof FILTERS)[number]['id']
 const PAY_WAIT_MS = 15 * 60_000
 const PAY_POLL_MS = 3000
 
-type Paying = { id: string; item: string; url: string; since: number }
+/** to — подарок: ник получателя */
+type Paying = { id: string; item: string; url: string; since: number; to?: string }
 
 /**
  * Ожидаемый платёж помним и вне этого экрана: игрок ушёл платить в браузер, переключил вкладку
@@ -76,6 +78,9 @@ export function Cosmetics() {
     if (account) savePaying(account.id, p)
   }
   const [busy, setBusy] = useState(false)
+  /** Подарок: открыто ли поле ника и что в нём */
+  const [giftTo, setGiftTo] = useState<string | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
 
   // Надетое: что хотим (уже на экране) и что последним подтвердил сервер.
   // Запросы на сервер идут строго по одному — иначе ответ старого запроса мог прийти последним
@@ -207,6 +212,22 @@ export function Cosmetics() {
     }
   }
 
+  /** Подарить предмет игроку `to`: платит этот аккаунт, предмет получит он после оплаты */
+  async function gift(c: CosmeticDef, to: string) {
+    if (!account) return
+    setBusy(true)
+    try {
+      const { paymentId, url } = await api.shopBuy(account.id, c.id, to)
+      setPaying({ id: paymentId, item: c.id, url, since: Date.now(), to })
+      setGiftTo(null)
+      toast('info', `Открыли оплату в браузере — после оплаты «${c.name}» получит ${to}`)
+    } catch (e) {
+      toast('error', (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   /** Купить набор акции: всё, чего ещё нет, одним платежом */
   async function buyBundle(sale: ActiveSale) {
     if (!account) return
@@ -234,7 +255,12 @@ export function Cosmetics() {
       if (r.status === 'succeeded') {
         setPaying(null)
         const bundle = sales.find((s) => s.bundle === p.item)
-        if (bundle) {
+        const itemName = catalog.find((c) => c.id === p.item)?.name ?? 'Предмет'
+        if (p.to) {
+          if (r.gift === 'payer') toast('success', `У ${p.to} «${itemName}» уже был — предмет достался вам`)
+          else if (r.gift === 'none') toast('error', `У ${p.to} и у вас «${itemName}» уже есть — напишите админу, деньги вернём`)
+          else toast('success', `Подарок отправлен: «${itemName}» теперь у ${p.to}`)
+        } else if (bundle) {
           toast('success', `Набор «${bundle.name}» — теперь ваш навсегда`)
         } else {
           const name = catalog.find((c) => c.id === p.item)?.name ?? 'Предмет'
@@ -295,7 +321,11 @@ export function Cosmetics() {
             а также Forge 1.20.1 — мод лаунчер ставит сам
           </p>
         </div>
+        <button className="btn ghost" onClick={() => setHistoryOpen(true)}>
+          <IconReceipt size={16} /> Мои покупки
+        </button>
       </div>
+      {historyOpen && <PurchaseHistory accountId={account.id} catalog={catalog} sales={sales} onClose={() => setHistoryOpen(false)} />}
 
       <div className="shop-layout">
         <section className="skin-stage shop-stage">
@@ -325,7 +355,7 @@ export function Cosmetics() {
                 </button>
               ) : paying?.item === current.id ? (
                 <div className="shop-paying">
-                  <span className="muted small">Ждём оплату в браузере…</span>
+                  <span className="muted small">{paying.to ? `Ждём оплату подарка для ${paying.to}…` : 'Ждём оплату в браузере…'}</span>
                   <div className="row">
                     <button className="btn ghost sm" onClick={() => openExternal(paying.url)}>
                       <IconExternal size={14} /> Открыть оплату ещё раз
@@ -345,7 +375,51 @@ export function Cosmetics() {
                   <IconCrown size={16} /> {shopOpen ? `Купить за ${current.price} ₽` : 'Скоро в продаже'}
                 </button>
               )}
-              {!owns && <span className="muted small">Покупка — навсегда, на аккаунт {account.username}</span>}
+              {!owns && paying?.item !== current.id && <span className="muted small">Покупка — навсегда, на аккаунт {account.username}</span>}
+              {/* Подарок (ROADMAP 15): любому игроку Hytpotchi, оплата как обычно */}
+              {shopOpen && current.price > 0 && !current.retired && paying?.item !== current.id &&
+                (giftTo === null ? (
+                  <button className="btn ghost sm" disabled={busy || paying !== null} onClick={() => setGiftTo('')}>
+                    <IconGift size={14} /> Подарить
+                  </button>
+                ) : (
+                  <form
+                    className="shop-gift"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void gift(current, giftTo.trim())
+                    }}
+                  >
+                    <label className="field">
+                      <span>Ник игрока Hytpotchi</span>
+                      <input
+                        autoFocus
+                        value={giftTo}
+                        maxLength={16}
+                        spellCheck={false}
+                        placeholder="Например, Alex"
+                        onChange={(e) => setGiftTo(e.target.value.replace(/\s/g, ''))}
+                      />
+                    </label>
+                    <div className="row">
+                      <button
+                        type="submit"
+                        className="btn primary sm"
+                        disabled={busy || paying !== null || !/^[A-Za-z0-9_]{3,16}$/.test(giftTo) || giftTo.toLowerCase() === account.username.toLowerCase()}
+                      >
+                        <IconGift size={14} /> Подарить за {current.price} ₽
+                      </button>
+                      <button type="button" className="btn ghost sm" onClick={() => setGiftTo(null)}>
+                        Отмена
+                      </button>
+                    </div>
+                    <span className="muted small">
+                      {giftTo.toLowerCase() === account.username.toLowerCase() && giftTo
+                        ? 'Себе — просто купите предмет'
+                        : 'Предмет получит этот игрок после оплаты, ему придёт уведомление'}
+                    </span>
+                  </form>
+                ))}
               {!wearing && replaces.length > 0 && (
                 <span className="muted small">Вместо: {replaces.map((c) => c.name).join(', ')} — на одном месте</span>
               )}
@@ -434,6 +508,99 @@ export function Cosmetics() {
         </section>
       </div>
     </div>
+  )
+}
+
+const STATUS: Record<Purchase['status'], [string, string]> = {
+  succeeded: ['ok', 'Оплачено'],
+  pending: ['wait', 'Ждёт оплаты'],
+  canceled: ['off', 'Отменено'],
+}
+
+/** «Мои покупки» (ROADMAP 14): что, когда, за сколько, статус; подарки — кому и от кого */
+function PurchaseHistory({
+  accountId,
+  catalog,
+  sales,
+  onClose,
+}: {
+  accountId: string
+  catalog: CosmeticDef[]
+  sales: ActiveSale[]
+  onClose: () => void
+}) {
+  const [rows, setRows] = useState<Purchase[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const load = useCallback(() => {
+    setError(null)
+    api
+      .shopMine(accountId)
+      .then((r) => setRows(r.payments))
+      .catch((e) => setError((e as Error).message))
+  }, [accountId])
+  useEffect(load, [load])
+
+  const name = (p: Purchase) => {
+    const bundle = sales.find((s) => s.bundle === p.item)
+    if (bundle) return `Набор «${bundle.name}»`
+    if (p.item.startsWith('bundle_')) return `Набор: ${p.items.map((id) => catalog.find((c) => c.id === id)?.name ?? id).join(', ')}`
+    return catalog.find((c) => c.id === p.item)?.name ?? p.item
+  }
+  const when = (iso: string) =>
+    new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+  return (
+    <Modal
+      title="Мои покупки"
+      subtitle="Что куплено и подарено, когда и за сколько"
+      onClose={onClose}
+      width={560}
+      footer={
+        <button className="btn primary" onClick={onClose}>
+          Закрыть
+        </button>
+      }
+    >
+      {error ? (
+        <div className="shared-status error">
+          {error}{' '}
+          <button className="btn ghost sm" onClick={load}>
+            <IconRefresh size={14} /> Ещё раз
+          </button>
+        </div>
+      ) : rows === null ? (
+        <div className="row">
+          <span className="spinner xs" /> <span className="muted small">Загружаем…</span>
+        </div>
+      ) : rows.length === 0 ? (
+        <p className="muted">Покупок пока нет.</p>
+      ) : (
+        <ul className="purchases">
+          {rows.map((p) => {
+            const [cls, label] = STATUS[p.status] ?? ['off', p.status]
+            return (
+              <li key={p.id}>
+                <div className="purchase-main">
+                  <strong>
+                    {(p.to || p.from) && <IconGift size={14} />} {name(p)}
+                  </strong>
+                  <span className="muted small">
+                    {when(p.created)}
+                    {!p.from && ` · ${p.sum} ₽`}
+                    {p.to && ` · подарок для ${p.to}`}
+                    {p.from && ` · подарок от ${p.from}`}
+                  </span>
+                  {p.to && p.gift === 'payer' && <span className="muted small">У {p.to} он уже был — предмет достался вам</span>}
+                  {p.to && p.gift === 'none' && <span className="muted small">Был у обоих — напишите админу, деньги вернём</span>}
+                </div>
+                <span className={`purchase-status ${cls}`}>{p.from ? 'Получено' : label}</span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <p className="muted small">Оплатили, а предмета нет? Подождите 5 минут — сервер перепроверит оплату сам. Не появился — напишите админу и укажите время покупки.</p>
+    </Modal>
   )
 }
 

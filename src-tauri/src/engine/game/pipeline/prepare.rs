@@ -295,14 +295,54 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
         }
     }
 
+    // Общие настройки игры: клавиши, звук, язык, графика последней сыгранной сборки
+    if crate::engine::core::settings::load().shared_options {
+        match crate::engine::game::shared_options::apply(&instance) {
+            Ok(Some(from)) => console(format!("Настройки игры перенесены из сборки «{from}» (общие настройки)")),
+            Ok(None) => {}
+            Err(e) => console(format!("Общие настройки не перенесены: {e:#}")),
+        }
+    }
+
     // Миры друзей — сразу в списке серверов игры
     crate::engine::friends::before_launch(&app, &instance).await;
 
     // 7. План и запуск
     emit("starting", 0, 1);
     let game_dir = instance_game_dir(instance_id)?;
+    // Заставка Hytpotchi вместо логотипа Mojang — без мода: копия jar клиента со своей картинкой
+    // (Forge и NeoForge берут игру из своих файлов — у них заставку ставит мод косметики)
+    // В сборке свой мод экрана загрузки — нашу заставку не ставим (и мод косметики её не ставит)
+    let forge_like = matches!(instance.loader.as_deref(), Some("forge" | "neoforge"));
+    let own_splash = crate::engine::core::paths::instance_mods_dir(instance_id)
+        .ok()
+        .and_then(|d| crate::engine::game::splash::own_splash_mod(&d));
+    if let Some(m) = &own_splash {
+        console(format!("В сборке своя заставка ({m}) — заставку Hytpotchi не ставим"));
+    }
+    let client_jar = if forge_like || own_splash.is_some() {
+        None
+    } else {
+        match crate::engine::game::install::client_jar_path(&manifest)
+            .and_then(|p| crate::engine::game::splash::patched_jar(&p))
+        {
+            Ok(p) => p,
+            Err(e) => {
+                console(format!("Заставка Hytpotchi не подключена: {e:#}"));
+                None
+            }
+        }
+    };
+    if own_splash.is_none() {
+        if let Err(e) = crate::engine::game::splash::dark_background(&game_dir, &instance.game_version) {
+            log::warn!("Тёмный фон загрузки не выставлен: {e:#}");
+        }
+    }
     let mut extra_jvm = auth_jvm;
     extra_jvm.extend(instance.jvm_args.split_whitespace().map(String::from));
+    if own_splash.is_some() {
+        extra_jvm.push("-Dhytpotchi.splash=false".into());
+    }
     let plan = plan_launch(LaunchContext {
         manifest: &manifest,
         java: &java,
@@ -313,6 +353,7 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
         extra_jvm_args: &extra_jvm,
         account: &session,
         server,
+        client_jar,
     })?;
     let child = start_game(&plan)?;
 

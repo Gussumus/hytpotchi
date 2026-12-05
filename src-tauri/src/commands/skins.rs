@@ -284,11 +284,12 @@ pub async fn shop_buy(
     store: State<'_, AccountStore>,
     account_id: String,
     item: String,
+    to: Option<String>,
 ) -> CmdResult<serde_json::Value> {
     use tauri_plugin_opener::OpenerExt;
     let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
     let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
-    let v = crate::engine::skins::cosmetics::buy(&http, &vault, &server, &account, &item).await.map_err(err)?;
+    let v = crate::engine::skins::cosmetics::buy(&http, &vault, &server, &account, &item, to.as_deref()).await.map_err(err)?;
     let url = v["url"].as_str().unwrap_or_default().to_string();
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
     Ok(v)
@@ -306,6 +307,71 @@ pub async fn shop_payment(
     let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
     let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
     crate::engine::skins::cosmetics::payment(&http, &vault, &server, &account, &payment_id).await.map_err(err)
+}
+
+/// «Мои покупки» в «Косметике»: что, когда, за сколько, статус; подарки — кому и от кого
+#[command]
+pub async fn shop_mine(
+    http: State<'_, HttpClient>,
+    vault: State<'_, TokenVault>,
+    store: State<'_, AccountStore>,
+    account_id: String,
+) -> CmdResult<serde_json::Value> {
+    let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    crate::engine::skins::cosmetics::purchases(&http, &vault, &server, &account).await.map_err(err)
+}
+
+/// Новые подарки этому аккаунту ({gifts}); seen = true — отметить, что игрок их увидел
+#[command]
+pub async fn shop_gifts(
+    http: State<'_, HttpClient>,
+    vault: State<'_, TokenVault>,
+    store: State<'_, AccountStore>,
+    account_id: String,
+    seen: Option<bool>,
+) -> CmdResult<serde_json::Value> {
+    let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    crate::engine::skins::cosmetics::new_gifts(&http, &vault, &server, &account, seen.unwrap_or(false)).await.map_err(err)
+}
+
+/// Колокольчик: последние уведомления аккаунта Hytpotchi ({items, unread, readAt})
+#[command]
+pub async fn notices_list(
+    http: State<'_, HttpClient>,
+    vault: State<'_, TokenVault>,
+    store: State<'_, AccountStore>,
+    account_id: String,
+) -> CmdResult<serde_json::Value> {
+    let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    crate::engine::skins::cosmetics::notices(&http, &vault, &server, &account).await.map_err(err)
+}
+
+/// Колокольчик: прочитано всё до `at` (мс)
+#[command]
+pub async fn notices_read(
+    http: State<'_, HttpClient>,
+    vault: State<'_, TokenVault>,
+    store: State<'_, AccountStore>,
+    account_id: String,
+    at: f64,
+) -> CmdResult<serde_json::Value> {
+    let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    crate::engine::skins::cosmetics::notices_read(&http, &vault, &server, &account, at).await.map_err(err)
+}
+
+/// Уведомление Windows (когда лаунчер свёрнут или в трее). Ошибку не показываем — это не главное
+#[command]
+pub fn desktop_notify(app: tauri::AppHandle, title: String, body: String) {
+    use tauri_plugin_notification::NotificationExt;
+    let title: String = title.chars().take(64).collect();
+    let body: String = body.chars().take(200).collect();
+    if let Err(e) = app.notification().builder().title(title).body(body).show() {
+        log::warn!("Уведомление Windows не показано: {e}");
+    }
 }
 
 /// Объявление от админов (показывается на главной). Без сервера — пусто
@@ -349,6 +415,28 @@ pub async fn achievements_sync(
     crate::engine::skins::cosmetics::achievements(&http, &vault, &server, &account, &ids).await.map_err(err)
 }
 
+/// «Пригласи друга» (ROADMAP 22): action — me | enter | device. Для device лаунчер сам добавляет метку компьютера
+#[command]
+pub async fn referral_call(
+    http: State<'_, HttpClient>,
+    vault: State<'_, TokenVault>,
+    store: State<'_, AccountStore>,
+    account_id: String,
+    action: String,
+    body: Option<serde_json::Value>,
+) -> CmdResult<serde_json::Value> {
+    if !matches!(action.as_str(), "me" | "enter" | "device") {
+        return Err("Нет такого действия".into());
+    }
+    let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    let mut body = body.unwrap_or_else(|| serde_json::json!({}));
+    if action == "device" {
+        body["device"] = serde_json::Value::String(crate::engine::skins::cosmetics::device_id().map_err(err)?);
+    }
+    crate::engine::skins::cosmetics::referral(&http, &vault, &server, &account, &action, body).await.map_err(err)
+}
+
 /// Вкладка «Админ»: любое действие админки на сервере (me, admins, stats, crashes, player, sales…)
 #[command]
 pub async fn admin_call(
@@ -361,7 +449,17 @@ pub async fn admin_call(
 ) -> CmdResult<serde_json::Value> {
     let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
     let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
-    let body = body.unwrap_or_else(|| serde_json::json!({}));
+    let mut body = body.unwrap_or_else(|| serde_json::json!({}));
+    // Привязать лицензию по нику: лицензию ищет релей (Mojang не отвечает серверу), сервер проверит подпись
+    if action == "player/link-microsoft" {
+        let nick = body["nick"].as_str().unwrap_or_default().to_string();
+        match crate::engine::accounts::hytpotchi::license_by_name(&http, &nick).await {
+            Ok(Some(proof)) => body["proof"] = proof,
+            Ok(None) => {}
+            // Не вышло — сервер попробует спросить Mojang сам и скажет, если не получится
+            Err(e) => log::warn!("Лицензия {nick} через релей не проверена: {e:#}"),
+        }
+    }
     crate::engine::skins::cosmetics::admin_call(&http, &vault, &server, &account, &action, body).await.map_err(err)
 }
 

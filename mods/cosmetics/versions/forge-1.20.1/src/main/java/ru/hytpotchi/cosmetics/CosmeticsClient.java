@@ -28,6 +28,7 @@ public final class CosmeticsClient {
 	private CosmeticsClient() {}
 
 	static void init(IEventBus modBus) {
+		Splash.install(modBus);
 		cosmetics = Cosmetics.start(new Cosmetics.Platform<ResourceLocation>() {
 			@Override
 			public ResourceLocation white() {

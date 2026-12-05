@@ -2,14 +2,23 @@ import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { api } from '../lib/ipc'
 import { formatMemory } from '../lib/format'
-import type { Instance, RepairProblem, RepairReport, RepairResult, SpeedupPlan } from '../lib/types'
+import type { Instance, RepairProblem, RepairReport, RepairResult, SpeedupMode, SpeedupPlan } from '../lib/types'
 import { Modal } from './Modal'
 import { IconAlert, IconCheck, IconCoffee, IconFolder, IconPuzzle, IconRefresh, IconSliders, IconWrench, IconZap } from './Icons'
 import '../styles-tools.css'
 
+/** Режимы ускорения — сверху окна */
+const MODES: { id: SpeedupMode; icon: string; title: string; text: string }[] = [
+  { id: 'super', icon: '🚀', title: 'Супер', text: 'Максимум FPS: все моды и графика на минимум' },
+  { id: 'medium', icon: '⚡', title: 'Среднее', text: 'Все моды и разумная графика — для большинства' },
+  { id: 'pretty', icon: '✨', title: 'Красиво', text: 'Графику не трогаем, только незаметные моды' },
+]
+const MODE_KEY = 'hyt.speedupMode'
+
 /**
  * «Ускорить игру» (ROADMAP 31): какие моды оптимизации поставим и сколько памяти дадим.
- * Всё ставится галочками, «Вернуть как было» убирает ровно то, что поставили.
+ * Режим сверху выбирает набор модов и настройки графики; всё можно поправить галочками,
+ * «Вернуть как было» убирает ровно то, что поставили, и возвращает прежние настройки.
  */
 export function SpeedupModal({ inst, onClose }: { inst: Instance; onClose: () => void }) {
   const toast = useStore((s) => s.toast)
@@ -19,6 +28,19 @@ export function SpeedupModal({ inst, onClose }: { inst: Instance; onClose: () =>
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [memory, setMemory] = useState(true)
   const [busy, setBusy] = useState<'apply' | 'undo' | null>(null)
+  const [mode, setModeState] = useState<SpeedupMode>(() => {
+    const saved = localStorage.getItem(MODE_KEY)
+    return saved === 'super' || saved === 'pretty' ? saved : 'medium'
+  })
+  const [graphics, setGraphics] = useState(true)
+
+  /** Сменить режим: галочки модов — заново под режим */
+  function setMode(m: SpeedupMode, p = plan) {
+    setModeState(m)
+    localStorage.setItem(MODE_KEY, m)
+    setGraphics(true)
+    if (p) setPicked(new Set(p.mods.filter((x) => x.status === 'add' && x.modes.includes(m)).map((x) => x.projectId)))
+  }
 
   async function load() {
     setPlan(null)
@@ -26,7 +48,7 @@ export function SpeedupModal({ inst, onClose }: { inst: Instance; onClose: () =>
     try {
       const p = await api.speedupPlan(inst.id)
       setPlan(p)
-      setPicked(new Set(p.mods.filter((m) => m.status === 'add').map((m) => m.projectId)))
+      setMode(mode, p)
       setMemory(p.memory.suggestedMb !== p.memory.currentMb)
     } catch (e) {
       setError((e as Error).message)
@@ -38,21 +60,24 @@ export function SpeedupModal({ inst, onClose }: { inst: Instance; onClose: () =>
   }, [inst.id])
 
   const memoryChange = plan && plan.memory.suggestedMb !== plan.memory.currentMb
-  const nothing = picked.size === 0 && !(memory && memoryChange)
+  const settings = plan?.settings[mode] ?? []
+  const nothing = picked.size === 0 && !(memory && memoryChange) && !(graphics && settings.length > 0)
+  const mods = plan?.mods.filter((m) => m.modes.includes(mode)) ?? []
 
   async function apply() {
     if (!plan) return
     setBusy('apply')
     try {
-      const res = await api.speedupApply(inst.id, [...picked], memory && memoryChange ? plan.memory.suggestedMb : null)
+      const ids = [...picked].filter((id) => mods.some((m) => m.projectId === id))
+      const res = await api.speedupApply(inst.id, ids, memory && memoryChange ? plan.memory.suggestedMb : null, mode, graphics && settings.length > 0)
       await refreshInstances()
       if (res.failed.length) toast('error', `Не всё поставилось: ${res.failed.join('; ')}`)
-      toast(
-        'success',
-        res.installed.length
-          ? `Готово: ${res.installed.join(', ')}. Память — ${formatMemory(res.memoryMb)}`
-          : `Готово: память — ${formatMemory(res.memoryMb)}`,
-      )
+      const parts = [
+        res.installed.length ? res.installed.join(', ') : '',
+        res.settingsChanged ? `настроек графики — ${res.settingsChanged}` : '',
+        `память — ${formatMemory(res.memoryMb)}`,
+      ].filter(Boolean)
+      toast('success', `Готово: ${parts.join('. ')}`)
       onClose()
     } catch (e) {
       toast('error', (e as Error).message)
@@ -66,7 +91,7 @@ export function SpeedupModal({ inst, onClose }: { inst: Instance; onClose: () =>
     try {
       const n = await api.speedupUndo(inst.id)
       await refreshInstances()
-      toast('success', n ? `Вернули как было: убрано файлов — ${n}` : 'Вернули как было')
+      toast('success', n ? `Вернули как было: убрано файлов — ${n}, настройки игры — прежние` : 'Вернули как было')
       onClose()
     } catch (e) {
       toast('error', (e as Error).message)
@@ -119,8 +144,19 @@ export function SpeedupModal({ inst, onClose }: { inst: Instance; onClose: () =>
         <div className="tool-empty muted">Подбираем моды под Minecraft {inst.gameVersion}…</div>
       ) : (
         <div className="tool-list">
+          <div className="speedup-modes" role="radiogroup" aria-label="Режим ускорения">
+            {MODES.map((m) => (
+              <button key={m.id} role="radio" aria-checked={mode === m.id} className={`speedup-mode ${mode === m.id ? 'on' : ''}`} onClick={() => setMode(m.id)}>
+                <span className="speedup-mode-icon" aria-hidden>
+                  {m.icon}
+                </span>
+                <strong>{m.title}</strong>
+                <span className="muted small">{m.text}</span>
+              </button>
+            ))}
+          </div>
           {plan.unsupported && <div className="tool-note">{plan.unsupported}</div>}
-          {plan.mods.map((m) => {
+          {mods.map((m) => {
             const can = m.status === 'add'
             return (
               <label key={m.projectId} className={`tool-row ${can ? '' : 'off'}`}>
@@ -136,6 +172,33 @@ export function SpeedupModal({ inst, onClose }: { inst: Instance; onClose: () =>
               </label>
             )
           })}
+          {mode !== 'pretty' && (
+            <label className={`tool-row ${settings.length ? '' : 'off'}`}>
+              <input type="checkbox" disabled={!settings.length} checked={settings.length ? graphics : !plan.noOptions} onChange={() => setGraphics((v) => !v)} />
+              <span className="tool-icon">
+                <IconZap size={16} />
+              </span>
+              <span className="tool-text">
+                <strong>
+                  Настройки графики
+                  {!settings.length && !plan.noOptions && <span className="tag">уже настроено</span>}
+                </strong>
+                {plan.noOptions ? (
+                  <span className="muted small">В эту сборку ещё не играли — запустите её один раз, и здесь можно будет настроить графику.</span>
+                ) : settings.length ? (
+                  <span className="speedup-settings small">
+                    {settings.map((s) => (
+                      <span key={s.key}>
+                        {s.label}: <span className="muted">{s.from}</span> → {s.to}
+                      </span>
+                    ))}
+                  </span>
+                ) : (
+                  <span className="muted small">Графика уже не выше, чем нужно для этого режима.</span>
+                )}
+              </span>
+            </label>
+          )}
           <label className={`tool-row ${memoryChange ? '' : 'off'}`}>
             <input type="checkbox" disabled={!memoryChange} checked={memoryChange ? memory : true} onChange={() => setMemory((v) => !v)} />
             <span className="tool-icon">
@@ -152,7 +215,7 @@ export function SpeedupModal({ inst, onClose }: { inst: Instance; onClose: () =>
               </span>
             </span>
           </label>
-          {plan.canUndo && <div className="muted small">Ускорение здесь уже включали. «Вернуть как было» уберёт поставленные моды и вернёт память.</div>}
+          {plan.canUndo && <div className="muted small">Ускорение здесь уже включали. «Вернуть как было» уберёт поставленные моды, вернёт память и прежние настройки игры.</div>}
         </div>
       )}
     </Modal>

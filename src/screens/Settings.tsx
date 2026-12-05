@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { api } from '../lib/ipc'
-import type { JavaList } from '../lib/types'
+import type { JavaList, SharedOptionsView } from '../lib/types'
 import { formatMemory } from '../lib/format'
 import { IconCoffee, IconDownload, IconFolder } from '../components/Icons'
 import { SharedSkinsSettings } from '../components/SharedSkinsSettings'
 import { AppearanceSettings } from '../components/AppearanceSettings'
+import { NOTICE_META, NOTICE_SETTINGS } from '../lib/notices'
 
 const JAVA_FOR: Record<number, string> = {
   25: 'Minecraft 26.1 и новее',
@@ -24,6 +25,20 @@ export function Settings() {
   const [discordReady, setDiscordReady] = useState(false)
   const features = useStore((s) => s.features)
   const [checking, setChecking] = useState(false)
+  const [shared, setShared] = useState<SharedOptionsView | null>(null)
+  useEffect(() => {
+    api.sharedOptionsGet().then(setShared).catch(() => {})
+  }, [])
+
+  async function toggleShared(on: boolean) {
+    try {
+      const r = await api.sharedOptionsSet(on)
+      setShared(r)
+      if (on) toast('success', r.from ? `Запомнили настройки сборки «${r.from}» — их получат остальные при запуске` : 'Включено. Сыграйте в любую сборку — её настройки получат остальные')
+    } catch (e) {
+      toast('error', (e as Error).message)
+    }
+  }
 
   async function checkUpdates() {
     setChecking(true)
@@ -122,6 +137,20 @@ export function Settings() {
       <section className="settings-block">
         <div className="setting-row">
           <div>
+            <h3>Общие настройки игры</h3>
+            <p className="muted small">
+              Клавиши, звук, язык и графика переносятся во все сборки — не нужно заново настраивать управление в новой.
+              Берутся из последней сборки, в которую вы играли.
+              {shared?.enabled && shared.from && ` Сейчас — из «${shared.from}».`}
+            </p>
+          </div>
+          <label className="switch">
+            <input type="checkbox" checked={!!shared?.enabled} disabled={!shared} onChange={(e) => void toggleShared(e.target.checked)} />
+            <span />
+          </label>
+        </div>
+        <div className="setting-row">
+          <div>
             <h3>Скрывать лаунчер во время игры</h3>
             <p className="muted small">Окно уберётся в трей при запуске и вернётся, когда вы закроете игру.</p>
           </div>
@@ -152,6 +181,38 @@ export function Settings() {
             <span />
           </label>
         </div>
+      </section>
+
+      <section className="settings-block">
+        <div className="setting-row">
+          <div>
+            <h3>Уведомления Windows</h3>
+            <p className="muted small">
+              Когда лаунчер свёрнут или в трее, новые события приходят уведомлением в углу экрана. Всё остальное время они видны в
+              колокольчике сверху.
+            </p>
+          </div>
+          <label className="switch">
+            <input type="checkbox" checked={prefs.notifyDesktop} onChange={(e) => setPrefs({ notifyDesktop: e.target.checked })} />
+            <span />
+          </label>
+        </div>
+        {prefs.notifyDesktop && (
+          <div className="notify-kinds">
+            {NOTICE_SETTINGS.map((kind) => (
+              <label key={kind} className="check">
+                <input
+                  type="checkbox"
+                  checked={prefs.notify[kind]}
+                  onChange={(e) => setPrefs({ notify: { ...prefs.notify, [kind]: e.target.checked } })}
+                />
+                <span>
+                  {NOTICE_META[kind].icon} {NOTICE_META[kind].setting}
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
       </section>
 
       <SharedSkinsSettings />

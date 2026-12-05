@@ -153,3 +153,162 @@
 .admin-panel { display: flex; flex-direction: column; gap: 12px; }
 .admin-panel form input { flex: 1; min-width: 0; }
 .admin-head { align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Подарок (ROADMAP 15) */
+.shop-gift {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* «Мои покупки» (ROADMAP 14) */
+.purchases {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+.purchases li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.purchase-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.purchase-main strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.purchase-status {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+.purchase-status.ok {
+  color: var(--mint);
+  background: rgba(var(--mint-rgb), 0.12);
+}
+.purchase-status.wait {
+  color: var(--warn);
+  background: rgba(255, 181, 71, 0.12);
+}
+.purchase-status.off {
+  color: var(--faint);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* Колокольчик уведомлений (ROADMAP 32, Bell.tsx) */
+.bell {
+  position: relative;
+  height: 100%;
+}
+.bell-btn {
+  position: relative;
+}
+.bell-btn.on {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.bell-count {
+  position: absolute;
+  top: 6px;
+  right: 9px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: white;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+.bell-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 4px;
+  z-index: 60;
+  width: 360px;
+  max-height: min(480px, 70vh);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-2);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.bell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.bell-empty {
+  padding: 16px 14px;
+  margin: 0;
+  line-height: 1.5;
+}
+.bell-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+}
+.bell-item {
+  width: 100%;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  color: var(--text);
+  line-height: 1.4;
+}
+.bell-item:hover {
+  background: var(--surface-2);
+}
+.bell-item.unread {
+  background: rgba(var(--mint-rgb), 0.08);
+}
+.bell-icon {
+  flex: none;
+  width: 22px;
+  font-size: 16px;
+  line-height: 20px;
+  text-align: center;
+}
+.bell-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.notify-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 8px 16px;
+  margin-top: 4px;
+}

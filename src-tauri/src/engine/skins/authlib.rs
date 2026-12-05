@@ -180,6 +180,7 @@ mod tests {
             extra_jvm_args: &extra,
             account: &account,
             server: None,
+            client_jar: None,
         })
         .unwrap();
         let json = serde_json::json!({

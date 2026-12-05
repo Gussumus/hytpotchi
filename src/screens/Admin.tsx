@@ -5,6 +5,7 @@ import type { CosmeticDef } from '../lib/types'
 import { CosmeticsAdmin } from '../components/CosmeticsAdmin'
 import { ItemsStateAdmin } from '../components/ItemsStateAdmin'
 import { HolidayAdmin } from '../components/HolidayAdmin'
+import { ReferralAdmin } from '../components/ReferralAdmin'
 import { ServerAdmin } from '../components/ServerAdmin'
 import { JournalAdmin } from '../components/JournalAdmin'
 import { TelegramAdmin } from '../components/TelegramAdmin'
@@ -147,12 +148,13 @@ export function Admin() {
   )
 }
 
-/** «Скидки»: праздничное оформление и акции */
+/** «Скидки»: праздничное оформление, «Пригласи друга» и акции */
 function SalesTab({ accountId }: { accountId: string }) {
   const catalog = useCatalog()
   return (
     <>
       <HolidayAdmin accountId={accountId} catalog={catalog} />
+      <ReferralAdmin accountId={accountId} catalog={catalog} />
       <SalesPanel accountId={accountId} />
     </>
   )
@@ -1389,11 +1391,79 @@ interface CrashRow {
   comment: string
 }
 
+/** Одинаковые вылеты вместе (ROADMAP 3) */
+interface CrashGroup {
+  cause: string
+  count: number
+  players: number
+  anon: number
+  first: number
+  last: number
+  games: string[]
+  items: CrashRow[]
+}
+
+const plural = (n: number, one: string, few: string, many: string) => {
+  const m10 = n % 10
+  const m100 = n % 100
+  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many
+}
+
+/** Один отчёт: заголовок и раскрывающийся лог */
+function CrashItem({ c, compact, open, opening, onShow }: { c: CrashRow; compact?: boolean; open: string | null; opening: boolean; onShow: () => void }) {
+  const toast = useStore((s) => s.toast)
+  const isOpen = open !== null
+  return (
+    <div className={`admin-crash ${isOpen ? 'open' : ''}`}>
+      <button className="admin-crash-head" aria-expanded={isOpen} onClick={onShow}>
+        {opening ? <span className="spinner xs" /> : <IconChevronRight size={16} className="admin-crash-chevron" />}
+        <span className="admin-item-main">
+          <span className="admin-item-title">
+            {compact ? <strong>{c.nick ?? 'без аккаунта'}</strong> : <strong>{c.cause}</strong>}
+            {c.exitCode !== null && <span className="tag">код {c.exitCode}</span>}
+          </span>
+          <span className="muted small">
+            {!compact && <>{c.nick ?? 'без аккаунта'} · </>}
+            {c.game} {c.loader} · «{c.instance}» · лаунчер {c.launcher}
+          </span>
+          {c.comment && <span className="admin-quote small">«{c.comment}»</span>}
+        </span>
+        <span className="muted small admin-crash-time">{date(c.at)}</span>
+      </button>
+      {open !== null && (
+        <div className="admin-crash-body">
+          <div className="row">
+            <span className="muted small">
+              {c.os} · {c.id}
+            </span>
+            <span className="spacer" />
+            <button
+              className="btn ghost sm"
+              onClick={() => {
+                void navigator.clipboard?.writeText(open)
+                toast('success', 'Лог скопирован')
+              }}
+            >
+              <IconCopy size={14} /> Скопировать лог
+            </button>
+          </div>
+          <pre className="admin-log">{open}</pre>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function CrashesPanel({ accountId }: { accountId: string }) {
   const toast = useStore((s) => s.toast)
-  const { data, busy, error, load } = useAdmin<{ crashes: CrashRow[] }>(accountId, 'crashes', { limit: 100 })
+  const [view, setView] = useState<'groups' | 'all'>('groups')
+  const all = useAdmin<{ crashes: CrashRow[] }>(accountId, 'crashes', { limit: 100 })
+  const grouped = useAdmin<{ groups: CrashGroup[] }>(accountId, 'crashes', { groups: true })
+  const { busy, error, load } = view === 'groups' ? grouped : all
+  const data = view === 'groups' ? grouped.data?.groups : all.data?.crashes
   const [open, setOpen] = useState<{ id: string; log: string } | null>(null)
   const [opening, setOpening] = useState<string | null>(null)
+  const [group, setGroup] = useState<string | null>(null)
 
   async function show(id: string) {
     if (open?.id === id) return setOpen(null)
@@ -1408,51 +1478,57 @@ function CrashesPanel({ accountId }: { accountId: string }) {
     }
   }
 
+  const item = (c: CrashRow, compact?: boolean) => (
+    <CrashItem key={c.id} c={c} compact={compact} open={open?.id === c.id ? open.log : null} opening={opening === c.id} onShow={() => void show(c.id)} />
+  )
+
   return (
     <section className="settings-block">
-      <PanelHead icon={<IconBug size={18} />} title="Отчёты о вылетах" hint="Игроки отправляют их кнопкой после вылета игры. Хранятся последние 300.">
+      <PanelHead
+        icon={<IconBug size={18} />}
+        title="Отчёты о вылетах"
+        hint={view === 'groups' ? 'Одинаковые причины вместе: сначала самые частые. Считаются последние 300 отчётов.' : 'Игроки отправляют их кнопкой после вылета игры. Хранятся последние 300.'}
+      >
+        <div className="segmented" role="group" aria-label="Вид">
+          <button className={view === 'groups' ? 'on' : ''} aria-pressed={view === 'groups'} onClick={() => setView('groups')}>
+            По причинам
+          </button>
+          <button className={view === 'all' ? 'on' : ''} aria-pressed={view === 'all'} onClick={() => setView('all')}>
+            Все отчёты
+          </button>
+        </div>
         <RefreshButton busy={busy} onClick={() => void load()} />
       </PanelHead>
       {!data && <Pending busy={busy} error={error} onRetry={() => void load()} />}
-      {data?.crashes.length === 0 && <Empty icon={<IconBug size={20} />} title="Отчётов пока нет" text="Хорошая новость: никто не жаловался на вылеты." />}
-      {data && data.crashes.length > 0 && (
+      {data?.length === 0 && <Empty icon={<IconBug size={20} />} title="Отчётов пока нет" text="Хорошая новость: никто не жаловался на вылеты." />}
+      {view === 'all' && all.data && all.data.crashes.length > 0 && <div className="admin-list">{all.data.crashes.map((c) => item(c))}</div>}
+      {view === 'groups' && grouped.data && grouped.data.groups.length > 0 && (
         <div className="admin-list">
-          {data.crashes.map((c) => {
-            const isOpen = open?.id === c.id
+          {grouped.data.groups.map((g) => {
+            const isOpen = group === g.cause
+            const who = [g.players > 0 && `${g.players} ${plural(g.players, 'игрок', 'игрока', 'игроков')}`, g.anon > 0 && `${g.anon} без аккаунта`].filter(Boolean).join(' + ')
             return (
-              <div key={c.id} className={`admin-crash ${isOpen ? 'open' : ''}`}>
-                <button className="admin-crash-head" aria-expanded={isOpen} onClick={() => void show(c.id)}>
-                  {opening === c.id ? <span className="spinner xs" /> : <IconChevronRight size={16} className="admin-crash-chevron" />}
+              <div key={g.cause} className={`admin-crash ${isOpen ? 'open' : ''}`}>
+                <button className="admin-crash-head" aria-expanded={isOpen} onClick={() => setGroup(isOpen ? null : g.cause)}>
+                  <IconChevronRight size={16} className="admin-crash-chevron" />
                   <span className="admin-item-main">
                     <span className="admin-item-title">
-                      <strong>{c.cause}</strong>
-                      {c.exitCode !== null && <span className="tag">код {c.exitCode}</span>}
+                      <strong>{g.cause}</strong>
+                      <span className="tag">
+                        {g.count} {plural(g.count, 'раз', 'раза', 'раз')}
+                      </span>
                     </span>
                     <span className="muted small">
-                      {c.nick ?? 'без аккаунта'} · {c.game} {c.loader} · «{c.instance}» · лаунчер {c.launcher}
+                      {who}
+                      {g.games.length > 0 && <> · {g.games.join(', ')}</>}
                     </span>
-                    {c.comment && <span className="admin-quote small">«{c.comment}»</span>}
                   </span>
-                  <span className="muted small admin-crash-time">{date(c.at)}</span>
+                  <span className="muted small admin-crash-time">последний {date(g.last)}</span>
                 </button>
-                {isOpen && open && (
-                  <div className="admin-crash-body">
-                    <div className="row">
-                      <span className="muted small">
-                        {c.os} · {c.id}
-                      </span>
-                      <span className="spacer" />
-                      <button
-                        className="btn ghost sm"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(open.log)
-                          toast('success', 'Лог скопирован')
-                        }}
-                      >
-                        <IconCopy size={14} /> Скопировать лог
-                      </button>
-                    </div>
-                    <pre className="admin-log">{open.log}</pre>
+                {isOpen && (
+                  <div className="admin-crash-group">
+                    {g.items.map((c) => item(c, true))}
+                    {g.count > g.items.length && <p className="muted small">Показаны последние {g.items.length} — остальные во «Все отчёты».</p>}
                   </div>
                 )}
               </div>

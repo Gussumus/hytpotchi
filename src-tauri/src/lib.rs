@@ -65,6 +65,11 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 /// Запуск приложения
 pub fn run() {
     let builder = tauri::Builder::default()
+        // Лаунчер открывается один раз: повторный запуск не открывает вторую копию,
+        // а показывает уже открытое окно (даже если оно свёрнуто в трей). Плагин должен быть первым.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
         .plugin(tauri_plugin_log::Builder::new().level(log::LevelFilter::Info).build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_deep_link::init())
@@ -72,7 +77,8 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_os::init());
+        .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_notification::init());
     // Автообновление есть только в релизах из CI: там вшиты ключ и адрес обновлений
     let builder = if commands::update::enabled() {
         builder.plugin(tauri_plugin_updater::Builder::new().build())
@@ -97,6 +103,8 @@ pub fn run() {
             commands::accounts::account_set_active,
             // Игра
             commands::game::version_list,
+            commands::game::shared_options_get,
+            commands::game::shared_options_set,
             commands::game::java_list,
             commands::game::java_install,
             commands::game::system_info,
@@ -141,6 +149,7 @@ pub fn run() {
             commands::extras::open_file,
             commands::extras::mc_news,
             commands::extras::modpack_install,
+            commands::extras::modpack_versions,
             commands::extras::mrpack_import,
             commands::extras::import_instance,
             commands::extras::export_instance,
@@ -170,6 +179,11 @@ pub fn run() {
             commands::skins::cosmetics_mesh,
             commands::skins::shop_buy,
             commands::skins::shop_payment,
+            commands::skins::shop_mine,
+            commands::skins::shop_gifts,
+            commands::skins::notices_list,
+            commands::skins::notices_read,
+            commands::skins::desktop_notify,
             commands::skins::cosmetics_admin,
             commands::skins::admin_call,
             commands::skins::crash_send,
@@ -177,6 +191,7 @@ pub fn run() {
             commands::skins::holiday_get,
             commands::skins::holiday_gift,
             commands::skins::achievements_sync,
+            commands::skins::referral_call,
             commands::skins::support_call,
             commands::skins::cosmetics_get,
             commands::skins::cosmetics_set,

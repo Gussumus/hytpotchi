@@ -32,14 +32,18 @@ import type {
   SearchResult,
   SystemInfo,
   VersionsList,
+  PackVersion,
+  ReferralView,
   RepairReport,
   RepairResult,
   SpeedupPlan,
   SpeedupResult,
+  SpeedupMode,
+  SharedOptionsView,
 } from './types'
 import { mockCall, mockListen } from './mock'
 import type { CustomBackground } from './appearance'
-import type { CosmeticDef, CosmeticMesh, CosmeticsState, FriendInvite, FriendsState, FriendStatus, HytpotchiAuth } from './types'
+import type { CosmeticDef, CosmeticMesh, CosmeticsState, FriendInvite, FriendsState, FriendStatus, GiftNotice, HytpotchiAuth, Notice, Purchase } from './types'
 
 /** Запущено внутри Tauri (а не в обычном браузере для предпросмотра) */
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -154,8 +158,8 @@ export const api = {
 
   // Ускорить игру и починить сборку
   speedupPlan: (instanceId: string) => call<SpeedupPlan>('speedup_plan', { instanceId }),
-  speedupApply: (instanceId: string, projectIds: string[], memoryMb: number | null) =>
-    call<SpeedupResult>('speedup_apply', { instanceId, projectIds, memoryMb }),
+  speedupApply: (instanceId: string, projectIds: string[], memoryMb: number | null, mode: SpeedupMode, graphics: boolean) =>
+    call<SpeedupResult>('speedup_apply', { instanceId, projectIds, memoryMb, mode, graphics }),
   speedupUndo: (instanceId: string) => call<number>('speedup_undo', { instanceId }),
   repairCheck: (instanceId: string) => call<RepairReport>('repair_check', { instanceId }),
   repairApply: (instanceId: string, ids: string[]) => call<RepairResult>('repair_apply', { instanceId, ids }),
@@ -169,8 +173,9 @@ export const api = {
   screenshotDelete: (id: string, name: string) => call<void>('screenshot_delete', { id, name }),
   openFile: (path: string) => call<void>('open_file', { path }),
   news: () => call<NewsItem[]>('mc_news'),
-  modpackInstall: (projectId: string, accent: string, memoryMb: number) =>
-    call<Instance>('modpack_install', { projectId, accent, memoryMb }),
+  modpackVersions: (projectId: string) => call<PackVersion[]>('modpack_versions', { projectId }),
+  modpackInstall: (projectId: string, accent: string, memoryMb: number, versionId?: string) =>
+    call<Instance>('modpack_install', { projectId, accent, memoryMb, versionId: versionId ?? null }),
   mrpackImport: (accent: string, memoryMb: number) => call<Instance | null>('mrpack_import', { accent, memoryMb }),
 
   // Обновления, импорт/экспорт, обложки
@@ -198,6 +203,9 @@ export const api = {
 
   // Друзья
   friendsState: () => call<FriendsState>('friends_state'),
+  /** Общие настройки игры во всех сборках (ROADMAP 33) */
+  sharedOptionsGet: () => call<SharedOptionsView>('shared_options_get'),
+  sharedOptionsSet: (enabled: boolean) => call<SharedOptionsView>('shared_options_set', { enabled }),
   friendsRefresh: () => call<FriendsState>('friends_refresh'),
   friendsSettings: (p: { enabled?: boolean; status?: FriendStatus; hosting?: boolean }) =>
     call<FriendsState>('friends_settings', p),
@@ -229,9 +237,23 @@ export const api = {
   cosmeticsGet: (accountId: string) => call<CosmeticsState>('cosmetics_get', { accountId }),
   cosmeticsSet: (accountId: string, items: string[]) => call<CosmeticsState>('cosmetics_set', { accountId, items }),
   /** Купить предмет: открывает оплату LAVA в браузере */
-  shopBuy: (accountId: string, item: string) => call<{ paymentId: string; url: string }>('shop_buy', { accountId, item }),
+  /** Купить предмет; to — подарок: ник получателя */
+  shopBuy: (accountId: string, item: string, to?: string) => call<{ paymentId: string; url: string }>('shop_buy', { accountId, item, to: to ?? null }),
+  /** Статус платежа; у подарка — to (кому) и gift (кому достался предмет) */
   shopPayment: (accountId: string, paymentId: string) =>
-    call<{ status: 'pending' | 'succeeded' | 'canceled' | null; item: string; owned: string[] }>('shop_payment', { accountId, paymentId }),
+    call<{ status: 'pending' | 'succeeded' | 'canceled' | null; item: string; owned: string[]; to?: string | null; gift?: 'to' | 'payer' | 'none' | null }>(
+      'shop_payment',
+      { accountId, paymentId },
+    ),
+  /** Мои покупки и подарки, новые первыми */
+  shopMine: (accountId: string) => call<{ nick: string; payments: Purchase[] }>('shop_mine', { accountId }),
+  /** Колокольчик: последние уведомления и сколько непрочитанных */
+  noticesList: (accountId: string) => call<{ items: Notice[]; unread: number; readAt: number }>('notices_list', { accountId }),
+  noticesRead: (accountId: string, at: number) => call<{ unread: number; readAt: number }>('notices_read', { accountId, at }),
+  /** Уведомление Windows (когда лаунчер свёрнут) */
+  desktopNotify: (title: string, body: string) => call<void>('desktop_notify', { title, body }),
+  /** Новые подарки (seen — отметить, что показали) */
+  shopGifts: (accountId: string, seen = false) => call<{ gifts?: GiftNotice[] }>('shop_gifts', { accountId, seen }),
   /** Админка косметики: без nick — проверка доступа (ошибка, если не админ) */
   cosmeticsAdmin: (accountId: string, nick?: string, grant: string[] = [], revoke: string[] = []) =>
     call<{ admin?: boolean; nick?: string; owned?: string[] }>('cosmetics_admin', { accountId, nick: nick ?? null, grant, revoke }),
@@ -242,13 +264,16 @@ export const api = {
   crashSend: (instanceId: string, accountId: string | null, exitCode: number | null, comment: string) =>
     call<string>('crash_send', { instanceId, accountId, exitCode, comment }),
   /** «Написать админу»: status — админы в сети и переписка; send — сообщение (crashId — приложенный вылет) */
-  supportCall: <T = Record<string, unknown>>(accountId: string, action: 'status' | 'send', body: Record<string, unknown> = {}) =>
+  supportCall: <T = Record<string, unknown>>(accountId: string, action: 'status' | 'send' | 'history', body: Record<string, unknown> = {}) =>
     call<T>('support_call', { accountId, action, body }),
   announcement: () => call<{ announcement: { text: string; at: number } | null }>('announcement_get'),
   holiday: () => call<{ holiday: HolidayInfo | null }>('holiday_get'),
   /** Достижения: отправить заработанные в лаунчере и получить все */
   achievementsSync: (accountId: string, ids: string[]) =>
     call<{ achievements: { id: string; icon: string; name: string; desc: string; at: number }[]; total: number }>('achievements_sync', { accountId, ids }),
+  /** «Пригласи друга»: me | enter {code} | device {played} (метку компьютера добавляет лаунчер) */
+  referral: <T = ReferralView>(accountId: string, action: 'me' | 'enter' | 'device', body?: Record<string, unknown>) =>
+    call<T>('referral_call', { accountId, action, body: body ?? null }),
   holidayGift: (accountId: string) => call<{ gift: { item: string; name: string } | null; granted: boolean }>('holiday_gift', { accountId }),
   sharedSkinsGet: () => call<SharedSkins>('shared_skins_get'),
   sharedSkinsSet: (enabled: boolean, server: string | null) => call<SharedSkins>('shared_skins_set', { enabled, server }),

@@ -25,6 +25,11 @@
  *
  * Цена — с учётом акций (sales.ts). Покупка bundle_<акция> — набор: все предметы акции,
  * которых у игрока ещё нет, одним счётом.
+ *
+ * Подарок (ROADMAP 15): счёт с полем to — получатель записан при создании и потом не меняется, платит
+ * и видит статус даритель (nick). Предмет — получателю только после оплаты. Если к оплате у получателя
+ * предмет уже есть — он достаётся дарителю; есть и у него — владельцу сообщение (notify), деньги
+ * возвращаются вручную в LAVA. Получатель узнаёт о подарке: gnew:<ник> — новые подарки (GET /api/shop/gifts).
  */
 import { CATALOG } from './cosmetics.ts'
 import { BUNDLE_PREFIX, bundleFor, salePrice, type ActiveSale } from './sales.ts'
@@ -57,6 +62,33 @@ export interface Payment {
   invoice?: string
   status: 'pending' | 'succeeded' | 'canceled'
   created: string
+  /** Подарок: кому (ник в нижнем регистре) */
+  to?: string
+  /** Ники как их написали — для истории покупок */
+  toName?: string
+  fromName?: string
+  /** Кому достался оплаченный подарок: получателю, дарителю (у получателя уже был) или никому (был у обоих) */
+  gift?: 'to' | 'payer' | 'none'
+}
+
+/** Сообщить владельцу о спорном подарке (Telegram и журнал админов) */
+export type Notify = (text: string) => Promise<void>
+
+/** Новый подарок для уведомления получателя */
+export interface GiftNotice {
+  id: string
+  from: string
+  item: string
+  at: string
+}
+
+/** gnew:<ник> — подарки, о которых получатель ещё не знает (последние 20) */
+export async function newGifts(env: ShopEnv, nick: string): Promise<GiftNotice[]> {
+  return JSON.parse((await env.SKINS.get(`gnew:${nick.toLowerCase()}`)) ?? '[]') as GiftNotice[]
+}
+
+export async function clearNewGifts(env: ShopEnv, nick: string): Promise<void> {
+  await env.SKINS.delete(`gnew:${nick.toLowerCase()}`)
 }
 
 type LavaStatus = 'created' | 'success' | 'fail' | 'expired' | 'refund'
@@ -101,6 +133,18 @@ async function recordSale(env: ShopEnv, items: string[], sum: number) {
     )
   } catch (e) {
     console.error('Статистика продаж', e)
+  }
+}
+
+/** Уведомление игроку в колокольчик (inbox.ts в хабе). Ошибки не мешают выдаче */
+async function notifyHub(env: ShopEnv, nick: string, kind: string, text: string, from?: string) {
+  if (!env.FRIENDS) return
+  try {
+    await env.FRIENDS.get(env.FRIENDS.idFromName('hub')).fetch(
+      new Request('https://hub/internal/admin/notify', { method: 'POST', body: JSON.stringify({ nick, kind, text, from }) }),
+    )
+  } catch (e) {
+    console.error('Уведомление игроку', e)
   }
 }
 
@@ -167,9 +211,19 @@ async function lava<T>(env: ShopEnv, method: string, params: Record<string, unkn
 }
 
 /** Создать счёт за предмет или набор акции. Возвращает страницу оплаты LAVA */
-export async function createPayment(env: ShopEnv, nick: string, item: string, origin: string, sales: ActiveSale[] = []) {
+export async function createPayment(
+  env: ShopEnv,
+  nick: string,
+  item: string,
+  origin: string,
+  sales: ActiveSale[] = [],
+  to?: string,
+) {
   if (!shopEnabled(env)) throw new ShopError('Магазин пока не работает', 503)
-  const have = await owned(env, nick)
+  if (to !== undefined && item.startsWith(BUNDLE_PREFIX)) throw new ShopError('Наборы пока нельзя дарить — подарите предметы по одному', 400)
+  if (to !== undefined && to.toLowerCase() === nick.toLowerCase()) throw new ShopError('Себе подарить нельзя — просто купите предмет', 400)
+  // Для подарка «уже есть» — у получателя
+  const have = await owned(env, to ?? nick)
   let items: string[]
   let price: number
   let name: string
@@ -184,13 +238,14 @@ export async function createPayment(env: ShopEnv, nick: string, item: string, or
     const p = priceOf(item, sales)
     if (p === undefined) throw new ShopError('Такого предмета нет', 404)
     if (p <= 0) throw new ShopError('Этот предмет бесплатный', 400)
-    if (have.includes(item)) throw new ShopError('Этот предмет уже куплен', 409)
+    if (have.includes(item)) throw new ShopError(to !== undefined ? `У ${to} уже есть этот предмет` : 'Этот предмет уже куплен', 409)
     items = [item]
     price = p
     name = `«${CATALOG.find((c) => c.id === item)!.name}»`
   }
   const orderId = crypto.randomUUID()
   const record: Payment = { nick: nick.toLowerCase(), item, items, sum: price, status: 'pending', created: new Date().toISOString() }
+  if (to !== undefined) Object.assign(record, { to: to.toLowerCase(), toName: to, fromName: nick })
   // Запись — до счёта: вебхук может прийти раньше, чем мы получим ответ
   await env.SKINS.put(`pay:${orderId}`, JSON.stringify(record))
   const pays = await paymentsOf(env, nick)
@@ -202,8 +257,8 @@ export async function createPayment(env: ShopEnv, nick: string, item: string, or
     hookUrl: `${origin}/api/shop/lava`,
     successUrl: `${origin}/shop/return`,
     failUrl: `${origin}/shop/return?fail=1`,
-    comment: `Косметика Hytpotchi ${name} для ${nick}`.slice(0, 128),
-    customFields: JSON.stringify({ nick: record.nick, item }),
+    comment: (to !== undefined ? `Подарок Hytpotchi ${name} от ${nick} для ${to}` : `Косметика Hytpotchi ${name} для ${nick}`).slice(0, 128),
+    customFields: JSON.stringify(to !== undefined ? { nick: record.nick, item, to: record.to } : { nick: record.nick, item }),
   })
   if (!invoice.url) throw new ShopError('Платёжный сервис не дал ссылку на оплату', 502)
   record.invoice = invoice.id
@@ -225,14 +280,14 @@ export const PENDING_PER_RUN = 20
  * Страховка на случай, если вебхук LAVA не дошёл (у части провайдеров соединения с Cloudflare
  * обрываются). Возвращает, сколько счетов проверено и сколько завершилось.
  */
-export async function settlePending(env: ShopEnv): Promise<{ checked: number; done: number }> {
+export async function settlePending(env: ShopEnv, notify?: Notify): Promise<{ checked: number; done: number }> {
   if (!shopEnabled(env)) return { checked: 0, done: 0 }
   const page = await env.SKINS.list({ prefix: PENDING_PREFIX, limit: PENDING_PER_RUN })
   let done = 0
   for (const { name } of page.keys) {
     const id = name.slice(PENDING_PREFIX.length)
     try {
-      const status = await settle(env, id)
+      const status = await settle(env, id, notify)
       if (status !== 'pending') done++
     } catch (e) {
       // LAVA не ответила — попробуем в следующий раз
@@ -253,7 +308,7 @@ export async function paymentRecord(env: ShopEnv, id: string): Promise<Payment |
  * Перепроверить счёт у LAVA и, если оплачен, выдать предмет. Вызывается из вебхука
  * и когда лаунчер спрашивает статус (если вебхук потерялся).
  */
-export async function settle(env: ShopEnv, id: string): Promise<Payment['status'] | null> {
+export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise<Payment['status'] | null> {
   const record = await paymentRecord(env, id)
   if (!record) {
     if (/^[0-9a-f-]{20,64}$/.test(id)) await env.SKINS.delete(`${PENDING_PREFIX}${id}`)
@@ -270,7 +325,11 @@ export async function settle(env: ShopEnv, id: string): Promise<Payment['status'
     record.status = 'canceled'
   } else if (inv.status === 'success' && Number(inv.amount) === record.sum) {
     const items = record.items ?? [record.item]
-    await grant(env, record.nick, items)
+    if (record.to) {
+      await settleGift(env, id, record, items, notify)
+    } else {
+      await grant(env, record.nick, items)
+    }
     record.status = 'succeeded'
     await recordSale(env, items, record.sum)
   } else {
@@ -281,8 +340,44 @@ export async function settle(env: ShopEnv, id: string): Promise<Payment['status'
   return record.status
 }
 
+/** Оплаченный подарок: получателю; у него уже есть — дарителю; есть у обоих — сообщить владельцу */
+async function settleGift(env: ShopEnv, id: string, record: Payment, items: string[], notify?: Notify) {
+  const to = record.to!
+  const theirs = await owned(env, to)
+  if (items.some((i) => !theirs.includes(i))) {
+    await grant(env, to, items)
+    record.gift = 'to'
+    // В истории покупок получателя — «подарок от …»
+    const pays = await paymentsOf(env, to)
+    if (!pays.includes(id)) await env.SKINS.put(`pays:${to}`, JSON.stringify([id, ...pays].slice(0, 50)))
+    const notes = await newGifts(env, to)
+    if (!notes.some((n) => n.id === id)) {
+      await notifyHub(env, to, 'gift', `${record.fromName ?? record.nick} подарил(а) вам «${CATALOG.find((c) => c.id === record.item)?.name ?? record.item}»`, record.fromName ?? record.nick)
+      const note: GiftNotice = { id, from: record.fromName ?? record.nick, item: record.item, at: new Date().toISOString() }
+      await env.SKINS.put(`gnew:${to}`, JSON.stringify([note, ...notes].slice(0, 20)))
+    }
+    return
+  }
+  const mine = await owned(env, record.nick)
+  const name = CATALOG.find((c) => c.id === record.item)?.name ?? record.item
+  if (items.some((i) => !mine.includes(i))) {
+    await grant(env, record.nick, items)
+    record.gift = 'payer'
+    return
+  }
+  record.gift = 'none'
+  try {
+    await notify?.(
+      `🎁 Подарок «${name}» от ${record.fromName ?? record.nick} для ${record.toName ?? to} оплачен (${record.sum} ₽), ` +
+        `но предмет уже есть у обоих. Верните деньги в кабинете LAVA (счёт ${id}).`,
+    )
+  } catch (e) {
+    console.error('Подарок: сообщение владельцу', e)
+  }
+}
+
 /** Вебхук LAVA: проверяем подпись дополнительным ключом и берём из тела только номер заказа */
-export async function handleNotification(env: ShopEnv, request: Request): Promise<Response> {
+export async function handleNotification(env: ShopEnv, request: Request, notify?: Notify): Promise<Response> {
   const raw = await request.text()
   if (env.LAVA_ADDITIONAL_KEY) {
     const got = (request.headers.get('signature') ?? request.headers.get('authorization') ?? '').trim().toLowerCase()
@@ -297,7 +392,7 @@ export async function handleNotification(env: ShopEnv, request: Request): Promis
   } catch {}
   const id = typeof body?.order_id === 'string' ? body.order_id : typeof body?.orderId === 'string' ? body.orderId : ''
   try {
-    await settle(env, id)
+    await settle(env, id, notify)
   } catch (e) {
     // 5xx — LAVA пришлёт вебхук ещё раз
     console.error('Вебхук LAVA', id, e)

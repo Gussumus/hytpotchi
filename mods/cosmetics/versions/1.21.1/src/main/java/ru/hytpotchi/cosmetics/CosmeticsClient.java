@@ -20,6 +20,7 @@ public final class CosmeticsClient implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
+		Splash.install();
 		cosmetics = Cosmetics.start(new Cosmetics.Platform<ResourceLocation>() {
 			@Override
 			public ResourceLocation white() {

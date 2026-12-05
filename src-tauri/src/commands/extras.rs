@@ -274,6 +274,12 @@ fn emit_pack(app: &AppHandle, label: &str, done: u64, total: u64) {
     let _ = app.emit("modpack-progress", PackProgressEvent { label: label.into(), done, total });
 }
 
+/// Версии модпака: игрок выбирает версию игры (1.20.1, 1.21.1…) и версию модпака под неё
+#[command]
+pub async fn modpack_versions(http: State<'_, HttpClient>, project_id: String) -> CmdResult<Vec<mrpack::PackVersion>> {
+    mrpack::pack_versions(&http, &project_id).await.map_err(err)
+}
+
 /// Установить модпак с Modrinth как новую сборку
 #[command]
 pub async fn modpack_install(
@@ -282,10 +288,11 @@ pub async fn modpack_install(
     project_id: String,
     accent: Option<String>,
     memory_mb: Option<u32>,
+    version_id: Option<String>,
 ) -> CmdResult<Instance> {
     let progress = |label: &str, done: u64, total: u64| emit_pack(&app, label, done, total);
     progress("Скачиваем модпак", 0, 1);
-    let (file, _title) = mrpack::download_from_modrinth(&http, &project_id).await.map_err(err)?;
+    let (file, _title) = mrpack::download_from_modrinth(&http, &project_id, version_id.as_deref()).await.map_err(err)?;
     let result = mrpack::install_mrpack(&http, &file, accent, memory_mb.unwrap_or(6144), &progress).await;
     let _ = tokio::fs::remove_file(&file).await;
     result.map_err(err)

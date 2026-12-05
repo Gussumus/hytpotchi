@@ -149,6 +149,13 @@ export interface LibrarySkin {
   image: string
 }
 
+/** «Общие настройки» игры: включены ли и из какой сборки запомнены */
+export interface SharedOptionsView {
+  enabled: boolean
+  from: string | null
+  at: string | null
+}
+
 export interface Account {
   id: string
   username: string
@@ -237,6 +244,34 @@ export interface GameExit {
 }
 
 export type ProjectType = 'mod' | 'resourcepack' | 'shader' | 'modpack'
+
+/** «Пригласи друга» (ROADMAP 22) — вид для «Аккаунтов» */
+export interface ReferralView {
+  /** false — награды не выбраны, раздел скрыт */
+  enabled: boolean
+  code: string | null
+  rewards: { friend: { id: string; name: string } | null; three: { id: string; name: string } | null }
+  forThree: number
+  maxInvited: number
+  invited: { nick: string; at: number; done: number | null; blocked: boolean }[]
+  done: number
+  inviter: string | null
+  /** Своя награда: ждёт первого запуска игры / получена / не положена (с этого компьютера уже играли) */
+  mine: 'waiting' | 'done' | 'blocked' | null
+  canEnter: boolean
+  enterUntil: number
+}
+
+/** Версия модпака на Modrinth (выбор перед установкой) */
+export interface PackVersion {
+  id: string
+  name: string
+  number: string
+  gameVersions: string[]
+  loaders: string[]
+  versionType: 'release' | 'beta' | 'alpha'
+  date: string
+}
 
 export interface SearchHit {
   project_id: string
@@ -397,6 +432,21 @@ export interface FriendsSnapshot {
   requests: FriendPerson[]
   outgoing: FriendPerson[]
   invites: FriendInvite[]
+  /** Колокольчик: непрочитанные уведомления и время последнего (мс) */
+  inbox?: { unread: number; last: number }
+}
+
+/** Уведомление с сервера (server/skins/src/inbox.ts) */
+export type ServerNoticeKind = 'gift' | 'support' | 'friend_request' | 'friend_accept' | 'announce'
+/** Свои события лаунчера: приглашение в мир, друг зашёл в игру */
+export type NoticeKind = ServerNoticeKind | 'invite' | 'playing'
+
+export interface Notice {
+  id: string
+  kind: NoticeKind
+  text: string
+  at: number
+  from?: string
 }
 
 /** Мой открытый мир */
@@ -449,6 +499,28 @@ export interface ActiveSale {
   bundle: string
 }
 
+/** Строка «Моих покупок» (ROADMAP 14): to — я подарил, from — мне подарили */
+export interface Purchase {
+  id: string
+  item: string
+  items: string[]
+  sum: number
+  status: 'pending' | 'succeeded' | 'canceled'
+  created: string
+  to?: string
+  from?: string
+  /** Кому достался подарок: получателю, мне (у него уже был) или никому (был у обоих) */
+  gift?: 'to' | 'payer' | 'none' | null
+}
+
+/** Новый подарок — «X подарил вам …» */
+export interface GiftNotice {
+  id: string
+  from: string
+  item: string
+  at: string
+}
+
 /** «Ускорить игру» (ROADMAP 31) */
 export interface SpeedupMod {
   projectId: string
@@ -459,6 +531,17 @@ export interface SpeedupMod {
   /** add — поставим; have — уже есть; conflict — мешает другой мод; none — нет для этой версии */
   status: 'add' | 'have' | 'conflict' | 'none'
   note: string | null
+  /** В какие режимы входит */
+  modes: SpeedupMode[]
+}
+/** super — всё на минимум, medium — обычное ускорение, pretty — красиво, только незаметные моды */
+export type SpeedupMode = 'super' | 'medium' | 'pretty'
+/** Строка настроек игры, которую поменяет режим */
+export interface SpeedupSetting {
+  key: string
+  label: string
+  from: string
+  to: string
 }
 export interface SpeedupPlan {
   unsupported: string | null
@@ -466,11 +549,15 @@ export interface SpeedupPlan {
   modCount: number
   memory: { currentMb: number; suggestedMb: number; totalMb: number }
   canUndo: boolean
+  settings: Record<SpeedupMode, SpeedupSetting[]>
+  /** В сборку ещё не играли — графику настроить пока нельзя */
+  noOptions: boolean
 }
 export interface SpeedupResult {
   installed: string[]
   failed: string[]
   memoryMb: number
+  settingsChanged: number
 }
 
 /** «Починить сборку» (ROADMAP 35) */
