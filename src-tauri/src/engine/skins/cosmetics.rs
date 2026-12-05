@@ -163,9 +163,10 @@ async fn get_bytes(http: &HttpClient, url: &str) -> Result<bytes::Bytes> {
     bail!("Сервер Hytpotchi недоступен — проверьте интернет")
 }
 
-/// Каталог косметики (модели — для 3D-просмотра в лаунчере)
+/// Каталог косметики (модели — для 3D-просмотра в лаунчере). retired=1 — со снятыми с продажи
+/// (пометка retired): купившие видят их у себя, в витрине их нет
 pub async fn catalog(http: &HttpClient, server: &str) -> Result<Value> {
-    get_json(http, &format!("{server}/api/cosmetics/catalog")).await
+    get_json(http, &format!("{server}/api/cosmetics/catalog?retired=1")).await
 }
 
 /// Праздничное оформление: {holiday: {id, name, until, countdownTo, sale, gift} | null}

@@ -132,8 +132,11 @@ export function Cosmetics() {
 
   const shown = useMemo(
     () =>
-      catalog.filter((c) =>
-        filter === 'all' ? true : filter === 'mine' ? owned.includes(c.id) || worn.includes(c.id) : c.slot === filter,
+      catalog.filter(
+        (c) =>
+          // Снятое с продажи — только у тех, у кого оно есть
+          (!c.retired || owned.includes(c.id) || worn.includes(c.id)) &&
+          (filter === 'all' ? true : filter === 'mine' ? owned.includes(c.id) || worn.includes(c.id) : c.slot === filter),
       ),
     [catalog, filter, owned, worn],
   )

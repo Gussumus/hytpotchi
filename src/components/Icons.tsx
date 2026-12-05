@@ -47,6 +47,8 @@ import {
   Upload,
   X,
   type LucideProps,
+  Wrench,
+  Zap,
 } from 'lucide-react'
 
 type P = LucideProps
@@ -72,6 +74,8 @@ export const IconPuzzle = icon(Puzzle)
 export const IconUser = icon(CircleUserRound)
 export const IconSettings = icon(Settings)
 export const IconPlay = icon(Play, true)
+export const IconZap = icon(Zap)
+export const IconWrench = icon(Wrench)
 export const IconStop = icon(Square, true)
 export const IconPlus = icon(Plus)
 export const IconFolder = icon(FolderOpen)

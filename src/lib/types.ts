@@ -118,6 +118,8 @@ export interface CosmeticDef {
   parts: CosmeticPart[]
   /** 3D-модель: если есть, рисуется вместо parts */
   meshes?: CosmeticMeshPart[]
+  /** Снят с продажи: не купить, но у кого он есть — носят (виден только им) */
+  retired?: boolean
 }
 
 export interface SkinProfile {
@@ -445,4 +447,48 @@ export interface ActiveSale {
   until: number
   /** id покупки набора: bundle_<акция> */
   bundle: string
+}
+
+/** «Ускорить игру» (ROADMAP 31) */
+export interface SpeedupMod {
+  projectId: string
+  slug: string
+  title: string
+  about: string
+  iconUrl: string | null
+  /** add — поставим; have — уже есть; conflict — мешает другой мод; none — нет для этой версии */
+  status: 'add' | 'have' | 'conflict' | 'none'
+  note: string | null
+}
+export interface SpeedupPlan {
+  unsupported: string | null
+  mods: SpeedupMod[]
+  modCount: number
+  memory: { currentMb: number; suggestedMb: number; totalMb: number }
+  canUndo: boolean
+}
+export interface SpeedupResult {
+  installed: string[]
+  failed: string[]
+  memoryMb: number
+}
+
+/** «Починить сборку» (ROADMAP 35) */
+export interface RepairProblem {
+  id: string
+  group: 'files' | 'java' | 'mods' | 'config'
+  title: string
+  detail: string
+  fix: string
+  recommended: boolean
+}
+export interface RepairReport {
+  problems: RepairProblem[]
+  checked: string[]
+}
+export interface RepairResult {
+  done: string[]
+  failed: string[]
+  backupDir: string | null
+  after: RepairReport
 }

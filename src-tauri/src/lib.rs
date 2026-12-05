@@ -126,6 +126,11 @@ pub fn run() {
             commands::content::local_mods_scan,
             commands::content::mod_toggle,
             commands::content::mod_remove,
+            commands::boost::speedup_plan,
+            commands::boost::speedup_apply,
+            commands::boost::speedup_undo,
+            commands::repair::repair_check,
+            commands::repair::repair_apply,
             // Миры, скриншоты, новости, модпаки
             commands::extras::world_list,
             commands::extras::world_backup,

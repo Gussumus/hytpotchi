@@ -11,7 +11,7 @@
  *   holiday                         → {config, active}
  *   holiday/set {mode?, gift?}      → {config, active}   mode: auto | on | off; gift — id предмета или null
  */
-import { CATALOG } from './cosmetics.ts'
+import { CATALOG, isRemoved, isRetired } from './cosmetics.ts'
 import { DAY, holidayEnds, inRange, MSK, type ActiveSale } from './sales.ts'
 
 export interface HolidayTheme {
@@ -86,7 +86,7 @@ export function activeHoliday(config: HolidayConfig = EMPTY_HOLIDAY, sales: Acti
     if (at > now && at < until + DAY) countdownTo = at
   }
   const s = sales.find((x) => x.id === theme.sale)
-  const item = config.gift ? CATALOG.find((c) => c.id === config.gift && !c.draft) : undefined
+  const item = config.gift ? CATALOG.find((c) => c.id === config.gift && !c.draft && !isRetired(c.id) && !isRemoved(c.id)) : undefined
   const giftNow = !!item && !!theme.gift && inRange(day, theme.gift.from, theme.gift.to)
   return {
     id: theme.id,
@@ -107,6 +107,7 @@ export function cleanHolidayConfig(raw: Record<string, unknown>, prev: HolidayCo
   else {
     const item = typeof gift === 'string' ? CATALOG.find((c) => c.id === gift) : undefined
     if (!item || item.draft) throw new Error('Нет такого предмета')
+    if (isRetired(item.id) || isRemoved(item.id)) throw new Error('Этот предмет снят с продажи или убран — сначала верните его в «3D-модели»')
   }
   return { mode, gift: gift as string | null }
 }

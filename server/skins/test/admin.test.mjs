@@ -512,6 +512,49 @@ assert.equal((await call('POST', '/api/admin/me', { token: supp, body: {} })).st
 await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'maker_orb' } })
 await call('POST', '/api/admin/models/delete', { token: boss, body: { id: 'second_orb' } })
 
+// ---------- Снять с продажи и убрать полностью (ROADMAP 38) ----------
+{
+  const hasItem = async (id, q = '') => (await call('GET', '/api/cosmetics/catalog' + q)).body.items.find((c) => c.id === id)
+  const modHas = async (id) =>
+    (await (await worker.fetch(new Request('https://skins.test/api/cosmetics/catalog', { headers: { 'user-agent': 'HytpotchiCosmetics/4' } }), env)).json()).items.some((c) => c.id === id)
+  const state = (id, st) => call('POST', '/api/admin/models/state', { token: helper, body: { id, state: st } })
+  assert.equal(await hasItem('viking_helmet'), undefined, 'шлем викинга снят по умолчанию')
+  assert.equal((await hasItem('viking_helmet', '?retired=1')).retired, true, 'новый лаунчер видит его с пометкой')
+  const paid = (await call('GET', '/api/cosmetics/catalog')).body.items.find((c) => c.price > 0)
+  assert.equal(await status(maker, 'models/state', { id: paid.id, state: 'removed' }), 403, 'модельер не убирает')
+  assert.equal(await status(boss, 'models/state', { id: 'нет_такого', state: 'removed' }), 400)
+  assert.equal(await status(boss, 'models/state', { id: paid.id, state: 'что-то' }), 400)
+
+  // Снят с продажи: не купить, у купивших остаётся
+  r = await state(paid.id, 'retired')
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.ok(r.body.retired.includes(paid.id) && r.body.retired.includes('viking_helmet'))
+  assert.equal(await hasItem(paid.id), undefined, 'в витрине нет')
+  assert.equal(sales.salePrice(paid.id, []), undefined, 'не купить')
+  assert.ok(await modHas(paid.id), 'мод видит — у купивших остаётся')
+
+  // Убран полностью: нет нигде, даже в игре; покупка помнится
+  await call('POST', '/api/admin/cosmetics', { token: boss, body: { nick: 'Helper', grant: [paid.id] } })
+  await call('PUT', '/api/cosmetics/Helper', { token: helper, body: { items: [paid.id] } })
+  r = await state(paid.id, 'removed')
+  assert.ok(r.body.removed.includes(paid.id) && !r.body.retired.includes(paid.id))
+  assert.equal(await hasItem(paid.id, '?retired=1'), undefined)
+  assert.equal(await modHas(paid.id), false, 'и в игре нет')
+  let mine = (await call('GET', '/api/cosmetics/Helper')).body
+  assert.ok(!mine.items.includes(paid.id), 'не надет')
+  assert.ok(mine.owned.includes(paid.id), 'покупка помнится')
+  assert.deepEqual((await call('POST', '/api/admin/models/states', { token: boss, body: {} })).body.removed, [paid.id])
+
+  // Вернули — снова у купившего и в магазине
+  r = await state(paid.id, 'sale')
+  assert.ok(!r.body.removed.includes(paid.id) && !r.body.retired.includes(paid.id))
+  assert.ok(await hasItem(paid.id))
+  assert.ok((await call('GET', '/api/cosmetics/Helper')).body.owned.includes(paid.id))
+  await call('POST', '/api/admin/cosmetics', { token: boss, body: { nick: 'Helper', revoke: [paid.id] } })
+  const j = (await call('POST', '/api/admin/journal', { token: boss, body: {} })).body
+  assert.ok(JSON.stringify(j).includes('models/state'), 'в журнале')
+}
+
 // ---------- Праздничное оформление и подарок ----------
 const hol = await import(new URL('../src/holiday.ts', import.meta.url).href)
 const hAt = (t, config) => hol.activeHoliday(config, [], t)

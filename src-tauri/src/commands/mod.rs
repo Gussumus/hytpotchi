@@ -3,6 +3,8 @@
 pub mod accounts;
 pub mod game;
 pub mod content;
+pub mod boost;
+pub mod repair;
 pub mod extras;
 pub mod profiles;
 pub mod skins;

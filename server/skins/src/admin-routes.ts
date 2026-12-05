@@ -44,6 +44,8 @@
  *   models/approve {id, name?, price?} — админ: в магазин, автору — бесплатно
  *   models/reject {id, note}           — админ: вернуть автору с комментарием
  *   models/wear {id, on}               → {items}   модельер надевает свой черновик, чтобы проверить в игре
+ *   models/states                      → {retired, removed}  сняты с продажи / убраны полностью
+ *   models/state {id, state}           → то же   state: sale | retired (у купивших остаётся) | removed (нет ни у кого)
  *
  * Владельцы — ники из секрета ADMIN_NICKS, их нельзя убрать из лаунчера. Остальных админов
  * добавляют владельцы; список хранится в хабе.
@@ -59,6 +61,8 @@ import {
   rejectModel,
   renameAuthor,
   saveModel,
+  itemStates,
+  setItemState,
   submitModel,
   type ModelActor,
 } from './cosmetics-custom.ts'
@@ -410,6 +414,7 @@ const READ_OPS = new Set([
   'holiday',
   'server',
   'models',
+  'models/states',
   'journal',
   'telegram',
 ])
@@ -735,6 +740,10 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
       }
       case 'models/reject':
         return json(await rejectModel(env, body, actor))
+      case 'models/states':
+        return json(await itemStates(env))
+      case 'models/state':
+        return json(await setItemState(env, body.id, body.state))
       case 'models/approve': {
         const { author, ...r } = await approveModel(env, body, actor)
         // Автору — его предмет бесплатно

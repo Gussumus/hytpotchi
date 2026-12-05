@@ -243,7 +243,7 @@ pub async fn ensure_java(
     Ok(runtime)
 }
 
-fn validate_executable(exe: &Path) -> Result<()> {
+pub fn validate_executable(exe: &Path) -> Result<()> {
     let mut cmd = Command::new(exe);
     cmd.arg("-version");
     #[cfg(target_os = "windows")]

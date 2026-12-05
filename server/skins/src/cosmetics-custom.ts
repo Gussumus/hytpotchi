@@ -22,7 +22,7 @@
  * (models/approve — предмет уходит в магазин, автору выдаётся бесплатно) или отклоняет с
  * комментарием (models/reject). Модельер видит и меняет только свои черновики.
  */
-import { BASE_CATALOG, setCustomItems, type CustomItem, type MeshPart } from './cosmetics.ts'
+import { BASE_CATALOG, CATALOG, DEFAULT_RETIRED, removedList, retiredList, setCustomItems, setRemoved, setRetired, type CustomItem, type MeshPart } from './cosmetics.ts'
 
 export interface ModelsEnv {
   SKINS: KVNamespace
@@ -57,6 +57,8 @@ export class ModelError extends Error {
 }
 
 const INDEX_KEY = 'models:index'
+const RETIRED_KEY = 'retired'
+const REMOVED_KEY = 'removed'
 const FILE_PREFIX = 'models:file:'
 const BONES = ['head', 'body', 'left_arm', 'right_arm'] as const
 const ANIMS = ['flap_left', 'flap_right', 'sway', 'spin'] as const
@@ -95,6 +97,61 @@ function parse(raw: string | null): StoredModel[] {
   }
 }
 
+function readList(raw: string | null): string[] | null {
+  try {
+    const list = raw === null ? null : JSON.parse(raw)
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : null
+  } catch {
+    return null
+  }
+}
+function applyRetired(raw: string | null) {
+  if (raw === null) return setRetired(DEFAULT_RETIRED)
+  const list = readList(raw)
+  if (list) setRetired(list)
+}
+function applyRemoved(raw: string | null) {
+  setRemoved(readList(raw) ?? [])
+}
+
+export type ItemState = 'sale' | 'retired' | 'removed'
+const STATES: ItemState[] = ['sale', 'retired', 'removed']
+
+/** Что сейчас с предметами: сняты с продажи и убраны полностью (для админки) */
+export async function itemStates(env: ModelsEnv) {
+  const [retired, removed] = await Promise.all([env.SKINS.get(RETIRED_KEY), env.SKINS.get(REMOVED_KEY)])
+  applyRetired(retired)
+  applyRemoved(removed)
+  return withNames({ retired: retiredList(), removed: removedList() })
+}
+
+/** Названия и цены — убранных в каталоге для лаунчера уже нет, а админке их надо показать */
+function withNames(s: { retired: string[]; removed: string[] }) {
+  const items = [...s.retired, ...s.removed].map((id) => CATALOG.find((c) => c.id === id)).filter((c) => !!c)
+  return { ...s, items: items.map((c) => ({ id: c.id, name: c.name, price: c.price })) }
+}
+
+/**
+ * Админ: предмет в продаже, снят с продажи (у купивших остаётся) или убран полностью (нет ни у кого,
+ * покупки помнятся — вернуть можно в любой момент)
+ */
+export async function setItemState(env: ModelsEnv, id: unknown, state: unknown) {
+  const item = typeof id === 'string' ? CATALOG.find((c) => c.id === id) : undefined
+  if (!item || item.draft) throw new ModelError('Нет такого предмета')
+  if (!STATES.includes(state as ItemState)) throw new ModelError('Состояние: в продаже, снят с продажи или убран')
+  const now = await itemStates(env)
+  const retired = new Set(now.retired)
+  const removed = new Set(now.removed)
+  retired.delete(item.id)
+  removed.delete(item.id)
+  if (state === 'retired') retired.add(item.id)
+  if (state === 'removed') removed.add(item.id)
+  await Promise.all([env.SKINS.put(RETIRED_KEY, JSON.stringify([...retired])), env.SKINS.put(REMOVED_KEY, JSON.stringify([...removed]))])
+  setRetired([...retired])
+  setRemoved([...removed])
+  return withNames({ retired: [...retired], removed: [...removed] })
+}
+
 function apply(raw: string | null) {
   if (raw !== cache.raw) setCustomItems(parse(raw).map(toItem))
   cache = { at: Date.now(), raw }
@@ -114,7 +171,10 @@ const toItem = (m: StoredModel): CustomItem => ({
 export async function syncCatalog(env: ModelsEnv) {
   if (Date.now() - cache.at < REFRESH_MS) return
   try {
-    apply(await env.SKINS.get(INDEX_KEY))
+    const [raw, retired, removed] = await Promise.all([env.SKINS.get(INDEX_KEY), env.SKINS.get(RETIRED_KEY), env.SKINS.get(REMOVED_KEY)])
+    applyRetired(retired)
+    applyRemoved(removed)
+    apply(raw)
   } catch (e) {
     console.error('Загруженные модели недоступны', e)
     cache = { ...cache, at: Date.now() }

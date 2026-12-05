@@ -973,6 +973,25 @@ export class Hub {
     return { ok: true }
   }
 
+  /**
+   * Друзья для кабинета на сайте: только посмотреть — сам игрок «в сети» не становится,
+   * адресов миров и туннелей нет. Заявки — только число (принимать — в лаунчере).
+   */
+  async siteList(me: User) {
+    const s = await this.snapshot(me, null)
+    return {
+      friends: s.friends.map((f) => ({
+        nick: f.nick,
+        online: f.online,
+        status: f.status,
+        activity: f.activity ? { instance: f.activity.instance, mc: f.activity.mc, loader: f.activity.loader } : null,
+        world: f.host ? (f.host.world ?? null) : null,
+        lastSeen: f.lastSeen,
+      })),
+      requests: s.requests.length,
+    }
+  }
+
   private visible(p: Presence | null): p is Presence {
     return !!p && p.status !== 'invisible' && this.now() - p.lastSeen < ONLINE_MS
   }
@@ -1311,6 +1330,8 @@ export class Hub {
           return json(await this.sync(me, body))
         case '/api/friends/offline':
           return json(await this.offline(me))
+        case '/api/friends/list':
+          return json(await this.siteList(me))
         case '/api/friends/request':
           return json(await this.request(me, body))
         case '/api/friends/respond':

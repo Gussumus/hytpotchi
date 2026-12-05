@@ -100,6 +100,16 @@ const hits: SearchHit[] = [
   date_modified: new Date(now - 864e5 * 3).toISOString(),
 }))
 
+const demoSpeedup = new Set<string>()
+const demoRepaired = new Set<string>()
+const demoChecked = ['Файлы игры: 64', 'Java 21: запускается', 'Моды: 6', 'Версии модов: сверены с Modrinth', 'Настройки игры и модов']
+const demoProblems = [
+  { id: 'files', group: 'files', title: 'Повреждены или пропали файлы игры: 2 из 64', detail: 'lwjgl-glfw-3.3.3.jar, client.jar', fix: 'Скачаем их заново', recommended: true },
+  { id: 'dup:sodium', group: 'mods', title: 'Мод «sodium» стоит 2 раза', detail: 'Оставим sodium-fabric-0.6.5.jar, уберём: sodium-fabric-0.5.11.jar. Две копии одного мода не дают игре запуститься.', fix: 'Лишние копии уберём в резервную папку', recommended: true },
+  { id: 'wrong:jei-forge-19.21.jar', group: 'mods', title: 'Мод для Forge, а сборка на Fabric: jei-forge-19.21.jar', detail: 'Такой мод в этой сборке не заработает и может сломать запуск.', fix: 'Уберём в резервную папку', recommended: true },
+  { id: 'version:oldmod-1.19.2.jar', group: 'mods', title: 'Мод для Minecraft 1.19.2, а сборка на 1.21.1: oldmod-1.19.2.jar', detail: 'Подходящей версии на Modrinth нет — мод может не заработать (а может и работать).', fix: 'Уберём в резервную папку', recommended: false },
+  { id: 'config', group: 'config', title: 'Испорчены настройки модов: 1', detail: 'config\\sodium-options.json', fix: 'Уберём в резервную папку — моды создадут их заново', recommended: true },
+]
 const local: LocalContent[] = [
   { filename: 'sodium-fabric-0.9.3-beta.5.jar', title: 'Sodium', enabled: true, size: 1_200_000, kind: 'mod', projectId: 'sodium', iconUrl: null, versionNumber: '0.9.3-beta.5+mc26.3', versionType: 'beta' },
   { filename: 'fabric-api-0.110.jar', title: 'Fabric API', enabled: true, size: 2_300_000, kind: 'mod', projectId: 'fabric-api', iconUrl: null },
@@ -393,6 +403,48 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'modrinth_install':
       await sleep(900)
       return r({ installed: [hits.find((h) => h.project_id === args.projectId)?.title ?? 'Мод'] })
+    case 'speedup_plan': {
+      await sleep(700)
+      const inst = instances.find((i) => i.id === args.instanceId)
+      if (!inst?.loader) {
+        return r({ unsupported: 'Ускоряющие моды ставятся только в сборку с загрузчиком (Fabric, Quilt, Forge или NeoForge). Здесь можно подобрать только память.', mods: [], modCount: 0, memory: { currentMb: inst?.memoryMb ?? 2048, suggestedMb: 2048, totalMb: 16384 }, canUndo: demoSpeedup.has(String(args.instanceId)) })
+      }
+      const applied = demoSpeedup.has(String(args.instanceId))
+      const mods = [
+        { projectId: 'AANobbMI', slug: 'sodium', title: 'Sodium', about: 'Новый движок отрисовки — обычно FPS вырастает в 2–3 раза', status: 'have' },
+        { projectId: 'gvQqBUqZ', slug: 'lithium', title: 'Lithium', about: 'Ускоряет мир: мобов, механизмы, физику — меньше лагов', status: applied ? 'have' : 'add' },
+        { projectId: 'uXXizFIs', slug: 'ferrite-core', title: 'FerriteCore', about: 'Игра занимает меньше памяти — реже подвисает', status: applied ? 'have' : 'add' },
+        { projectId: 'nmDcB62a', slug: 'modernfix', title: 'ModernFix', about: 'Быстрее запуск и меньше памяти, особенно в больших сборках', status: applied ? 'have' : 'add' },
+        { projectId: 'NNAgCjsB', slug: 'entityculling', title: 'Entity Culling', about: 'Не рисует мобов и сундуки за стенами — больше FPS', status: applied ? 'have' : 'add' },
+        { projectId: '5ZwdcRci', slug: 'immediatelyfast', title: 'ImmediatelyFast', about: 'Быстрее рисует интерфейс, текст и карты', status: 'none', note: `Нет версии для Minecraft ${inst.gameVersion}` },
+      ].map((m) => ({ iconUrl: null, note: null, ...m }))
+      return r({ unsupported: null, mods, modCount: local.length + (applied ? 0 : 4), memory: { currentMb: inst.memoryMb, suggestedMb: applied || inst.memoryMb >= 3072 ? inst.memoryMb : 3072, totalMb: 16384 }, canUndo: applied })
+    }
+    case 'speedup_apply': {
+      await sleep(1500)
+      demoSpeedup.add(String(args.instanceId))
+      const memoryMb = (args.memoryMb as number | null) ?? instances.find((i) => i.id === args.instanceId)?.memoryMb ?? 2048
+      instances = instances.map((i) => (i.id === args.instanceId ? { ...i, memoryMb } : i))
+      const names: Record<string, string> = { gvQqBUqZ: 'Lithium', uXXizFIs: 'FerriteCore', nmDcB62a: 'ModernFix', NNAgCjsB: 'Entity Culling' }
+      return r({ installed: (args.projectIds as string[]).map((id) => names[id] ?? id), failed: [], memoryMb })
+    }
+    case 'speedup_undo':
+      await sleep(600)
+      demoSpeedup.delete(String(args.instanceId))
+      return r(4)
+    case 'repair_check':
+      await sleep(1200)
+      return r(demoRepaired.has(String(args.instanceId)) ? { problems: [], checked: demoChecked } : { problems: demoProblems, checked: demoChecked })
+    case 'repair_apply': {
+      await sleep(1800)
+      demoRepaired.add(String(args.instanceId))
+      const ids = args.ids as string[]
+      const done = demoProblems.filter((p) => ids.includes(p.id)).map((p) => p.title)
+      const left = demoProblems.filter((p) => !ids.includes(p.id))
+      if (left.length === 0) demoRepaired.add(String(args.instanceId))
+      else demoRepaired.delete(String(args.instanceId))
+      return r({ done, failed: [], backupDir: ids.some((id) => !['files', 'java'].includes(id)) ? 'C:\\Users\\Игрок\\AppData\\Roaming\\Hytpotchi\\instances\\demo\\repair-backup\\2026-12-05_18-30-00' : null, after: { problems: left, checked: demoChecked } })
+    }
     case 'local_mods_scan':
       return r(local)
     case 'world_list':
@@ -466,8 +518,12 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'cosmetics_catalog': {
       // Демо-акция: −20% на пару предметов
       const saleItems = ['crown', 'santa_hat', 'halo']
-      const items = cosmeticsDemo.items.map((c) =>
-        saleItems.includes(c.id) && c.price > 0 ? { ...c, price: Math.round(c.price * 0.8), basePrice: c.price } : c,
+      const items = cosmeticsDemo.items.filter((c) => !demoRemoved.includes(c.id)).map((c) =>
+        demoRetired.includes(c.id)
+          ? { ...c, retired: true }
+          : saleItems.includes(c.id) && c.price > 0
+            ? { ...c, price: Math.round(c.price * 0.8), basePrice: c.price }
+            : c,
       )
       const sale = { id: 'newyear', name: 'Новый год', discount: 20, items: saleItems, until: Date.now() + 5 * 86_400_000, bundle: 'bundle_newyear' }
       return r({ ...cosmeticsDemo, items, shop: true, sales: [sale], sale })
@@ -744,6 +800,15 @@ let demoModels: DemoModel[] = [
 const demoStaff = () => demoRole() === 'owner' || demoRole() === 'admin'
 const demoModelList = () => ({ items: demoStaff() ? demoModels : demoModels.filter((m) => m.author === 'blockmaster') })
 let demoWorn: string[] = []
+/** Демо: сняты с продажи (как на сервере — шлем викинга) */
+let demoRetired: string[] = ['viking_helmet']
+/** Демо: убраны полностью — их нет нигде */
+let demoRemoved: string[] = []
+const demoStates = () => ({
+  retired: demoRetired,
+  removed: demoRemoved,
+  items: cosmeticsDemo.items.filter((c) => demoRetired.includes(c.id) || demoRemoved.includes(c.id)).map((c) => ({ id: c.id, name: c.name, price: c.price })),
+})
 // Демо обращений: «ждут админа», решено / закрыто (архив), блокировки
 const demoEscalated = new Map<string, string>()
 const demoBlocks = new Map<string, { by: string; at: number; until: number | null; reason: string }>()
@@ -912,6 +977,16 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
       if (!String(body.note ?? '').trim()) throw new Error('Напишите автору, что исправить')
       demoModels = demoModels.map((m) => (m.id === body.id ? { ...m, status: 'rejected' as const, note: String(body.note) } : m))
       return demoModelList()
+    case 'models/states':
+      return demoStates()
+    case 'models/state': {
+      const id = String(body.id)
+      demoRetired = demoRetired.filter((x) => x !== id)
+      demoRemoved = demoRemoved.filter((x) => x !== id)
+      if (body.state === 'retired') demoRetired.push(id)
+      if (body.state === 'removed') demoRemoved.push(id)
+      return demoStates()
+    }
     case 'models/wear':
       demoWorn = body.on === false ? demoWorn.filter((x) => x !== body.id) : [...demoWorn, String(body.id)]
       return { items: demoWorn }

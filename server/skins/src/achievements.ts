@@ -73,6 +73,8 @@ export async function achievements(env: AdminEnv, nick: string, launcherIds: str
   if (changed) await env.SKINS.put(`ach:${nick.toLowerCase()}`, JSON.stringify(earned))
   return {
     achievements: ACHIEVEMENTS.filter((a) => earned[a.id]).map(({ src: _src, ...a }) => ({ ...a, at: earned[a.id] })),
+    /** Ещё не полученные — кабинет на сайте показывает их серыми, чтобы было к чему стремиться */
+    locked: ACHIEVEMENTS.filter((a) => !earned[a.id]).map(({ src: _src, ...a }) => a),
     total: ACHIEVEMENTS.length,
   }
 }

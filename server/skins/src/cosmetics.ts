@@ -556,6 +556,31 @@ function indexCatalog() {
 /** Черновик модельера: не продаётся, не выдаётся, не попадает в акции */
 export const isDraft = (id: string) => DRAFTS.has(id)
 
+/**
+ * Сняты с продажи (ROADMAP 38): в магазине, наборах, акциях и подарках их нет, у купивших остаются —
+ * их видно в игре и в «Косметике» лаунчера. Список меняет админ («Админ» → «3D-модели» → «В продаже»),
+ * хранится в KV `retired`; пока его там нет — шлем викинга (снят 2026-12-04).
+ */
+export const DEFAULT_RETIRED = ['viking_helmet']
+let RETIRED = new Set<string>(DEFAULT_RETIRED)
+export const isRetired = (id: string) => RETIRED.has(id)
+export const retiredList = () => [...RETIRED]
+export function setRetired(ids: string[]) {
+  RETIRED = new Set(ids)
+}
+
+/**
+ * Убраны полностью (владелец 2026-12-05: модельер переделывает старые модели): нет нигде — ни в
+ * магазине, ни в лаунчере, ни на сайте, ни в игре, даже у купивших. Записи о покупках не стираются:
+ * «Вернуть» — и предмет снова у тех, кто его покупал. KV `removed`.
+ */
+let REMOVED = new Set<string>()
+export const isRemoved = (id: string) => REMOVED.has(id)
+export const removedList = () => [...REMOVED]
+export function setRemoved(ids: string[]) {
+  REMOVED = new Set(ids)
+}
+
 /** Пересобрать каталог с загруженными моделями */
 export function setCustomItems(custom: CustomItem[]) {
   const out = BASE_CATALOG.map((c) => ({ ...c }))
@@ -601,6 +626,7 @@ export function cleanSelection(raw: unknown, owned: string[] = [], nick = ''): s
     const mine =
       typeof id === 'string' &&
       IDS.has(id) &&
+      !REMOVED.has(id) &&
       (DRAFTS.has(id) ? !!me && DRAFTS.get(id) === me : PRICE.get(id) === 0 || owned.includes(id))
     if (!mine || out.includes(id)) continue
     const spot = SPOT.get(id)

@@ -18,7 +18,7 @@ const API: &str = "https://api.modrinth.com/v2";
 
 type CmdResult<T> = Result<T, String>;
 
-fn err(e: anyhow::Error) -> String {
+pub(crate) fn err(e: anyhow::Error) -> String {
     format!("{e:#}")
 }
 
@@ -69,25 +69,25 @@ pub async fn modrinth_project(http: State<'_, HttpClient>, project_id: String) -
 // ---------- Установка ----------
 
 #[derive(Deserialize, Clone)]
-struct MrVersion {
-    id: String,
-    project_id: String,
+pub(crate) struct MrVersion {
+    pub(crate) id: String,
+    pub(crate) project_id: String,
     #[serde(default)]
-    name: String,
+    pub(crate) name: String,
     #[serde(default)]
-    version_number: String,
+    pub(crate) version_number: String,
     /// release | beta | alpha
     #[serde(default)]
-    version_type: String,
+    pub(crate) version_type: String,
     #[serde(default)]
-    date_published: String,
-    files: Vec<MrFile>,
+    pub(crate) date_published: String,
+    pub(crate) files: Vec<MrFile>,
     #[serde(default)]
-    dependencies: Vec<MrDependency>,
+    pub(crate) dependencies: Vec<MrDependency>,
 }
 
 #[derive(Deserialize, Clone)]
-struct MrFile {
+pub(crate) struct MrFile {
     url: String,
     filename: String,
     #[serde(default)]
@@ -97,7 +97,7 @@ struct MrFile {
 }
 
 #[derive(Deserialize, Clone)]
-struct MrDependency {
+pub(crate) struct MrDependency {
     #[serde(default)]
     project_id: Option<String>,
     #[serde(default)]
@@ -115,32 +115,32 @@ struct MrProject {
 
 /// Что установлено с Modrinth (для удаления, смены версий, зависимостей)
 #[derive(Default, Serialize, Deserialize)]
-struct ModIndex {
-    entries: HashMap<String, IndexEntry>,
+pub(crate) struct ModIndex {
+    pub(crate) entries: HashMap<String, IndexEntry>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct IndexEntry {
-    project_id: String,
-    title: String,
-    filename: String,
-    kind: String,
+pub(crate) struct IndexEntry {
+    pub(crate) project_id: String,
+    pub(crate) title: String,
+    pub(crate) filename: String,
+    pub(crate) kind: String,
     #[serde(default)]
-    icon_url: Option<String>,
+    pub(crate) icon_url: Option<String>,
     #[serde(default)]
-    version_id: Option<String>,
+    pub(crate) version_id: Option<String>,
     #[serde(default)]
-    version_number: Option<String>,
+    pub(crate) version_number: Option<String>,
     #[serde(default)]
-    version_type: Option<String>,
+    pub(crate) version_type: Option<String>,
 }
 
 fn index_path(instance_id: &str) -> Result<PathBuf> {
     Ok(instance_path(instance_id)?.join("content.json"))
 }
 
-fn load_index(instance_id: &str) -> ModIndex {
+pub(crate) fn load_index(instance_id: &str) -> ModIndex {
     index_path(instance_id)
         .ok()
         .and_then(|p| std::fs::read(p).ok())
@@ -148,7 +148,7 @@ fn load_index(instance_id: &str) -> ModIndex {
         .unwrap_or_default()
 }
 
-fn save_index(instance_id: &str, index: &ModIndex) -> Result<()> {
+pub(crate) fn save_index(instance_id: &str, index: &ModIndex) -> Result<()> {
     std::fs::write(index_path(instance_id)?, serde_json::to_vec_pretty(index)?)?;
     Ok(())
 }
@@ -161,7 +161,7 @@ fn content_dir(instance_id: &str, kind: &str) -> Result<PathBuf> {
     }
 }
 
-fn loaders_for(instance: &Instance, kind: &str) -> Result<Vec<String>> {
+pub(crate) fn loaders_for(instance: &Instance, kind: &str) -> Result<Vec<String>> {
     Ok(match kind {
         "mod" => match instance.loader.as_deref() {
             Some("quilt") => vec!["quilt".into(), "fabric".into()],
@@ -176,7 +176,7 @@ fn loaders_for(instance: &Instance, kind: &str) -> Result<Vec<String>> {
 }
 
 /// Все версии проекта, совместимые со сборкой (новые первыми)
-async fn compatible_versions(
+pub(crate) async fn compatible_versions(
     http: &HttpClient,
     project_id: &str,
     instance: &Instance,
@@ -192,7 +192,7 @@ async fn compatible_versions(
 }
 
 /// Лучшая версия: самая новая стабильная, бета — только если релизов нет
-fn pick_best(versions: &[MrVersion]) -> Option<&MrVersion> {
+pub(crate) fn pick_best(versions: &[MrVersion]) -> Option<&MrVersion> {
     ["release", "beta", "alpha"]
         .iter()
         .find_map(|t| versions.iter().find(|v| v.version_type == *t))
@@ -290,7 +290,7 @@ async fn install_version(
     Ok(installed)
 }
 
-async fn install_project(
+pub(crate) async fn install_project(
     http: &HttpClient,
     instance: &Instance,
     index: &mut ModIndex,
@@ -498,7 +498,7 @@ pub async fn mod_remove(instance_id: String, kind: String, filename: String) -> 
 // ---------- Обновления ----------
 
 /// Опознать по SHA-1 файлы, поставленные не через лаунчер, и добавить их в индекс
-async fn identify_unknown(http: &HttpClient, instance_id: &str, index: &mut ModIndex) -> Result<()> {
+pub(crate) async fn identify_unknown(http: &HttpClient, instance_id: &str, index: &mut ModIndex) -> Result<()> {
     let known: std::collections::HashSet<String> = index.entries.values().map(|e| e.filename.clone()).collect();
     let mut files: Vec<(String, String, String)> = Vec::new(); // (sha1, filename, kind)
     for kind in ["mod", "resourcepack", "shader"] {

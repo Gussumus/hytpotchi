@@ -6,6 +6,7 @@ import type { Instance as InstanceT, LocalContent, Screenshot, WorldInfo } from 
 import { InstanceArt } from '../components/InstanceArt'
 import { PlayButton } from '../components/PlayButton'
 import { CrashReport } from '../components/CrashReport'
+import { RepairModal, SpeedupModal } from '../components/InstanceTools'
 import { Console } from '../components/Console'
 import { InstalledList } from './Content'
 import { ServersTab, UpdatesPanel } from '../components/InstanceExtras'
@@ -23,6 +24,8 @@ import {
   IconSliders,
   IconTerminal,
   IconTrash,
+  IconWrench,
+  IconZap,
 } from '../components/Icons'
 
 function Hero({ inst }: { inst: InstanceT }) {
@@ -32,6 +35,7 @@ function Hero({ inst }: { inst: InstanceT }) {
   const setTab = useStore((s) => s.setInstanceTab)
   const accent = inst.accent ?? '#3ddc84'
   const java = guessJava(inst.gameVersion)
+  const [tool, setTool] = useState<'speed' | 'repair' | null>(null)
 
   return (
     <section className="hero" style={{ ['--accent' as string]: accent }}>
@@ -68,7 +72,7 @@ function Hero({ inst }: { inst: InstanceT }) {
         ) : (
           error && <div className="hero-error">{error}</div>
         )}
-        <CrashReport instanceId={inst.id} />
+        <CrashReport instanceId={inst.id} onRepair={() => setTool('repair')} />
         <div className="hero-actions">
           <PlayButton inst={inst} />
           <button className="glass-btn" onClick={() => setModal({ type: 'edit', id: inst.id })} title="Настройки сборки">
@@ -77,8 +81,16 @@ function Hero({ inst }: { inst: InstanceT }) {
           <button className="glass-btn" onClick={() => api.instanceOpenFolder(inst.id)} title="Открыть папку игры">
             <IconFolder size={18} />
           </button>
+          <button className="glass-btn wide" onClick={() => setTool('speed')} title="Поставить моды оптимизации и подобрать память">
+            <IconZap size={17} /> Ускорить
+          </button>
+          <button className="glass-btn wide" onClick={() => setTool('repair')} title="Проверить файлы игры, Java, моды и настройки">
+            <IconWrench size={17} /> Починить
+          </button>
         </div>
       </div>
+      {tool === 'speed' && <SpeedupModal inst={inst} onClose={() => setTool(null)} />}
+      {tool === 'repair' && <RepairModal inst={inst} onClose={() => setTool(null)} />}
     </section>
   )
 }

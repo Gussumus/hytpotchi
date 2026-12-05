@@ -3,6 +3,7 @@ import { activeAccount, useStore, type AdminRole } from '../store'
 import { api } from '../lib/ipc'
 import type { CosmeticDef } from '../lib/types'
 import { CosmeticsAdmin } from '../components/CosmeticsAdmin'
+import { ItemsStateAdmin } from '../components/ItemsStateAdmin'
 import { HolidayAdmin } from '../components/HolidayAdmin'
 import { ServerAdmin } from '../components/ServerAdmin'
 import { JournalAdmin } from '../components/JournalAdmin'
@@ -131,6 +132,7 @@ export function Admin() {
         {tab === 'models' && (
           <Suspense fallback={<Loading />}>
             <ModelsAdmin accountId={account.id} staff={staff} />
+            {staff && <ItemsStateAdmin accountId={account.id} />}
           </Suspense>
         )}
         {tab === 'players' && <PlayersPanel accountId={account.id} open={playerNick} readOnly={!staff} />}

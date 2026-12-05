@@ -1,0 +1,124 @@
+/* «Ускорить игру» и «Починить сборку» (InstanceTools.tsx) */
+.tool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tool-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: calc(12px * var(--round, 1));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+.tool-row:hover {
+  border-color: rgba(var(--mint-rgb), 0.35);
+}
+.tool-row.off {
+  cursor: default;
+  opacity: 0.7;
+}
+.tool-row.off:hover {
+  border-color: var(--border);
+}
+.tool-row input {
+  accent-color: var(--mint);
+  width: 16px;
+  height: 16px;
+  margin-top: 8px;
+  flex: none;
+}
+.tool-icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  object-fit: cover;
+  background: rgba(var(--mint-rgb), 0.12);
+  color: var(--mint);
+}
+.tool-icon.warn {
+  background: rgba(255, 170, 60, 0.14);
+  color: #ffb454;
+}
+.tool-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tool-text strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.tool-fix {
+  color: var(--mint);
+}
+.tool-note {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 170, 60, 0.1);
+  color: #ffcf8a;
+  font-size: 13px;
+}
+.tool-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 28px 12px;
+}
+.tool-empty p {
+  margin: 0;
+}
+.tool-ok {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(var(--mint-rgb), 0.15);
+  color: var(--mint);
+}
+.tool-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.tool-result .ok,
+.tool-result .bad {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tool-result .ok {
+  color: var(--mint);
+}
+.tool-result .bad {
+  color: #ff8a8a;
+}
+/* Кнопки в шапке сборки и рядом с отчётом о вылете */
+.hero-actions .glass-btn.wide {
+  width: auto;
+  padding: 0 14px;
+  display: inline-flex;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.crash-report .repair-link {
+  margin-left: 8px;
+}

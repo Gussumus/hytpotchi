@@ -138,6 +138,16 @@ const hostId = s.me.relay.hostId
 // Повторный sync не пересоздаёт туннель
 assert.equal((await fr('sync', { host: { relay: true, world: 'Остров', mc: '26.3', loader: null } }, A2)).body.me.relay.hostId, hostId)
 
+// Кабинет на сайте: друзья только для просмотра — без адресов и туннелей, сам игрок в сеть не выходит
+const site = (await fr('list', {}, B)).body
+assert.equal(site.friends[0].nick, 'Alice')
+assert.equal(site.friends[0].online, true)
+assert.equal(site.friends[0].world, 'Остров')
+assert.equal(site.requests, 0)
+assert.ok(!JSON.stringify(site).includes(hostId), 'нет туннеля')
+assert.ok(!('id' in site.friends[0]))
+assert.equal((await fr('list', {})).status, 401)
+
 // Боб видит открытый мир, но не секрет
 s = (await fr('sync', {}, B)).body
 assert.equal(s.friends[0].host.relay, true)

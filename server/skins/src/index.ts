@@ -268,6 +268,9 @@ const SITE_API = [
   /^\/api\/profile\/[^/]+$/,
   /^\/api\/achievements\/[^/]+$/,
   /^\/api\/account\/(login|me|logout)$/,
+  /^\/api\/friends\/list$/,
+  /^\/api\/holiday$/,
+  /^\/api\/cosmetics\/catalog$/,
   /^\/api\/cosmetics\/[^/]+$/,
   /^\/api\/shop\/(buy|mine|payment\/[^/]+)$/,
   /^\/textures\/[0-9a-f]+$/,
@@ -431,7 +434,8 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (path === '/api/cosmetics/catalog' && request.method === 'GET') {
       // Мод в игре получает и черновики модельеров — чтобы автор увидел свой на себе (и другие на нём)
       const forMod = (request.headers.get('user-agent') ?? '').startsWith('HytpotchiCosmetics/')
-      const { items, sales, sale } = catalogWithSales(await currentSales(env), forMod)
+      // ?retired=1 — с предметами, снятыми с продажи (пометка retired): новый лаунчер и сайт показывают их купившим
+      const { items, sales, sale } = catalogWithSales(await currentSales(env), forMod, url.searchParams.get('retired') === '1')
       const res = json({ version: CATALOG_VERSION, shop: shopEnabled(env), items, sales, sale }, 200, 'public, max-age=60')
       res.headers.set('vary', 'user-agent')
       return cors(res)

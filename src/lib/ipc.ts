@@ -32,6 +32,10 @@ import type {
   SearchResult,
   SystemInfo,
   VersionsList,
+  RepairReport,
+  RepairResult,
+  SpeedupPlan,
+  SpeedupResult,
 } from './types'
 import { mockCall, mockListen } from './mock'
 import type { CustomBackground } from './appearance'
@@ -147,6 +151,14 @@ export const api = {
     call<string>('mod_toggle', { instanceId, kind, filename, enabled }),
   contentRemove: (instanceId: string, kind: string, filename: string) =>
     call<void>('mod_remove', { instanceId, kind, filename }),
+
+  // Ускорить игру и починить сборку
+  speedupPlan: (instanceId: string) => call<SpeedupPlan>('speedup_plan', { instanceId }),
+  speedupApply: (instanceId: string, projectIds: string[], memoryMb: number | null) =>
+    call<SpeedupResult>('speedup_apply', { instanceId, projectIds, memoryMb }),
+  speedupUndo: (instanceId: string) => call<number>('speedup_undo', { instanceId }),
+  repairCheck: (instanceId: string) => call<RepairReport>('repair_check', { instanceId }),
+  repairApply: (instanceId: string, ids: string[]) => call<RepairResult>('repair_apply', { instanceId, ids }),
 
   // Миры, скриншоты, новости, модпаки
   worlds: (id: string) => call<WorldInfo[]>('world_list', { id }),

@@ -9,7 +9,7 @@
  * Если предмет сразу в нескольких акциях — действует самая большая скидка.
  * Бесплатные предметы в акции не входят.
  */
-import { CATALOG, isDraft } from './cosmetics.ts'
+import { CATALOG, isDraft, isRemoved, isRetired } from './cosmetics.ts'
 
 export interface Holiday {
   id: string
@@ -88,10 +88,7 @@ export function holidayEnds(h: Pick<Holiday, 'from' | 'to'>, now = Date.now()): 
   return Date.UTC(year, h.to[0] - 1, h.to[1]) + DAY - MSK
 }
 
-/** Сняты с продажи: в магазине и наборах их нет, у купивших остаются (мод их видит) — ROADMAP 38 */
-export const RETIRED = new Set(['viking_helmet'])
-
-const paidItems = (ids: string[]) => ids.filter((id) => !RETIRED.has(id) && (CATALOG.find((c) => c.id === id)?.price ?? 0) > 0)
+const paidItems = (ids: string[]) => ids.filter((id) => !isRetired(id) && !isRemoved(id) && (CATALOG.find((c) => c.id === id)?.price ?? 0) > 0)
 
 /** Акции, которые идут сейчас */
 export function activeSales(config: SalesConfig = EMPTY_SALES, now = Date.now()): ActiveSale[] {
@@ -114,7 +111,7 @@ const discounted = (price: number, discount: number) => Math.max(1, Math.round((
 /** Цена предмета с учётом акций (undefined — нет такого) */
 export function salePrice(id: string, sales: ActiveSale[]): number | undefined {
   const item = CATALOG.find((c) => c.id === id)
-  if (!item || item.draft || RETIRED.has(id)) return undefined
+  if (!item || item.draft || isRetired(id) || isRemoved(id)) return undefined
   if (item.price <= 0) return item.price
   const best = Math.max(0, ...sales.filter((s) => s.items.includes(id)).map((s) => s.discount))
   return best > 0 ? discounted(item.price, best) : item.price
@@ -132,10 +129,14 @@ export function bundleFor(saleId: string, owned: string[], sales: ActiveSale[]):
 /**
  * Каталог для лаунчера и сайта: цены с учётом акций и сами акции.
  * Черновики модельеров — только для мода в игре (drafts), в магазин они не попадают.
+ * Снятые с продажи — для мода (drafts) и для тех, кто просит retired (новый лаунчер, сайт): с пометкой
+ * retired, чтобы купившие видели их у себя, а в витрине их не было. Старые лаунчеры их не получают.
  */
-export function catalogWithSales(sales: ActiveSale[], drafts = false) {
-  const items = CATALOG.filter((c) => drafts || (!c.draft && !RETIRED.has(c.id))).map((c) => {
+export function catalogWithSales(sales: ActiveSale[], drafts = false, retired = false) {
+  // Убранные полностью — нигде, и в игре тоже
+  const items = CATALOG.filter((c) => !isRemoved(c.id) && (drafts || !c.draft) && (drafts || retired || !isRetired(c.id))).map((c) => {
     if (c.draft) return c
+    if (isRetired(c.id)) return { ...c, retired: true }
     const price = salePrice(c.id, sales) ?? c.price
     return price === c.price ? c : { ...c, price, basePrice: c.price }
   })
