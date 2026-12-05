@@ -745,6 +745,15 @@ delete env.BACKUP
   assert.equal((await call('POST', '/api/account/me', { token: bad, body: {} })).status, 200)
   assert.deepEqual((await call('GET', '/api/cosmetics/Cheater')).body.items, ['cap'])
 
+  // Поддержка тоже блокирует, но не сотрудников
+  const sup = await register('SuppBan')
+  await call('POST', '/api/admin/admins', { token: boss, body: { add: 'suppban', role: 'support' } })
+  assert.equal(await status(sup, 'player/ban', { nick: 'Maker', reason: 'просто так' }), 403, 'поддержка не блокирует сотрудника')
+  assert.equal(await status(sup, 'player/ban', { nick: 'Cheater', reason: 'спам в чате', until: Date.now() + 3600_000 }), 200)
+  assert.equal((await call('POST', '/api/account/me', { token: bad, body: {} })).status, 403)
+  assert.equal(await status(sup, 'player/unban', { nick: 'Cheater' }), 200)
+  await call('POST', '/api/admin/admins', { token: boss, body: { remove: 'suppban', role: 'support' } })
+
   // На срок: пока действует — нельзя, в сообщении дата
   r = await call('POST', '/api/admin/player/ban', { token: boss, body: { nick: 'Cheater', reason: 'оскорбления', until: Date.now() + 86400_000 } })
   assert.equal(r.status, 200)

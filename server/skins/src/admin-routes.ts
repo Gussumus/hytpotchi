@@ -243,7 +243,7 @@ export interface StaffRole {
 
 /** Разделы вкладки «Админ» */
 const ALL_TABS = ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce']
-/** Действия «Поддержки»: обращения, карточка игрока (смотреть) и отчёт о вылете из обращения */
+/** Действия «Поддержки»: обращения, карточка игрока (смотреть, блокировать) и отчёт о вылете из обращения */
 const SUPPORT_OPS = [
   'telegram',
   'telegram/code',
@@ -257,6 +257,9 @@ const SUPPORT_OPS = [
   'support/archived',
   'support/block',
   'player',
+  // Блокировка аккаунта: поддержка тоже (владелец, 2026-12-05); сотрудников — только владелец
+  'player/ban',
+  'player/unban',
   'crashes',
 ]
 /** Действия 3D-модельера: только свои черновики */

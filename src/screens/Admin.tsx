@@ -1150,7 +1150,7 @@ function BanBox({ accountId, nick, ban, readOnly, onDone }: { accountId: string;
   )
 }
 
-/** readOnly — роль «Поддержка»: смотреть карточку, но ничего не менять */
+/** readOnly — роль «Поддержка»: смотреть карточку и блокировать, но больше ничего не менять */
 function PlayersPanel({ accountId, open, readOnly }: { accountId: string; open: { nick: string } | null; readOnly: boolean }) {
   const toast = useStore((s) => s.toast)
   const catalog = useCatalog()
@@ -1217,7 +1217,7 @@ function PlayersPanel({ accountId, open, readOnly }: { accountId: string; open: 
               )}
             </div>
             {!!player.aliases?.length && <div className="muted small">Прежние ники: {player.aliases.join(', ')}</div>}
-            {player.nick && <BanBox key={player.nick} accountId={accountId} nick={player.nick} ban={player.ban ?? null} readOnly={readOnly} onDone={() => void find(player.nick)} />}
+            {player.nick && <BanBox key={player.nick} accountId={accountId} nick={player.nick} ban={player.ban ?? null} readOnly={false} onDone={() => void find(player.nick)} />}
             {player.microsoft === false && player.nick && !readOnly && (
               <NickConflict
                 key={player.nick}
