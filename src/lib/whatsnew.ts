@@ -10,9 +10,10 @@ export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_V
 export const WHATS_NEW: Record<string, { title?: string; items: string[] }> = {
   // В 2.7.0 окно не показалось (забыли текст) — рассказываем о ней здесь
   '2.8.0': {
-    title: 'Пригласи друга, подарки, уведомления и ускорение сборок',
+    title: 'Пригласи друга, подарки, уведомления, ускорение и починка сборок',
     items: [
       '🤝 «Пригласи друга» в «Аккаунтах»: отправьте другу свой код. Он введёт его и первый раз запустит игру — вы оба получите косметику, а за 3 друзей — ещё редкий предмет.',
+      '👥 Кто ввёл ваш код, сразу становится вашим другом, а в «Аккаунтах» видно, кто из приглашённых уже начал играть.',
       '🔔 Колокольчик сверху: подарки, ответы поддержки, заявки в друзья и объявления. Когда лаунчер свёрнут — уведомление Windows (что присылать, выберите в «Настройках»).',
       '🎁 Косметику можно подарить любому игроку Hytpotchi: выберите предмет и нажмите «Подарить». Получатель увидит подарок, когда зайдёт в лаунчер.',
       '🧾 «Мои покупки» в «Косметике»: что, когда и за сколько куплено, оплачен ли счёт, а ещё подарки, отправленные и полученные.',
@@ -22,12 +23,6 @@ export const WHATS_NEW: Record<string, { title?: string; items: string[] }> = {
       '📦 Модпаки: перед установкой можно выбрать версию игры (например 1.20.1 или 1.21.1) и версию самого модпака, а в поиске — показать модпаки только под нужную версию.',
       '💬 «Прошлые обращения» в окне «Написать админу»: решённые вопросы и ответы на них.',
       '🪟 Лаунчер открывается один раз: если запустить его снова, откроется уже запущенное окно, даже из трея.',
-    ],
-  },
-  '2.7.0': {
-    title: 'Ускорение и починка сборок',
-    items: [
-      '⚡ «Ускорить» на странице сборки: лаунчер сам ставит моды для FPS (Sodium или Embeddium, Lithium, FerriteCore, ModernFix и другие) и подбирает память. «Вернуть как было» уберёт всё обратно.',
       '🔧 «Починить» на странице сборки: проверит файлы игры, Java, моды и настройки и исправит, что сломалось. Убранные моды и настройки не удаляются, а откладываются в папку repair-backup.',
       '🌐 Сайт Hytpotchi работает без VPN, а на нём появилась вкладка «Аккаунт»: друзья в сети, достижения, косметика, покупки и свой 3D-персонаж.',
     ],
@@ -83,7 +78,8 @@ export function notesBetween(seen: string | null, current: string) {
     .map((v) => ({ version: v, ...WHATS_NEW[v] }))
 }
 
-export function pendingWhatsNew(existing: boolean): { version: string; title?: string; items: string[] } | null {
+/** Что показать: каждая пропущенная версия — отдельно, новые первыми */
+export function pendingWhatsNew(existing: boolean): { version: string; sections: { version: string; title?: string; items: string[] }[] } | null {
   try {
     const seen = localStorage.getItem(SEEN_KEY)
     if (seen === APP_VERSION) return null
@@ -95,11 +91,7 @@ export function pendingWhatsNew(existing: boolean): { version: string; title?: s
       localStorage.setItem(SEEN_KEY, APP_VERSION)
       return null
     }
-    return {
-      version: APP_VERSION,
-      title: list[0].title,
-      items: list.flatMap((n) => n.items),
-    }
+    return { version: APP_VERSION, sections: list }
   } catch {
     return null
   }

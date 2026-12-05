@@ -364,3 +364,12 @@
   border-radius: var(--radius-sm);
   background: rgba(255, 255, 255, 0.04);
 }
+
+/* «Что нового»: несколько пропущенных версий — каждая своим блоком */
+.whatsnew-version + .whatsnew-version {
+  margin-top: 16px;
+}
+.whatsnew-version h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}

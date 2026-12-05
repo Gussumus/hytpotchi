@@ -24,10 +24,11 @@ export function WhatsNew() {
     markWhatsNewSeen()
     setNotes(null)
   }
+  const [first, ...older] = notes.sections
   return (
     <Modal
       title={`Что нового в ${notes.version}`}
-      subtitle={notes.title}
+      subtitle={older.length ? `И в прошлых версиях, которые вы пропустили: ${older.map((s) => s.version).join(', ')}` : first.title}
       onClose={close}
       width={520}
       footer={
@@ -36,11 +37,21 @@ export function WhatsNew() {
         </button>
       }
     >
-      <ul className="whatsnew">
-        {notes.items.map((t) => (
-          <li key={t}>{t}</li>
-        ))}
-      </ul>
+      {notes.sections.map((s) => (
+        <section key={s.version} className="whatsnew-version">
+          {notes.sections.length > 1 && (
+            <h3>
+              {s.version}
+              {s.title && <span className="muted"> · {s.title}</span>}
+            </h3>
+          )}
+          <ul className="whatsnew">
+            {s.items.map((t) => (
+              <li key={t}>{t}</li>
+            ))}
+          </ul>
+        </section>
+      ))}
     </Modal>
   )
 }
