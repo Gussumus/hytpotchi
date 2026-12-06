@@ -184,9 +184,10 @@ pub async fn achievements(http: &HttpClient, vault: &SecretsVault, server: &str,
     authed(http, vault, account, |c| c.post(format!("{server}/api/achievements/report")).json(&json!({ "ids": ids }))).await
 }
 
-/// «Пригласи друга»: me | enter {code} | device {device, played}
+/// «Пригласи друга»: me | enter {code} | device {device, played}; код блогера: promo/me | promo/enter {code}
 pub async fn referral(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, action: &str, body: Value) -> Result<Value> {
-    authed(http, vault, account, |c| c.post(format!("{server}/api/referral/{action}")).json(&body)).await
+    let path = if action.starts_with("promo/") { action.to_string() } else { format!("referral/{action}") };
+    authed(http, vault, account, |c| c.post(format!("{server}/api/{path}")).json(&body)).await
 }
 
 /// Метка этого компьютера для защиты «Пригласи друга» от накрутки: случайная строка, создаётся один раз.

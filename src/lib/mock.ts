@@ -589,6 +589,15 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'referral_call': {
       await sleep(250)
       const body = (args.body ?? {}) as Record<string, unknown>
+      // Код блогера (ROADMAP 31)
+      if (args.action === 'promo/enter') {
+        const code = String(body.code ?? '').toUpperCase().replace(/[\s-]/g, '')
+        if (code !== 'STREAMER') throw new Error('Нет такого кода — проверьте, нет ли опечатки')
+        demoPromoBy = 'Streamer'
+      }
+      if (args.action === 'promo/me' || args.action === 'promo/enter') {
+        return r({ canEnter: !demoPromoBy, enterUntil: Date.now() + 20 * 86_400_000, blogger: demoPromoBy })
+      }
       if (args.action === 'device') return r({ pending: !!demoRefInviter, rewarded: false, blocked: false })
       if (args.action === 'enter') {
         const code = String(body.code ?? '').toUpperCase().replace(/[\s-]/g, '')
@@ -909,8 +918,23 @@ const demoMsMessages: typeof demoSupport = [
   { from: 'player', by: 'Notch', text: 'Вошёл с лицензией, а лаунчер пишет, что ник Notch уже занят. Это мой ник!', at: Date.now() - 120_000, crashId: null },
 ]
 // Роль в демо: localStorage.setItem('hytpotchi-demo-role', 'support' | 'modeler' | 'admin'), по умолчанию владелец
-const demoRole = () => (localStorage.getItem('hytpotchi-demo-role') ?? 'owner') as 'owner' | 'admin' | 'support' | 'modeler'
-const demoTeam = { admins: ['helper'], support: ['answerer'], modelers: ['blockmaster'] }
+const demoRole = () => (localStorage.getItem('hytpotchi-demo-role') ?? 'owner') as 'owner' | 'admin' | 'support' | 'modeler' | 'smm' | 'promoter'
+const demoTeam = { admins: ['helper'], support: ['answerer'], modelers: ['blockmaster'], smm: ['smmqueen'], promoters: ['streamer'] }
+// SMM и блогеры (ROADMAP 31)
+let demoPromoBy: string | null = null
+type DemoPost = { id: string; author: string; text: string; link: string; channels: string[]; status: string; note?: string; created: number; updated: number; publishedAt?: number; results?: Record<string, { ok: boolean; error?: string; url?: string }> }
+let demoPosts: DemoPost[] = [
+  { id: 'p2', author: 'smmqueen', text: 'Новое видео: как поставить шейдеры в Hytpotchi за минуту! 🎮', link: 'https://youtu.be/dQw4w9WgXcQ', channels: ['telegram', 'discord', 'vk'], status: 'review', created: Date.now() - 3600_000, updated: Date.now() - 3600_000 },
+  { id: 'p1', author: 'smmqueen', text: 'Hytpotchi 2.8.0 вышел: подарки друзьям, уведомления и режимы «Ускорить».', link: '', channels: ['telegram', 'discord'], status: 'published', created: Date.now() - 2 * 86_400_000, updated: Date.now() - 2 * 86_400_000, publishedAt: Date.now() - 2 * 86_400_000, results: { telegram: { ok: true, url: 'https://t.me/hytpotchi/12' }, discord: { ok: true } } },
+]
+let demoChannels: { telegram: { chat: string } | null; discord: { webhook: string } | null; vk: { group: string; token: string } | null } = { telegram: { chat: '@hytpotchi' }, discord: { webhook: '…x9Qa' }, vk: null }
+const demoBlogger = {
+  nick: 'Streamer', code: 'STREAMER', active: true, percent: 10, players: 37,
+  recent: [{ nick: 'Kirill', at: Date.now() - 3600_000 }, { nick: 'Masha', at: Date.now() - 86_400_000 }],
+  sales: 12, revenue: 1188, earned: 11880, paid: 5000, owed: 6880,
+  payouts: [{ at: Date.now() - 5 * 86_400_000, sum: 5000, by: 'Hytpotchi', note: 'перевод на карту' }],
+  lastSales: [{ at: Date.now() - 7200_000, nick: 'Kirill', sum: 99, earn: 990 }, { at: Date.now() - 2 * 86_400_000, nick: 'Masha', sum: 149, earn: 1490 }],
+}
 type DemoModel = { id: string; name: string; slot: string; price: number; meshes: unknown[]; rev: number; by: string; at: number; status?: 'draft' | 'review' | 'rejected'; author?: string; note?: string }
 let demoModels: DemoModel[] = [
   { id: 'frost_orb', name: 'Ледяная сфера', slot: 'float', price: 0, meshes: [], rev: 2, by: 'Hytpotchi', at: Date.now() - 86_400_000 },
@@ -1009,6 +1033,7 @@ function demoHoliday() {
 }
 
 function demoAdmin(action: string, body: Record<string, unknown>): unknown {
+  if (action.startsWith('smm/')) return demoSmm(action, body)
   if (action === 'referral' || action === 'referral/set') {
     if (action === 'referral/set') demoRefConfig = { friend: (body.friend as string) || null, three: (body.three as string) || null }
     return { config: demoRefConfig, stats: { entered: 14, rewarded: 9, blocked: 2 } }
@@ -1075,11 +1100,20 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
   switch (action) {
     case 'me': {
       const access = demoStaff()
-        ? ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce', ...(role === 'owner' ? ['server', 'journal'] : []), 'telegram']
+        ? ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', ...(role === 'owner' ? ['server', 'journal'] : []), 'telegram']
         : role === 'support'
           ? ['support', 'players', 'telegram']
-          : ['models']
-      return { admin: true, owner: role === 'owner', role, access, nick: 'Hytpotchi', unread: role === 'modeler' ? 0 : 1, review: demoStaff() ? demoModels.filter((m) => m.status === 'review').length : 0 }
+          : role === 'smm'
+            ? ['smm']
+            : role === 'promoter'
+              ? ['promo']
+              : ['models']
+      return {
+        admin: true, owner: role === 'owner', role, access, nick: 'Hytpotchi',
+        unread: role === 'support' || demoStaff() ? 1 : 0,
+        review: demoStaff() ? demoModels.filter((m) => m.status === 'review').length : 0,
+        smmReview: demoStaff() ? demoPosts.filter((p) => p.status === 'review').length : 0,
+      }
     }
     case 'server':
       return {
@@ -1214,7 +1248,7 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
       }
     }
     case 'admins': {
-      const key = body.role === 'support' ? 'support' : body.role === 'modeler' ? 'modelers' : 'admins'
+      const key = body.role === 'support' ? 'support' : body.role === 'modeler' ? 'modelers' : body.role === 'smm' ? 'smm' : body.role === 'promoter' ? 'promoters' : 'admins'
       if (typeof body.add === 'string' && body.add) demoTeam[key] = [...demoTeam[key], body.add.toLowerCase()]
       if (typeof body.remove === 'string') demoTeam[key] = demoTeam[key].filter((n) => n !== body.remove)
       return { owners: ['hytpotchi'], ...demoTeam }
@@ -1271,4 +1305,86 @@ function demoSales() {
     ],
     custom: demoCustomSales,
   }
+}
+
+/** Демо «Админ» → «SMM» и «Продвижение» (ROADMAP 31) */
+function demoSmm(action: string, body: Record<string, unknown>): unknown {
+  const nick = demoRole() === 'smm' ? 'smmqueen' : 'hytpotchi'
+  const find = (id: unknown) => {
+    const p = demoPosts.find((x) => x.id === id)
+    if (!p) throw new Error('Нет такого поста')
+    return p
+  }
+  switch (action) {
+    case 'smm/posts':
+      return { posts: demoPosts }
+    case 'smm/save': {
+      const raw = (body.post ?? {}) as Record<string, unknown>
+      const text = String(raw.text ?? '').trim()
+      if (!text) throw new Error('Напишите текст поста')
+      const channels = (raw.channels as string[]) ?? []
+      if (!channels.length) throw new Error('Выберите хотя бы один канал')
+      const link = String(raw.link ?? '')
+      if (link && !/^https?:\/\//.test(link)) throw new Error('Ссылка должна начинаться с https://')
+      if (raw.id) {
+        const p = find(raw.id)
+        Object.assign(p, { text, link, channels, status: 'draft', updated: Date.now() })
+        return { post: p }
+      }
+      const p: DemoPost = { id: `p${Date.now()}`, author: nick, text, link, channels, status: 'draft', created: Date.now(), updated: Date.now() }
+      demoPosts = [p, ...demoPosts]
+      return { post: p }
+    }
+    case 'smm/submit': {
+      const p = find(body.id)
+      p.status = 'review'
+      delete p.note
+      return { post: p }
+    }
+    case 'smm/reject': {
+      const p = find(body.id)
+      p.status = 'rejected'
+      p.note = String(body.note ?? '')
+      return { post: p }
+    }
+    case 'smm/publish': {
+      const p = find(body.id)
+      p.results = Object.fromEntries(
+        p.channels.map((c) => [c, c === 'vk' && !demoChannels.vk ? { ok: false, error: 'VK не настроен' } : { ok: true, ...(c === 'telegram' ? { url: 'https://t.me/hytpotchi/13' } : {}) }]),
+      )
+      p.status = Object.values(p.results).every((r) => r.ok) ? 'published' : 'failed'
+      p.publishedAt = Date.now()
+      return { post: p }
+    }
+    case 'smm/delete':
+      demoPosts = demoPosts.filter((p) => p.id !== body.id)
+      return { ok: true }
+    case 'smm/channels':
+      return { channels: demoChannels }
+    case 'smm/channels/set': {
+      const c = (body.channels ?? {}) as Record<string, Record<string, string> | null>
+      if (c.telegram !== undefined) demoChannels.telegram = c.telegram ? { chat: c.telegram.chat } : null
+      if (c.discord !== undefined) demoChannels.discord = c.discord ? { webhook: `…${c.discord.webhook.slice(-4) || 'x9Qa'}` } : null
+      if (c.vk !== undefined) demoChannels.vk = c.vk ? { group: c.vk.group, token: '…demo' } : null
+      demoChannels = { ...demoChannels }
+      return { channels: demoChannels }
+    }
+    case 'smm/bloggers':
+      return { bloggers: demoTeam.promoters.includes('streamer') ? [demoBlogger] : [] }
+    case 'smm/me':
+      return { blogger: demoBlogger }
+    case 'smm/blogger/set':
+      if (body.percent !== undefined) demoBlogger.percent = Number(body.percent)
+      if (typeof body.code === 'string' && body.code) demoBlogger.code = body.code
+      return { blogger: demoBlogger }
+    case 'smm/payout': {
+      const sum = Math.round(Number(body.sum) * 100)
+      if (!(sum > 0) || sum > demoBlogger.owed) throw new Error('Сумма больше долга')
+      demoBlogger.paid += sum
+      demoBlogger.owed -= sum
+      demoBlogger.payouts = [{ at: Date.now(), sum, by: 'Hytpotchi', note: String(body.note ?? '') }, ...demoBlogger.payouts]
+      return { blogger: demoBlogger }
+    }
+  }
+  throw new Error('Нет такого действия')
 }

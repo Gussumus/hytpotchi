@@ -42,6 +42,7 @@ import { signRelay } from './relaytoken.ts'
 import { verifyNameProof, verifyProof } from './mojangproof.ts'
 import { Inbox, type NoticeKind } from './inbox.ts'
 import { Referrals, RefError } from './referral.ts'
+import { Smm, SmmError } from './smm.ts'
 
 /** Сколько прошлых обращений показывать игроку */
 const MAX_HISTORY = 20
@@ -86,6 +87,9 @@ export interface User {
   refBy?: string
   refDone?: number
   refBlocked?: boolean
+  /** Код блогера (smm.ts, ROADMAP 31): id блогера и когда введён */
+  promoBy?: string
+  promoAt?: number
 }
 
 export interface Ban {
@@ -385,6 +389,8 @@ export class Hub {
   inbox: Inbox
   /** «Пригласи друга» (ROADMAP 22) */
   referrals: Referrals
+  /** SMM-посты и блогеры (ROADMAP 31) */
+  smm: Smm
 
   constructor(
     storage: StorageLike,
@@ -418,6 +424,15 @@ export class Hub {
       },
       notify: (id, text, from) => this.inbox.add(id, 'gift', text, from),
       sha256: sha256Hex,
+    })
+    this.smm = new Smm({
+      storage,
+      now,
+      user: (id) => this.user(id),
+      userByNick: (nick) => this.userByNick(nick),
+      save: (u) => storage.put(`acc:${u.id}`, u),
+      banned: (u) => banActive((u as User).ban, this.now()),
+      notify: (id, text, from) => this.inbox.add(id, 'smm', text, from),
     })
   }
 
@@ -540,6 +555,8 @@ export class Hub {
     }
     const thread = await this.admin.thread(user.id)
     if (thread) await this.storage.put(`sup:${user.id}`, { ...thread, nick: to })
+    const blogger = await this.smm.blogger(user.id)
+    if (blogger) await this.storage.put(`smm:pr:${user.id}`, { ...blogger, nick: to })
     return { from: nick, to: user.nick }
   }
 
@@ -568,7 +585,8 @@ export class Hub {
       case 'roles/set': {
         const role = STAFF_LISTS.find((r) => r === body.role) as StaffList | undefined
         if (!role) throw new HttpError(400, 'Нет такой роли')
-        await this.admin.setRoleList(role, Array.isArray(body.list) ? body.list : [])
+        const list = await this.admin.setRoleList(role, Array.isArray(body.list) ? body.list : [])
+        if (role === 'promoters') await this.smm.syncBloggers(list, String(body.by ?? ''))
         return await this.admin.roles()
       }
       case 'support/status': {
@@ -728,7 +746,43 @@ export class Hub {
       }
       case 'sale':
         await this.admin.sale(Array.isArray(body.items) ? body.items.map(String) : [], Number(body.sum) || 0)
+        // Блогеру — процент, если покупатель пришёл по его коду (ROADMAP 31)
+        if (typeof body.nick === 'string' && typeof body.orderId === 'string') await this.smm.sale(body.nick, Number(body.sum) || 0, body.orderId)
         return { ok: true }
+      // SMM (ROADMAP 31): права проверяет воркер (admin-routes.ts), здесь — только данные
+      case 'smm/posts':
+        return { posts: await this.smm.posts() }
+      case 'smm/save':
+        return { post: await this.smm.save(body.post, { nick: String(body.by ?? ''), staff: !!body.staff }) }
+      case 'smm/submit':
+        return { post: await this.smm.submit(String(body.id ?? ''), { nick: String(body.by ?? ''), staff: !!body.staff }) }
+      case 'smm/delete':
+        await this.smm.remove(String(body.id ?? ''), { nick: String(body.by ?? ''), staff: !!body.staff })
+        return { ok: true }
+      case 'smm/reject':
+        return { post: await this.smm.reject(String(body.id ?? ''), body.note) }
+      case 'smm/lock':
+        return { ...(await this.smm.lock(String(body.id ?? ''))), config: await this.smm.channels() }
+      case 'smm/published':
+        return { post: await this.smm.published(String(body.id ?? ''), (body.results ?? {}) as Record<string, never>, String(body.by ?? '')) }
+      case 'smm/channels':
+        return { channels: await this.smm.channelsView() }
+      case 'smm/channels/set':
+        return { channels: await this.smm.setChannels(body.channels) }
+      case 'smm/bloggers': {
+        const out = []
+        for (const b of await this.smm.bloggers()) out.push(await this.smm.bloggerView(b))
+        return { bloggers: out }
+      }
+      case 'smm/me': {
+        const u = await this.userByNick(String(body.nick ?? ''))
+        const b = u ? await this.smm.blogger(u.id) : null
+        return { blogger: b ? await this.smm.bloggerView(b) : null }
+      }
+      case 'smm/blogger/set':
+        return { blogger: await this.smm.bloggerView(await this.smm.setBlogger(String(body.nick ?? ''), body)) }
+      case 'smm/payout':
+        return { blogger: await this.smm.bloggerView(await this.smm.payout(String(body.nick ?? ''), body.sum, body.note, String(body.by ?? ''))) }
       case 'join': {
         // Путь входа в мир друга — сообщает лаунчер гостя (только вошедшие игроки)
         await this.auth(token)
@@ -1522,11 +1576,15 @@ export class Hub {
           return json(await this.referrals.enter(me, body.code))
         case '/api/referral/device':
           return json(await this.referrals.device(me, body))
+        case '/api/promo/me':
+          return json(await this.smm.promoView(me))
+        case '/api/promo/enter':
+          return json(await this.smm.enter(me, body.code))
         default:
           throw new HttpError(404, 'Нет такого действия')
       }
     } catch (e) {
-      if (e instanceof HttpError || e instanceof RefError) return json({ error: e.message }, e.status)
+      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError) return json({ error: e.message }, e.status)
       return json({ error: 'Внутренняя ошибка сервера' }, 500)
     }
   }

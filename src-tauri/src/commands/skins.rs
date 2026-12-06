@@ -415,7 +415,8 @@ pub async fn achievements_sync(
     crate::engine::skins::cosmetics::achievements(&http, &vault, &server, &account, &ids).await.map_err(err)
 }
 
-/// «Пригласи друга» (ROADMAP 22): action — me | enter | device. Для device лаунчер сам добавляет метку компьютера
+/// «Пригласи друга» (ROADMAP 22): action — me | enter | device. Для device лаунчер сам добавляет метку компьютера.
+/// Код блогера (ROADMAP 31): promo/me | promo/enter
 #[command]
 pub async fn referral_call(
     http: State<'_, HttpClient>,
@@ -425,7 +426,7 @@ pub async fn referral_call(
     action: String,
     body: Option<serde_json::Value>,
 ) -> CmdResult<serde_json::Value> {
-    if !matches!(action.as_str(), "me" | "enter" | "device") {
+    if !matches!(action.as_str(), "me" | "enter" | "device" | "promo/me" | "promo/enter") {
         return Err("Нет такого действия".into());
     }
     let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;

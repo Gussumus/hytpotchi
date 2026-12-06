@@ -437,7 +437,7 @@ export interface FriendsSnapshot {
 }
 
 /** Уведомление с сервера (server/skins/src/inbox.ts) */
-export type ServerNoticeKind = 'gift' | 'support' | 'friend_request' | 'friend_accept' | 'announce'
+export type ServerNoticeKind = 'gift' | 'support' | 'friend_request' | 'friend_accept' | 'announce' | 'smm'
 /** Свои события лаунчера: приглашение в мир, друг зашёл в игру */
 export type NoticeKind = ServerNoticeKind | 'invite' | 'playing'
 

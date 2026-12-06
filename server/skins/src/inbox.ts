@@ -11,7 +11,7 @@
  * (src/lib/notices.ts: значок, куда ведёт, галочка в «Настройках»).
  */
 
-export type NoticeKind = 'gift' | 'support' | 'friend_request' | 'friend_accept' | 'announce'
+export type NoticeKind = 'gift' | 'support' | 'friend_request' | 'friend_accept' | 'announce' | 'smm'
 
 export interface Notice {
   id: string
@@ -25,7 +25,7 @@ export interface Notice {
 export const MAX_ITEMS = 50
 export const MAX_GLOBAL = 10
 export const MAX_TEXT = 200
-const KINDS: NoticeKind[] = ['gift', 'support', 'friend_request', 'friend_accept', 'announce']
+const KINDS: NoticeKind[] = ['gift', 'support', 'friend_request', 'friend_accept', 'announce', 'smm']
 
 export interface InboxStorage {
   get<T>(key: string): Promise<T | undefined>

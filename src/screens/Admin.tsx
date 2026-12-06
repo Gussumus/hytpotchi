@@ -9,6 +9,7 @@ import { ReferralAdmin } from '../components/ReferralAdmin'
 import { ServerAdmin } from '../components/ServerAdmin'
 import { JournalAdmin } from '../components/JournalAdmin'
 import { TelegramAdmin } from '../components/TelegramAdmin'
+import { PromoAdmin, SmmAdmin } from '../components/SmmAdmin'
 // Конвертер моделей тяжёлый (glTF + упрощение сетки) — грузим, только когда открыли вкладку
 const ModelsAdmin = lazy(() => import('../components/ModelsAdmin').then((m) => ({ default: m.ModelsAdmin })))
 import { Thread, type SupportThread } from '../components/Support'
@@ -39,13 +40,15 @@ import {
   IconX,
 } from '../components/Icons'
 
-type Tab = 'support' | 'stats' | 'sales' | 'models' | 'players' | 'crashes' | 'admins' | 'announce' | 'server' | 'journal' | 'telegram'
+type Tab = 'support' | 'stats' | 'sales' | 'models' | 'smm' | 'promo' | 'players' | 'crashes' | 'admins' | 'announce' | 'server' | 'journal' | 'telegram'
 
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: 'support', label: 'Поддержка', icon: <IconMessage size={15} /> },
   { id: 'stats', label: 'Статистика', icon: <IconChart size={15} /> },
   { id: 'sales', label: 'Скидки', icon: <IconPercent size={15} /> },
   { id: 'models', label: '3D-модели', icon: <IconPackage size={15} /> },
+  { id: 'smm', label: 'SMM', icon: <IconMegaphone size={15} /> },
+  { id: 'promo', label: 'Продвижение', icon: <IconUsers size={15} /> },
   { id: 'players', label: 'Игроки', icon: <IconUsers size={15} /> },
   { id: 'crashes', label: 'Вылеты', icon: <IconBug size={15} /> },
   { id: 'admins', label: 'Команда', icon: <IconShield size={15} /> },
@@ -60,6 +63,8 @@ const ROLES: Record<AdminRole, { label: string; icon: ReactNode; strong?: boolea
   admin: { label: 'админ', icon: <IconShield size={13} /> },
   support: { label: 'поддержка', icon: <IconMessage size={13} /> },
   modeler: { label: '3D-модельер', icon: <IconPackage size={13} /> },
+  smm: { label: 'SMM', icon: <IconMegaphone size={13} /> },
+  promoter: { label: 'блогер', icon: <IconUsers size={13} /> },
 }
 
 /**
@@ -109,6 +114,11 @@ export function Admin() {
             {t.icon}
             {t.label}
             {t.id === 'support' && admin.unread > 0 && <span className="nav-badge">{admin.unread}</span>}
+            {t.id === 'smm' && admin.smmReview > 0 && (
+              <span className="nav-badge" title="Ждут одобрения">
+                {admin.smmReview}
+              </span>
+            )}
             {t.id === 'models' && admin.review > 0 && (
               <span className="nav-badge" title="Ждут рассмотрения">
                 {admin.review}
@@ -136,6 +146,8 @@ export function Admin() {
             {staff && <ItemsStateAdmin accountId={account.id} />}
           </Suspense>
         )}
+        {tab === 'smm' && <SmmAdmin accountId={account.id} staff={staff} owner={admin.owner} />}
+        {tab === 'promo' && <PromoAdmin accountId={account.id} />}
         {tab === 'players' && <PlayersPanel accountId={account.id} open={playerNick} readOnly={!staff} />}
         {tab === 'crashes' && <CrashesPanel accountId={account.id} />}
         {tab === 'admins' && <AdminsPanel accountId={account.id} owner={admin.owner} />}
@@ -1542,7 +1554,7 @@ function CrashesPanel({ accountId }: { accountId: string }) {
 
 // ---------- Админы ----------
 
-type TeamRole = 'admin' | 'support' | 'modeler'
+type TeamRole = 'admin' | 'support' | 'modeler' | 'smm' | 'promoter'
 
 interface Team {
   owners: string[]
@@ -1550,12 +1562,16 @@ interface Team {
   /** Старый сервер присылает только админов */
   support?: string[]
   modelers?: string[]
+  smm?: string[]
+  promoters?: string[]
 }
 
-const TEAM: { role: TeamRole; key: 'admins' | 'support' | 'modelers'; label: string; icon: ReactNode; about: string }[] = [
+const TEAM: { role: TeamRole; key: 'admins' | 'support' | 'modelers' | 'smm' | 'promoters'; label: string; icon: ReactNode; about: string }[] = [
   { role: 'admin', key: 'admins', label: 'админ', icon: <IconShield size={13} />, about: 'всё, кроме назначения админов' },
   { role: 'support', key: 'support', label: 'поддержка', icon: <IconMessage size={13} />, about: 'отвечает игрокам, смотрит карточку игрока' },
   { role: 'modeler', key: 'modelers', label: '3D-модельер', icon: <IconPackage size={13} />, about: 'загружает свои модели и отправляет на рассмотрение' },
+  { role: 'smm', key: 'smm', label: 'SMM', icon: <IconMegaphone size={13} />, about: 'пишет посты в каналы (публикуете вы), добавляет блогеров' },
+  { role: 'promoter', key: 'promoters', label: 'блогер', icon: <IconUsers size={13} />, about: 'свой код для зрителей, процент с их покупок' },
 ]
 
 /** Команда: владельцы, админы, «Поддержка» и 3D-модельеры */
@@ -1588,7 +1604,7 @@ function AdminsPanel({ accountId, owner }: { accountId: string; owner: boolean }
       <PanelHead
         icon={<IconShield size={18} />}
         title="Команда"
-        hint="Админ видит всю вкладку. «Поддержка» отвечает игрокам и смотрит карточку игрока. 3D-модельер загружает свои модели как черновики и отправляет их вам на рассмотрение. Админов назначают только владельцы (их ники заданы на сервере, секрет ADMIN_NICKS), «Поддержку» и модельеров — владельцы и админы."
+        hint="Админ видит всю вкладку. «Поддержка» отвечает игрокам и смотрит карточку игрока. 3D-модельер загружает свои модели как черновики и отправляет их вам на рассмотрение. SMM пишет посты в каналы Hytpotchi — публикуете вы. Блогер получает свой код для зрителей и процент с их покупок (настройка — «SMM» → «Блогеры»). Админов назначают только владельцы (их ники заданы на сервере, секрет ADMIN_NICKS), остальные роли — владельцы и админы."
       />
       {!data && <Pending busy={busy} error={error} onRetry={() => void load()} />}
       {data && (

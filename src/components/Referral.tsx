@@ -152,3 +152,85 @@ export function Referral() {
     </section>
   )
 }
+
+interface PromoView {
+  canEnter: boolean
+  enterUntil: number
+  blogger: string | null
+}
+
+/**
+ * «Аккаунты» → «Код блогера» (ROADMAP 31): новый игрок вводит код блогера, от которого узнал о Hytpotchi.
+ * Блогер получает процент с покупок этого игрока. Видно только новым аккаунтам и тем, кто уже ввёл код.
+ */
+export function PromoCode() {
+  const account = useStore(activeAccount)
+  const toast = useStore((s) => s.toast)
+  const [view, setView] = useState<PromoView | null>(null)
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const hyt = account && (account.kind === 'hytpotchi' || !!account.hytpotchi) ? account : null
+
+  useEffect(() => {
+    setView(null)
+    if (!hyt) return
+    let alive = true
+    api
+      .referral<PromoView>(hyt.id, 'promo/me')
+      .then((v) => alive && setView(v))
+      .catch(() => {
+        /* сервер недоступен или старый — раздел не показываем */
+      })
+    return () => {
+      alive = false
+    }
+  }, [hyt?.id]) // eslint-disable-line react-hooks/exhaustive-deps -- аккаунт меняется по id
+
+  if (!hyt || !view || (!view.canEnter && !view.blogger)) return null
+
+  async function enter() {
+    if (!hyt) return
+    setBusy(true)
+    try {
+      const v = await api.referral<PromoView>(hyt.id, 'promo/enter', { code })
+      setView(v)
+      setCode('')
+      toast('success', `Спасибо! Теперь ${v.blogger} знает, что вы пришли от него`)
+    } catch (e) {
+      toast('error', (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="settings-block referral">
+      <div className="settings-title">
+        <span aria-hidden="true">📺</span>
+        <h2>Код блогера</h2>
+      </div>
+      {view.blogger ? (
+        <p className="muted small">
+          Вы пришли от блогера <strong>{view.blogger}</strong> — спасибо, что поддерживаете его.
+        </p>
+      ) : (
+        <div className="field">
+          <span>Узнали о Hytpotchi у блогера? Введите его код до {date(view.enterUntil)} — так вы поддержите его.</span>
+          <div className="inline-form">
+            <input
+              value={code}
+              onChange={(e) => setCode(e.target.value.toUpperCase())}
+              onKeyDown={(e) => e.key === 'Enter' && code.trim().length >= 3 && void enter()}
+              placeholder="Например, STREAMER"
+              maxLength={20}
+              aria-label="Код блогера"
+            />
+            <button className="btn primary" disabled={busy || code.replace(/[\s-]/g, '').length < 3} onClick={() => void enter()}>
+              Ввести
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}

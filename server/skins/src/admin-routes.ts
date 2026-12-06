@@ -22,7 +22,8 @@
  *   support/archived {id}              → {ticket}
  *   support/block {userId, on?, days?, reason?} → {block}         запрет писать в поддержку (days нет — навсегда)
  *   admins {add?, remove?, role?}      → {owners, admins, support, modelers}
- *       role: admin (по умолчанию; менять — только владельцам) | support | modeler (владельцы и админы)
+ *       role: admin (по умолчанию; менять — только владельцам) | support | modeler | smm (владельцы и админы)
+ *             | promoter (ещё и SMM; ему отвечаем только {promoters})
  *   stats                              → {players, day, week, month, chart}
  *   crashes {id?, limit?, groups?}     → {crashes} | {crash} | {groups}  groups: одинаковые причины вместе (ROADMAP 3)
  *   player {nick}                      → карточка игрока: аккаунт, купленное, счета
@@ -49,6 +50,14 @@
  *   models/wear {id, on}               → {items}   модельер надевает свой черновик, чтобы проверить в игре
  *   models/states                      → {retired, removed}  сняты с продажи / убраны полностью
  *   models/state {id, state}           → то же   state: sale | retired (у купивших остаётся) | removed (нет ни у кого)
+ *   SMM и блогеры (ROADMAP 31, smm.ts): роль smm — свои посты и список блогеров, promoter — своя статистика
+ *   smm/posts                          → {posts}
+ *   smm/save {post: {id?, text, link, channels}} → {post}   smm/submit {id}, smm/delete {id}
+ *   smm/reject {id, note}              — админ: вернуть на доработку
+ *   smm/publish {id}                   → {post}   админ: отправить в Telegram/Discord/VK (smm-publish.ts)
+ *   smm/channels, smm/channels/set {channels} — каналы (менять — только владелец)
+ *   smm/bloggers                       → {bloggers}   smm/me → {blogger} (сам блогер)
+ *   smm/blogger/set {nick, percent?, code?}, smm/payout {nick, sum, note} — только владелец
  *
  * Владельцы — ники из секрета ADMIN_NICKS, их нельзя убрать из лаунчера. Остальных админов
  * добавляют владельцы; список хранится в хабе.
@@ -77,6 +86,8 @@ import { downloadToken, listSnapshots, runBackup, type BackupEnv } from './backu
 import { EMPTY_MONITOR, telegram, type MonitorEnv, type MonitorState } from './monitor.ts'
 import { botName, linkCode, linkOf, LINK_TTL, notifyTeam, setup as setupTelegram, unlink } from './tgadmin.ts'
 import { owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, type ShopEnv } from './shop.ts'
+import { publishPost } from './smm-publish.ts'
+import type { Channel, ChannelConfig, Post } from './smm.ts'
 
 interface DONamespace {
   idFromName(name: string): unknown
@@ -243,9 +254,11 @@ export interface Roles {
   admins: string[]
   support: string[]
   modelers: string[]
+  smm: string[]
+  promoters: string[]
 }
 
-export type RoleName = 'owner' | 'admin' | 'support' | 'modeler'
+export type RoleName = 'owner' | 'admin' | 'support' | 'modeler' | 'smm' | 'promoter'
 
 /** Кто во вкладке «Админ»: staff — владелец или админ (всё), support и modeler — свои разделы */
 export interface StaffRole {
@@ -255,10 +268,14 @@ export interface StaffRole {
   staff: boolean
   support: boolean
   modeler: boolean
+  /** SMM-специалист: посты в каналы (с одобрения), блогеры (ROADMAP 31) */
+  smm: boolean
+  /** Блогер: своя статистика по коду */
+  promoter: boolean
 }
 
 /** Разделы вкладки «Админ» */
-const ALL_TABS = ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce']
+const ALL_TABS = ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce']
 /** Действия «Поддержки»: обращения, карточка игрока (смотреть, блокировать) и отчёт о вылете из обращения */
 const SUPPORT_OPS = [
   'telegram',
@@ -280,8 +297,12 @@ const SUPPORT_OPS = [
 ]
 /** Действия 3D-модельера: только свои черновики */
 const MODELER_OPS = ['models', 'models/save', 'models/delete', 'models/submit', 'models/wear']
+/** Действия SMM: свои посты (публикует владелец/админ), блогеры — смотреть и добавлять/убирать (admins с role: promoter) */
+const SMM_OPS = ['smm/posts', 'smm/save', 'smm/submit', 'smm/delete', 'smm/bloggers', 'admins']
+/** Действия блогера: своя статистика */
+const PROMOTER_OPS = ['smm/me']
 
-const ROLE_LISTS = { admin: 'admins', support: 'support', modeler: 'modelers' } as const
+const ROLE_LISTS = { admin: 'admins', support: 'support', modeler: 'modelers', smm: 'smm', promoter: 'promoters' } as const
 
 /** Роль владельца токена: owner — из ADMIN_NICKS, остальные — из списков в хабе. null — никто */
 export async function adminRole(request: Request, env: AdminEnv): Promise<StaffRole | null> {
@@ -305,9 +326,11 @@ export async function roleOfNick(env: AdminEnv, displayNick: string): Promise<St
   const admin = owner || !!roles?.admins.includes(nick)
   const support = admin || !!roles?.support.includes(nick)
   const modeler = admin || !!roles?.modelers.includes(nick)
-  if (!support && !modeler) return null
-  const role: RoleName = owner ? 'owner' : admin ? 'admin' : support ? 'support' : 'modeler'
-  return { nick: displayNick, role, owner, staff: admin, support, modeler }
+  const smm = admin || !!roles?.smm?.includes(nick)
+  const promoter = !!roles?.promoters?.includes(nick)
+  if (!support && !modeler && !smm && !promoter) return null
+  const role: RoleName = owner ? 'owner' : admin ? 'admin' : support ? 'support' : modeler ? 'modeler' : smm ? 'smm' : 'promoter'
+  return { nick: displayNick, role, owner, staff: admin, support, modeler, smm, promoter }
 }
 
 /** Какие разделы вкладки «Админ» видны */
@@ -315,14 +338,23 @@ function accessOf(role: StaffRole): string[] {
   // «Сервер» (копии данных, оповещения) — только владельцу: в копии все аккаунты
   if (role.owner) return [...ALL_TABS, 'server', 'journal', 'telegram']
   if (role.staff) return [...ALL_TABS, 'telegram']
-  return [...(role.support ? ['support', 'players', 'telegram'] : []), ...(role.modeler ? ['models'] : [])]
+  return [
+    ...new Set([
+      ...(role.support ? ['support', 'players', 'telegram'] : []),
+      ...(role.modeler ? ['models'] : []),
+      ...(role.smm ? ['smm'] : []),
+      ...(role.promoter ? ['promo'] : []),
+    ]),
+  ]
 }
 
 export function mayRun(role: StaffRole, op: string, body: Record<string, unknown>) {
   if (op === 'me' || role.staff) return true
   // «Поддержка» открывает отчёт о вылете из обращения, но не весь список вылетов
   if (role.support && SUPPORT_OPS.includes(op)) return op !== 'crashes' || typeof body.id === 'string'
-  return role.modeler && MODELER_OPS.includes(op)
+  if (role.modeler && MODELER_OPS.includes(op)) return true
+  if (role.smm && SMM_OPS.includes(op)) return true
+  return role.promoter && PROMOTER_OPS.includes(op)
 }
 
 /** Ответ на запросы админки и служебные запросы лаунчера; null — путь не наш */
@@ -453,6 +485,10 @@ const READ_OPS = new Set([
   'models/states',
   'journal',
   'telegram',
+  'smm/posts',
+  'smm/channels',
+  'smm/bloggers',
+  'smm/me',
 ])
 
 /** Пишется ли действие в журнал: всё, что меняет данные (admins — только с add/remove) */
@@ -482,7 +518,7 @@ export function brief(value: unknown, limit = 400): string {
       if (depth > 2) return '{…}'
       return Object.fromEntries(
         Object.entries(v as Record<string, unknown>)
-          .filter(([k]) => !/^(files?|data|image|png|textures?|mesh|glb|mcToken|token|password)$/i.test(k))
+          .filter(([k]) => !/^(files?|data|image|png|textures?|mesh|glb|mcToken|token|password|webhook)$/i.test(k))
           .map(([k, x]) => [k, cut(x, depth + 1)]),
       )
     }
@@ -568,7 +604,9 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
           unread = threads.reduce((n, t) => n + (t.unreadAdmin ? 1 : 0), 0)
         }
         const review = role.staff ? (await listModels(env)).items.filter((m) => m.status === 'review').length : 0
-        return json({ admin: true, owner: role.owner, role: role.role, access: accessOf(role), nick: role.nick, unread, review })
+        // Посты SMM, ждущие одобрения (ROADMAP 31)
+        const smmReview = role.staff ? (await hubAdmin<{ posts: Post[] }>(env, 'smm/posts')).posts.filter((p) => p.status === 'review').length : 0
+        return json({ admin: true, owner: role.owner, role: role.role, access: accessOf(role), nick: role.nick, unread, review, smmReview })
       }
 
       case 'support':
@@ -590,9 +628,13 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         const add = typeof body.add === 'string' ? body.add.trim() : ''
         const remove = typeof body.remove === 'string' ? body.remove.trim().toLowerCase() : ''
         const which = body.role === undefined ? 'admin' : body.role
-        if (which !== 'admin' && which !== 'support' && which !== 'modeler') return json({ error: 'Нет такой роли' }, 400)
+        if (which !== 'admin' && which !== 'support' && which !== 'modeler' && which !== 'smm' && which !== 'promoter') return json({ error: 'Нет такой роли' }, 400)
+        // SMM-специалист (не админ) видит и меняет только блогеров
+        if (!role.staff) {
+          if (which !== 'promoter') return json({ error: 'Вы можете добавлять только блогеров' }, 403)
+        }
         if (add || remove) {
-          // Админов назначают владельцы; «Поддержку» и модельеров — владельцы и админы
+          // Админов назначают владельцы; остальные роли — владельцы и админы; блогеров — ещё и SMM
           if (which === 'admin' && !role.owner) return json({ error: 'Добавлять и убирать админов могут только владельцы' }, 403)
           const key = ROLE_LISTS[which]
           let list = roles[key]
@@ -603,9 +645,10 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
             list = [...list, add.toLowerCase()]
           }
           if (remove) list = list.filter((n) => n !== remove)
-          roles = await hubAdmin<Roles>(env, 'roles/set', { role: key, list })
+          roles = await hubAdmin<Roles>(env, 'roles/set', { role: key, list, by: role.nick })
         }
-        return json({ owners: owners(env), admins: roles.admins, support: roles.support, modelers: roles.modelers })
+        if (!role.staff) return json({ promoters: roles.promoters ?? [] })
+        return json({ owners: owners(env), admins: roles.admins, support: roles.support, modelers: roles.modelers, smm: roles.smm ?? [], promoters: roles.promoters ?? [] })
       }
 
       case 'stats': {
@@ -785,6 +828,46 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         }
         return json({ config, active: activeHoliday(config, await currentSales(env)) })
       }
+
+      // SMM-посты и блогеры (ROADMAP 31, smm.ts)
+      case 'smm/posts':
+        return json(await hubAdmin(env, 'smm/posts'))
+      case 'smm/save':
+      case 'smm/delete':
+        return json(await hubAdmin(env, op, { ...body, by: role.nick, staff: role.staff }))
+      case 'smm/submit': {
+        const r = await hubAdmin<{ post: Post }>(env, 'smm/submit', { id: body.id, by: role.nick, staff: role.staff })
+        if (!role.staff) {
+          await notifyTeam(
+            env,
+            new URL(request.url).origin,
+            `📣 Пост от ${role.nick} ждёт одобрения:\n${r.post.text.slice(0, 300)}${r.post.link ? `\n${r.post.link}` : ''}\n\nОпубликовать или вернуть — в лаунчере: «Админ» → «SMM».`,
+            'staff',
+          )
+        }
+        return json(r)
+      }
+      case 'smm/reject':
+        return json(await hubAdmin(env, 'smm/reject', { id: body.id, note: body.note }))
+      case 'smm/publish': {
+        const { post, pending, config } = await hubAdmin<{ post: Post; pending: Channel[]; config: ChannelConfig }>(env, 'smm/lock', { id: body.id })
+        const results = await publishPost(post, pending, config, env.TELEGRAM_TOKEN)
+        return json(await hubAdmin(env, 'smm/published', { id: post.id, results, by: role.nick }))
+      }
+      case 'smm/channels':
+        return json(await hubAdmin(env, 'smm/channels'))
+      case 'smm/channels/set':
+        if (!role.owner) return json({ error: 'Каналы настраивает только владелец' }, 403)
+        return json(await hubAdmin(env, 'smm/channels/set', { channels: body.channels }))
+      case 'smm/bloggers':
+        return json(await hubAdmin(env, 'smm/bloggers'))
+      case 'smm/me':
+        return json(await hubAdmin(env, 'smm/me', { nick: role.nick }))
+      case 'smm/blogger/set':
+      case 'smm/payout':
+        // Деньги блогеров — только владелец
+        if (!role.owner) return json({ error: 'Только для владельца' }, 403)
+        return json(await hubAdmin(env, op, { ...body, by: role.nick }))
 
       case 'referral':
         return json(await hubAdmin(env, 'referral'))

@@ -130,12 +130,12 @@ globalThis.fetch = async (input, init = {}) => {
 
 // Доступ: не-админу — 403, владельцу — owner
 assert.equal((await call('POST', '/api/admin/me', { token: player, body: {} })).status, 403)
-assert.deepEqual((await call('POST', '/api/admin/me', { token: boss, body: {} })).body, { admin: true, owner: true, role: 'owner', access: ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce', 'server', 'journal', 'telegram'], nick: 'Boss', unread: 0, review: 0 })
+assert.deepEqual((await call('POST', '/api/admin/me', { token: boss, body: {} })).body, { admin: true, owner: true, role: 'owner', access: ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'server', 'journal', 'telegram'], nick: 'Boss', unread: 0, review: 0, smmReview: 0 })
 
 // Админы: добавляет владелец; добавленный — админ, но не владелец и не может добавлять других
 assert.equal((await call('POST', '/api/admin/admins', { token: boss, body: { add: 'NoSuchUser' } })).status, 404)
 let r = await call('POST', '/api/admin/admins', { token: boss, body: { add: 'Helper' } })
-assert.deepEqual(r.body, { owners: ['boss'], admins: ['helper'], support: [], modelers: [] })
+assert.deepEqual(r.body, { owners: ['boss'], admins: ['helper'], support: [], modelers: [], smm: [], promoters: [] })
 assert.deepEqual((await call('POST', '/api/admin/me', { token: helper, body: {} })).body.owner, false)
 assert.equal((await call('POST', '/api/admin/admins', { token: helper, body: { add: 'Player' } })).status, 403)
 // Добавленный админ может выдавать косметику
@@ -369,7 +369,7 @@ r = await call('POST', '/api/admin/admins', { token: helper, body: { add: 'Supp'
 assert.deepEqual(r.body.support, ['supp'])
 await call('POST', '/api/admin/admins', { token: helper, body: { add: 'Maker', role: 'modeler' } })
 r = await call('POST', '/api/admin/admins', { token: boss, body: { add: 'Maker2', role: 'modeler' } })
-assert.deepEqual(r.body, { owners: ['boss'], admins: ['helper'], support: ['supp'], modelers: ['maker', 'maker2'] })
+assert.deepEqual(r.body, { owners: ['boss'], admins: ['helper'], support: ['supp'], modelers: ['maker', 'maker2'], smm: [], promoters: [] })
 let me = (await call('POST', '/api/admin/me', { token: supp, body: {} })).body
 assert.equal(me.role, 'support')
 assert.equal(me.owner, false)
@@ -378,7 +378,7 @@ me = (await call('POST', '/api/admin/me', { token: maker, body: {} })).body
 assert.equal(me.role, 'modeler')
 assert.deepEqual(me.access, ['models'])
 assert.equal(me.unread, 0)
-assert.equal((await call('POST', '/api/admin/me', { token: helper, body: {} })).body.access.length, 9, 'админу — все разделы (с Telegram)')
+assert.equal((await call('POST', '/api/admin/me', { token: helper, body: {} })).body.access.length, 10, 'админу — все разделы (с Telegram и SMM)')
 // «Поддержка» в сети считается для игрока
 await call('POST', '/api/friends/sync', { token: boss, body: { status: 'invisible' } })
 await call('POST', '/api/friends/sync', { token: supp, body: { status: 'online' } })

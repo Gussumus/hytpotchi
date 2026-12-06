@@ -32,7 +32,7 @@ export type Modal =
   | null
 
 /** Роль во вкладке «Админ»: владелец и админ — всё, «Поддержка» — обращения и игроки, модельер — свои 3D-модели */
-export type AdminRole = 'owner' | 'admin' | 'support' | 'modeler'
+export type AdminRole = 'owner' | 'admin' | 'support' | 'modeler' | 'smm' | 'promoter'
 export const ALL_ADMIN_TABS = ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce']
 
 export interface AdminAccess {
@@ -44,6 +44,8 @@ export interface AdminAccess {
   unread: number
   /** Модели, ждущие рассмотрения (у админов) */
   review: number
+  /** Посты SMM, ждущие одобрения (у админов, ROADMAP 31) */
+  smmReview: number
 }
 
 export interface Toast {
@@ -77,7 +79,7 @@ const DEFAULT_PREFS: Prefs = {
   holiday: true,
   holidayBg: true,
   notifyDesktop: true,
-  notify: { gift: true, support: true, friend_request: true, friend_accept: true, announce: true, invite: true, playing: true },
+  notify: { gift: true, support: true, friend_request: true, friend_accept: true, announce: true, smm: true, invite: true, playing: true },
 }
 
 function loadPrefs(): Prefs {
@@ -231,12 +233,12 @@ export const useStore = create<State>((set, get) => ({
       return
     }
     try {
-      const r = await api.adminCall<{ admin?: boolean; owner?: boolean; role?: AdminRole; access?: string[]; unread?: number; review?: number }>(acc.id, 'me')
+      const r = await api.adminCall<{ admin?: boolean; owner?: boolean; role?: AdminRole; access?: string[]; unread?: number; review?: number; smmReview?: number }>(acc.id, 'me')
       const before = get().admin?.unread
       const unread = r.unread ?? 0
       // Старый сервер без ролей — админ со всеми разделами
       const role: AdminRole = r.role ?? (r.owner ? 'owner' : 'admin')
-      set({ admin: r.admin ? { owner: !!r.owner, role, access: r.access ?? ALL_ADMIN_TABS, unread, review: r.review ?? 0 } : null })
+      set({ admin: r.admin ? { owner: !!r.owner, role, access: r.access ?? ALL_ADMIN_TABS, unread, review: r.review ?? 0, smmReview: r.smmReview ?? 0 } : null })
       // Новое обращение (не при первом запуске — тогда только счётчик). На вкладке «Админ» его и так видно.
       if (r.admin && before !== undefined && unread > before && get().screen !== 'admin') {
         notifySound()
@@ -447,7 +449,8 @@ export const useStore = create<State>((set, get) => ({
         hints: { ...s.hints, [e.instanceId]: e.hint ?? undefined },
         crashes: { ...s.crashes, [e.instanceId]: e.crashed ? { exitCode: e.exitCode } : undefined },
       }))
-      if (get().prefs.hideOnLaunch) showWindow(true)
+      // Окно возвращаем, когда закрылась последняя игра (или сразу, если игра упала)
+      if (get().prefs.hideOnLaunch && (e.crashed || !get().instances.some((i) => i.running))) showWindow(true)
       if (e.crashed) {
         const name = get().instances.find((i) => i.id === e.instanceId)?.name ?? 'Игра'
         const text = e.hint ? `${name}: ${e.hint.title}` : `${name} завершилась с ошибкой (код ${e.exitCode})`

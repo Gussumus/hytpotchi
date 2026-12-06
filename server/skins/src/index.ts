@@ -10,6 +10,7 @@
  *
  * Аккаунты и друзья — Durable Object FriendsHub (см. hub.ts):
  *   POST /api/account/*, POST /api/friends/*, POST /api/referral/* («Пригласи друга», referral.ts)
+ *   POST /api/promo/me, /api/promo/enter {code} — код блогера (smm.ts, ROADMAP 31)
  * Плащ (тот же владелец ника): PUT/DELETE /api/capes/{ник}   (PNG 64×32, 128×64, 256×128 или 512×256)
  * Косметика (мод Hytpotchi Cosmetics): GET /api/cosmetics/catalog, GET|PUT /api/cosmetics/{ник} (см. cosmetics.ts)
  * Магазин (см. shop.ts): POST /api/shop/buy (лаунчер), POST /api/shop/order (сайт, по нику), вебхук /api/shop/lava
@@ -328,7 +329,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     const adminRes = await handleAdmin(request, env, path)
     if (adminRes) return adminRes
 
-    if (path.startsWith('/api/friends/') || path.startsWith('/api/account/')) {
+    if (path.startsWith('/api/friends/') || path.startsWith('/api/account/') || path.startsWith('/api/promo/')) {
       if (!env.FRIENDS) return error('Аккаунты на этом сервере не включены — обновите его (wrangler deploy)', 501)
       const res = await hubOf(env).fetch(request)
       // Новый владелец ника — старый скин с этим ником (от прежних офлайн-игроков) убираем

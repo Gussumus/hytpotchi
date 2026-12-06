@@ -271,8 +271,8 @@ export const api = {
   /** Достижения: отправить заработанные в лаунчере и получить все */
   achievementsSync: (accountId: string, ids: string[]) =>
     call<{ achievements: { id: string; icon: string; name: string; desc: string; at: number }[]; total: number }>('achievements_sync', { accountId, ids }),
-  /** «Пригласи друга»: me | enter {code} | device {played} (метку компьютера добавляет лаунчер) */
-  referral: <T = ReferralView>(accountId: string, action: 'me' | 'enter' | 'device', body?: Record<string, unknown>) =>
+  /** «Пригласи друга»: me | enter {code} | device {played} (метку компьютера добавляет лаунчер); код блогера: promo/me | promo/enter {code} */
+  referral: <T = ReferralView>(accountId: string, action: 'me' | 'enter' | 'device' | 'promo/me' | 'promo/enter', body?: Record<string, unknown>) =>
     call<T>('referral_call', { accountId, action, body: body ?? null }),
   holidayGift: (accountId: string) => call<{ gift: { item: string; name: string } | null; granted: boolean }>('holiday_gift', { accountId }),
   sharedSkinsGet: () => call<SharedSkins>('shared_skins_get'),

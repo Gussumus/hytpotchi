@@ -45,4 +45,5 @@ jobs:
           node --experimental-strip-types server/skins/test/admin.test.mjs
           node --experimental-strip-types server/skins/test/microsoft.test.mjs
           node --experimental-strip-types server/skins/test/telegram.test.mjs
+          node --experimental-strip-types server/skins/test/smm.test.mjs
           node --experimental-strip-types server/relay/test/relay.test.mjs

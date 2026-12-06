@@ -125,11 +125,11 @@ export function priceOf(id: string, sales: ActiveSale[] = []): number | undefine
 }
 
 /** Записать продажу в статистику хаба. Ошибки не мешают выдаче */
-async function recordSale(env: ShopEnv, items: string[], sum: number) {
+async function recordSale(env: ShopEnv, items: string[], sum: number, nick?: string, orderId?: string) {
   if (!env.FRIENDS) return
   try {
     await env.FRIENDS.get(env.FRIENDS.idFromName('hub')).fetch(
-      new Request('https://hub/internal/admin/sale', { method: 'POST', body: JSON.stringify({ items, sum }) }),
+      new Request('https://hub/internal/admin/sale', { method: 'POST', body: JSON.stringify({ items, sum, nick, orderId }) }),
     )
   } catch (e) {
     console.error('Статистика продаж', e)
@@ -331,7 +331,8 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
       await grant(env, record.nick, items)
     }
     record.status = 'succeeded'
-    await recordSale(env, items, record.sum)
+    // nick и номер счёта — чтобы начислить блогеру, если покупатель пришёл по его коду (ROADMAP 31)
+    await recordSale(env, items, record.sum, record.nick, id)
   } else {
     return record.status
   }

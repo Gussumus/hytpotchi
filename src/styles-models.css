@@ -7,7 +7,7 @@
 }
 .models-stage {
   position: relative;
-  border-radius: 12px;
+  border-radius: calc(12px * var(--round));
   background: radial-gradient(circle at 50% 35%, rgba(var(--mint-rgb), 0.12), transparent 70%), rgba(0, 0, 0, 0.25);
   border: 1px solid var(--border);
   overflow: hidden;

@@ -6,7 +6,7 @@
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
-  border-radius: 9px;
+  border-radius: calc(9px * var(--round));
   font-size: 11px;
   font-weight: 700;
   display: grid;
@@ -63,7 +63,7 @@
 }
 .friends-section h3 .count {
   padding: 1px 7px;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--round));
   background: var(--surface-2);
   color: var(--text);
   font-size: 11px;
@@ -283,7 +283,7 @@
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: calc(12px * var(--round));
   background: rgba(var(--mint-rgb), 0.1);
   border: 1px solid rgba(var(--mint-rgb), 0.35);
 }
@@ -341,7 +341,7 @@
 
 .friend-skeleton {
   height: 62px;
-  border-radius: 14px;
+  border-radius: calc(14px * var(--round));
 }
 
 @keyframes spin-icon {

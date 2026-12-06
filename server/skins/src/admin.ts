@@ -22,8 +22,9 @@ export const MAX_CRASH_LOG = 60_000
 export const CRASH_PER_HOUR = 10
 
 /** Списки ролей в хабе: админы, «Поддержка» (только обращения и карточка игрока), 3D-модельеры */
-export type StaffList = 'admins' | 'support' | 'modelers'
-export const STAFF_LISTS: StaffList[] = ['admins', 'support', 'modelers']
+/** Роли команды; smm — SMM-специалисты, promoters — блогеры (ROADMAP 31) */
+export type StaffList = 'admins' | 'support' | 'modelers' | 'smm' | 'promoters'
+export const STAFF_LISTS: StaffList[] = ['admins', 'support', 'modelers', 'smm', 'promoters']
 
 export type JoinPath ='direct' | 'punch' | 'relay' | 'cloudflare' | 'failed'
 export const JOIN_PATHS: JoinPath[] = ['direct', 'punch', 'relay', 'cloudflare', 'failed']
@@ -251,7 +252,7 @@ export class AdminStore {
     return clean
   }
 
-  /** Список ников с ролью: админы, «Поддержка» или 3D-модельеры */
+  /** Список ников с ролью: админы, «Поддержка», 3D-модельеры, SMM или блогеры */
   async roleList(role: StaffList): Promise<string[]> {
     if (role === 'admins') return this.admins()
     return (await this.storage.get<string[]>(`role:${role}`)) ?? []
@@ -266,7 +267,13 @@ export class AdminStore {
 
   /** Все списки ролей разом */
   async roles(): Promise<Record<StaffList, string[]>> {
-    return { admins: await this.admins(), support: await this.roleList('support'), modelers: await this.roleList('modelers') }
+    return {
+      admins: await this.admins(),
+      support: await this.roleList('support'),
+      modelers: await this.roleList('modelers'),
+      smm: await this.roleList('smm'),
+      promoters: await this.roleList('promoters'),
+    }
   }
 
   // ---------- Поддержка: переписка игрока с админами ----------

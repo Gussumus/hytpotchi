@@ -23,10 +23,11 @@ export const NOTICE_META: Record<NoticeKind, NoticeMeta> = {
   support: { icon: '💬', title: 'Ответ поддержки', setting: 'Ответ поддержки', go: 'support' },
   gift: { icon: '🎁', title: 'Вам подарок', setting: 'Подарки', go: 'cosmetics' },
   announce: { icon: '📢', title: 'Объявление Hytpotchi', setting: 'Объявления', go: 'home' },
+  smm: { icon: '📣', title: 'SMM и продвижение', setting: 'SMM: посты и выплаты блогерам', go: 'admin' },
 }
 
 /** Галочки в «Настройках»: принятая заявка идёт вместе с заявками */
-export const NOTICE_SETTINGS: NoticeKind[] = ['invite', 'playing', 'friend_request', 'support', 'gift', 'announce']
+export const NOTICE_SETTINGS: NoticeKind[] = ['invite', 'playing', 'friend_request', 'support', 'gift', 'announce', 'smm']
 
 /** Включено ли уведомление Windows для этого вида (friend_accept — по галочке заявок) */
 export function notifyEnabled(prefs: Record<NoticeKind, boolean>, kind: NoticeKind): boolean {

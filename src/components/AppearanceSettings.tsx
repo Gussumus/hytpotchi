@@ -16,7 +16,7 @@ import { IconPlus, IconTrash } from './Icons'
 
 type Target = 'all' | Screen
 
-const TARGETS: Target[] = ['all', 'home', 'instance', 'content', 'friends', 'skins', 'accounts', 'settings']
+const TARGETS: Target[] = ['all', 'home', 'instance', 'content', 'friends', 'skins', 'cosmetics', 'accounts', 'settings', 'admin']
 
 function Slider({
   label,
@@ -69,6 +69,7 @@ export function AppearanceSettings() {
   const setPrefs = useStore((s) => s.setPrefs)
   const holidayName = useStore((s) => s.holiday?.name)
   const holidayActive = useStore((s) => !!themeOf(s.holiday, s.prefs.holiday))
+  const staff = useStore((s) => !!s.admin)
   const [target, setTarget] = useState<Target>('all')
   const [adding, setAdding] = useState(false)
 
@@ -113,7 +114,7 @@ export function AppearanceSettings() {
 
   /** На каких экранах сейчас стоит этот фон — подписываем плитку */
   function usedOn(ref: BgRef): string[] {
-    return (Object.keys(SCREEN_LABELS) as Screen[]).filter((s) => bgFor(a, s) === ref).map((s) => SCREEN_LABELS[s])
+    return (TARGETS.filter((t) => t !== 'all') as Screen[]).filter((s) => bgFor(a, s) === ref).map((s) => SCREEN_LABELS[s])
   }
 
   const tiles: { ref: BgRef; name: string; removable?: string; video?: boolean }[] = [
@@ -138,7 +139,7 @@ export function AppearanceSettings() {
         <div className="ap-group-head">
           <strong>Фон</strong>
           <div className="segmented ap-targets" role="tablist" aria-label="Где менять фон">
-            {TARGETS.map((t) => (
+            {TARGETS.filter((t) => t !== 'admin' || staff).map((t) => (
               <button
                 key={t}
                 role="tab"

@@ -6,7 +6,7 @@ import { Avatar } from '../components/Avatar'
 import { IconAlert, IconCheck, IconMicrosoft, IconTrash, IconUser } from '../components/Icons'
 import { MicrosoftHytpotchi } from '../components/MicrosoftHytpotchi'
 import { Achievements } from '../components/Achievements'
-import { Referral } from '../components/Referral'
+import { PromoCode, Referral } from '../components/Referral'
 
 const KIND_LABEL: Record<Account['kind'], string> = {
   hytpotchi: 'Аккаунт Hytpotchi · скин и друзья',
@@ -113,6 +113,7 @@ export function Accounts() {
       )}
 
       <Referral />
+      <PromoCode />
 
       <Achievements />
 
