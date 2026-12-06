@@ -5,7 +5,8 @@ import type { CosmeticDef, LibrarySkin, SharedStatus, SkinProfile } from '../lib
 import { SkinPreview } from '../components/SkinPreview'
 import { SkinViewer3D } from '../components/SkinViewer3D'
 import { EMOTES, type EmoteId } from '../lib/emotes'
-import { IconCheck, IconCrown, IconPlus, IconShirt, IconTrash, IconUpload } from '../components/Icons'
+import { IconCheck, IconCrown, IconPlus, IconShirt, IconUpload } from '../components/Icons'
+import { ConfirmDelete } from '../components/ConfirmDelete'
 
 const POKES: EmoteId[] = ['wave', 'yes', 'clap', 'bow', 'cheer']
 
@@ -332,16 +333,14 @@ export function Skins() {
                   >
                     {busy === s.id ? <span className="spinner xs dark" /> : <IconCheck size={13} />} Надеть
                   </button>
-                  <button
-                    className="icon-btn danger"
-                    onClick={async () => {
+                  <ConfirmDelete
+                    label={s.name}
+                    size={14}
+                    onConfirm={async () => {
                       await run('rm', () => api.skinLibraryRemove(s.id))
                       loadLibrary()
                     }}
-                    aria-label={`Удалить ${s.name}`}
-                  >
-                    <IconTrash size={14} />
-                  </button>
+                  />
                 </div>
               </div>
             ))}

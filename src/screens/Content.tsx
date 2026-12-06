@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useStore } from '../store'
+import { rememberTab, savedTab, useStore } from '../store'
 import { api } from '../lib/ipc'
 import { ACCENTS, formatCount, formatSize, loaderName, timeAgo } from '../lib/format'
 import type { Instance, LocalContent, ProjectType, SearchHit } from '../lib/types'
-import { IconCheck, IconDownload, IconHeart, IconPackage, IconSearch, IconTrash } from '../components/Icons'
+import { IconCheck, IconDownload, IconHeart, IconPackage, IconSearch } from '../components/Icons'
+import { ConfirmDelete } from '../components/ConfirmDelete'
 import { VersionPicker } from '../components/VersionPicker'
 import { PackVersionPicker } from '../components/PackVersionPicker'
 
@@ -253,9 +254,15 @@ function Browse({
   )
 }
 
+type Show = 'all' | 'on' | 'off'
+const KIND_LABEL = { mod: 'Мод', resourcepack: 'Ресурспак', shader: 'Шейдер' } as const
+
 export function InstalledList({ inst, items, reload }: { inst: Instance; items: LocalContent[]; reload: () => void }) {
   const toast = useStore((s) => s.toast)
   const [picking, setPicking] = useState<LocalContent | null>(null)
+  const [query, setQuery] = useState('')
+  const [show, setShow] = useState<Show>('all')
+  const [kind, setKind] = useState<LocalContent['kind'] | 'all'>('all')
 
   async function toggle(item: LocalContent) {
     try {
@@ -268,51 +275,107 @@ export function InstalledList({ inst, items, reload }: { inst: Instance; items: 
   async function remove(item: LocalContent) {
     try {
       await api.contentRemove(inst.id, item.kind, item.filename)
+      toast('success', `${item.title} удалён`)
       reload()
     } catch (e) {
       toast('error', (e as Error).message)
     }
   }
 
+  const kinds = useMemo(() => [...new Set(items.map((i) => i.kind))], [items])
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return items.filter(
+      (i) =>
+        (show === 'all' || (show === 'on') === i.enabled) &&
+        (kind === 'all' || i.kind === kind) &&
+        (!q || i.title.toLowerCase().includes(q) || i.filename.toLowerCase().includes(q)),
+    )
+  }, [items, query, show, kind])
+
   if (items.length === 0) {
     return <div className="empty muted">В этой сборке пока ничего не установлено</div>
   }
-  const kindLabel = { mod: 'Мод', resourcepack: 'Ресурспак', shader: 'Шейдер' }
+  const off = items.filter((i) => !i.enabled).length
   return (
-    <div className="project-list">
-      {picking && (
-        <VersionPicker instanceId={inst.id} item={picking} onClose={() => setPicking(null)} onChanged={reload} />
-      )}
-      {items.map((item) => (
-        <div key={`${item.kind}/${item.filename}`} className={`project compact ${item.enabled ? '' : 'disabled'}`}>
-          <ProjectIcon url={item.iconUrl} title={item.title} />
-          <div className="project-text">
-            <div className="project-title">
-              <strong>{item.title}</strong>
-              <span className="mini-tag">{kindLabel[item.kind]}</span>
-              {item.versionType && item.versionType !== 'release' && (
-                <span className={`type-badge ${item.versionType}`}>{item.versionType === 'beta' ? 'Бета' : 'Альфа'}</span>
-              )}
-            </div>
-            <span className="muted small">
-              {item.versionNumber ?? item.filename} · {formatSize(item.size)}
-            </span>
-          </div>
-          {item.projectId && (
-            <button className="btn ghost sm" onClick={() => setPicking(item)}>
-              Версия
-            </button>
-          )}
-          <label className="switch" title={item.enabled ? 'Выключить' : 'Включить'}>
-            <input type="checkbox" checked={item.enabled} onChange={() => toggle(item)} />
-            <span />
-          </label>
-          <button className="icon-btn danger" onClick={() => remove(item)} aria-label={`Удалить ${item.title}`}>
-            <IconTrash size={15} />
-          </button>
+    <>
+      <div className="toolbar installed-filters">
+        <div className="search-input grow">
+          <IconSearch size={15} />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Поиск среди ${items.length}`} />
         </div>
-      ))}
-    </div>
+        <div className="segmented">
+          {(
+            [
+              ['all', 'Все'],
+              ['on', 'Включённые'],
+              ['off', `Выключенные${off ? ` · ${off}` : ''}`],
+            ] as [Show, string][]
+          ).map(([id, label]) => (
+            <button key={id} className={show === id ? 'on' : ''} onClick={() => setShow(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {kinds.length > 1 && (
+          <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} aria-label="Тип">
+            <option value="all">Любой тип</option>
+            {kinds.map((k) => (
+              <option key={k} value={k}>
+                {KIND_LABEL[k]}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <div className="project-list">
+        {picking && (
+          <VersionPicker instanceId={inst.id} item={picking} onClose={() => setPicking(null)} onChanged={reload} />
+        )}
+        {visible.map((item) => (
+          <div key={`${item.kind}/${item.filename}`} className={`project compact ${item.enabled ? '' : 'disabled'}`}>
+            <ProjectIcon url={item.iconUrl} title={item.title} />
+            <div className="project-text">
+              <div className="project-title">
+                <strong>{item.title}</strong>
+                <span className="mini-tag">{KIND_LABEL[item.kind]}</span>
+                {item.versionType && item.versionType !== 'release' && (
+                  <span className={`type-badge ${item.versionType}`}>{item.versionType === 'beta' ? 'Бета' : 'Альфа'}</span>
+                )}
+              </div>
+              <span className="muted small">
+                {item.versionNumber ?? item.filename} · {formatSize(item.size)}
+              </span>
+            </div>
+            {item.projectId && (
+              <button className="btn ghost sm" onClick={() => setPicking(item)}>
+                Версия
+              </button>
+            )}
+            <label className="switch" title={item.enabled ? 'Выключить' : 'Включить'}>
+              <input type="checkbox" checked={item.enabled} onChange={() => toggle(item)} />
+              <span />
+            </label>
+            <ConfirmDelete label={item.title} onConfirm={() => void remove(item)} />
+          </div>
+        ))}
+        {visible.length === 0 && (
+          <div className="empty muted">
+            Ничего не нашлось{' '}
+            <button
+              className="btn ghost sm"
+              onClick={() => {
+                setQuery('')
+                setShow('all')
+                setKind('all')
+              }}
+            >
+              Сбросить фильтры
+            </button>
+          </div>
+        )}
+      </div>
+    </>
   )
 }
 
@@ -321,7 +384,15 @@ export function Content() {
   const selectedId = useStore((s) => s.selectedId)
   const select = useStore((s) => s.select)
   const inst = instances.find((i) => i.id === selectedId) ?? instances[0] ?? null
-  const [type, setType] = useState<ProjectType>(inst?.loader ? 'mod' : 'modpack')
+  const [type, setTypeState] = useState<ProjectType>(() => {
+    const saved = savedTab<ProjectType>('hyt.catalogType', ['modpack', 'mod', 'resourcepack', 'shader'], inst?.loader ? 'mod' : 'modpack')
+    // Моды в ванильную сборку не ставятся — тогда открываем модпаки
+    return !inst || (saved === 'mod' && !inst.loader) ? 'modpack' : saved
+  })
+  const setType = (t: ProjectType) => {
+    setTypeState(t)
+    rememberTab('hyt.catalogType', t)
+  }
   const [items, setItems] = useState<LocalContent[]>([])
 
   const reload = useCallback(() => {

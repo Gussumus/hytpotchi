@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { api } from '../lib/ipc'
 import type { Instance, SavedServer, ServerStatus, UpdateInfo } from '../lib/types'
-import { IconCheck, IconFolder, IconPlay, IconPlus, IconRefresh, IconServer, IconTrash } from './Icons'
+import { IconCheck, IconFolder, IconPlay, IconPlus, IconRefresh, IconServer } from './Icons'
+import { ConfirmDelete } from './ConfirmDelete'
 
 // ---------- Серверы ----------
 
@@ -52,9 +53,7 @@ function ServerRow({ inst, server, onRemove }: { inst: Instance; server: SavedSe
       <button className="btn primary sm" disabled={busy} onClick={() => launch(inst.id, server.address)}>
         <IconPlay size={13} /> Играть
       </button>
-      <button className="icon-btn danger" onClick={onRemove} aria-label={`Удалить ${server.name}`}>
-        <IconTrash size={15} />
-      </button>
+      <ConfirmDelete label={server.name} question="Убрать сервер?" onConfirm={onRemove} />
     </div>
   )
 }

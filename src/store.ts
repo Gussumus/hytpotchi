@@ -83,6 +83,24 @@ const DEFAULT_PREFS: Prefs = {
   notify: { gift: true, support: true, friend_request: true, friend_accept: true, announce: true, smm: true, invite: true, playing: true },
 }
 
+/** Последняя открытая вкладка (сборки, каталога) — чтобы после перезапуска открыть её же */
+export function savedTab<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  try {
+    const v = localStorage.getItem(key) as T | null
+    return v && allowed.includes(v) ? v : fallback
+  } catch {
+    return fallback
+  }
+}
+
+export function rememberTab(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Хранилище недоступно — просто не запомним
+  }
+}
+
 function loadPrefs(): Prefs {
   try {
     const saved = JSON.parse(localStorage.getItem('hyt.prefs') ?? '{}') as Partial<Prefs>
@@ -203,7 +221,7 @@ const LOG_LIMIT = 3000
 
 export const useStore = create<State>((set, get) => ({
   screen: 'home',
-  instanceTab: 'mods',
+  instanceTab: savedTab('hyt.instanceTab', ['mods', 'worlds', 'servers', 'screenshots', 'console'], 'mods'),
   modal: null,
   instances: [],
   selectedId: null,
@@ -301,7 +319,10 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ crashes: { ...s.crashes, [instanceId]: { exitCode: s.crashes[instanceId]?.exitCode ?? null, sent: reportId } } })),
 
   setScreen: (screen) => set({ screen }),
-  setInstanceTab: (instanceTab) => set({ instanceTab }),
+  setInstanceTab: (instanceTab) => {
+    set({ instanceTab })
+    rememberTab('hyt.instanceTab', instanceTab)
+  },
   setModal: (modal) => set({ modal }),
   openInstance: (id, tab) => {
     get().select(id)

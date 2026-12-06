@@ -1,0 +1,19 @@
+/* ============ Удобство: подтверждение, фильтры, быстрый поиск ============ */
+
+/* Удаление с подтверждением на месте */
+.confirm-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  animation: fade-in 0.15s ease;
+}
+
+/* Фильтры установленного в сборке */
+.installed-filters {
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.installed-filters .search-input {
+  min-width: 200px;
+}
