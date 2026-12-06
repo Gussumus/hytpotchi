@@ -846,6 +846,24 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'instance_open_folder':
     case 'open_data_folder':
       return r(undefined)
+    case 'profile_shot_source':
+      return r(DEMO_PNG)
+    case 'profile_shot_upload': {
+      if (demoShots.length >= 12) throw new Error('В профиле уже 12 скриншотов — уберите какой-нибудь')
+      demoShots = [{ id: Math.random().toString(16).slice(2, 10).padEnd(16, '0'), at: Date.now(), w: Number(args.w), h: Number(args.h), parts: 1, thumbParts: 1, img: `data:image/jpeg;base64,${args.image}` }, ...demoShots]
+      return r(demoShotsMeta())
+    }
+    case 'profile_shots':
+      return r(args.owner ? demoFriendShots() : demoShotsMeta())
+    case 'profile_shot_image':
+      return r(demoShots.find((x) => x.id === args.id)?.img ?? demoPicture(String(args.id)))
+    case 'profile_shot_remove':
+      demoShots = demoShots.filter((x) => x.id !== args.id)
+      return r(demoShotsMeta())
+    case 'profile_shot_report':
+      return r(undefined)
+    case 'play_log':
+      return r(mockPlayLog())
     // Друзья в демо-режиме
     case 'shared_options_get':
       return r({ enabled: demoSharedOptions, from: demoSharedOptions ? 'Выживание с друзьями' : null, at: null })
@@ -1060,6 +1078,9 @@ function demoHoliday() {
 }
 
 function demoAdmin(action: string, body: Record<string, unknown>): unknown {
+  if (action === 'shots') return { userId: 'u-demo', shots: demoFriendShots() }
+  if (action === 'shots/get') return { data: demoPicture(String(body.id)).split(',')[1] }
+  if (action === 'shots/delete') return { shots: demoFriendShots().filter((x) => x.id !== body.id) }
   if (action.startsWith('smm/')) return demoSmm(action, body)
   if (action === 'referral' || action === 'referral/set') {
     if (action === 'referral/set') demoRefConfig = { friend: (body.friend as string) || null, three: (body.three as string) || null }
@@ -1427,4 +1448,39 @@ function demoSmm(action: string, body: Record<string, unknown>): unknown {
     }
   }
   throw new Error('Нет такого действия')
+}
+
+/** Демо-журнал сессий за последние недели */
+function mockPlayLog() {
+  const day = 864e5
+  const list = []
+  for (let i = 40; i >= 0; i--) {
+    const inst = instances[i % 3 === 0 ? 1 : 0]
+    if (!inst || i % 4 === 2) continue
+    list.push({
+      instanceId: inst.id,
+      instanceName: inst.name,
+      gameVersion: inst.gameVersion,
+      loader: inst.loader,
+      started: new Date(Date.now() - i * day * 0.7 - 36e5 * (i % 5)).toISOString(),
+      secs: 1200 + ((i * 937) % 7200),
+      withFriends: i % 3 === 1,
+    })
+  }
+  return list
+}
+
+// Скриншоты в профиле (демо)
+let demoShots: { id: string; at: number; w: number; h: number; parts: number; thumbParts: number; img: string }[] = []
+const DEMO_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNk+M/AwMDAxMDAwMDAAAAQZgEBQ8w6pQAAAABJRU5ErkJggg=='
+function demoFriendShots() {
+  return [0, 1, 2].map((i) => ({ id: `a1b2c3d4e5f6a7b${i}`, at: Date.now() - i * 864e5, w: 1280, h: 720, parts: 1, thumbParts: 1 }))
+}
+function demoPicture(id: string) {
+  const hue = (parseInt(id.slice(-2), 16) * 37) % 360
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${hue},70%,70%)"/><stop offset="1" stop-color="hsl(${hue},40%,25%)"/></linearGradient></defs><rect width="320" height="180" fill="url(#g)"/><rect y="130" width="320" height="50" fill="hsl(110,40%,30%)"/></svg>`
+  return `data:image/svg+xml;base64,${btoa(svg)}`
+}
+function demoShotsMeta() {
+  return demoShots.map((s) => ({ id: s.id, at: s.at, w: s.w, h: s.h, parts: s.parts, thumbParts: s.thumbParts }))
 }

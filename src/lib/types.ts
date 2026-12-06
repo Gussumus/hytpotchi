@@ -591,3 +591,26 @@ export interface RepairResult {
   backupDir: string | null
   after: RepairReport
 }
+
+/** Игровая сессия из локального журнала («Моя статистика») */
+export interface PlaySession {
+  instanceId: string
+  instanceName: string
+  gameVersion: string
+  loader: Loader | null
+  /** Начало, ISO UTC */
+  started: string
+  secs: number
+  withFriends: boolean
+}
+
+/** Скриншот в профиле (ROADMAP 28): виден только друзьям */
+export interface ProfileShot {
+  id: string
+  /** Когда добавлен, мс */
+  at: number
+  w: number
+  h: number
+  parts: number
+  thumbParts: number
+}

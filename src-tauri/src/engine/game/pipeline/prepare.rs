@@ -367,11 +367,21 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
     discord::set_playing(&instance.name, &state);
 
     let id_for_exit = instance_id.to_string();
+    let started_at = chrono::Utc::now().to_rfc3339();
     let pid = watcher.attach(app.clone(), instance_id.to_string(), child, move |info| {
         discord::clear();
         if let Ok(mut inst) = store::get(&id_for_exit) {
             inst.playtime_secs += info.played_secs;
             let _ = store::save(&inst);
+            crate::engine::game::playlog::append(crate::engine::game::playlog::Session {
+                instance_id: inst.id.clone(),
+                instance_name: inst.name.clone(),
+                game_version: inst.game_version.clone(),
+                loader: inst.loader.clone(),
+                started: started_at,
+                secs: info.played_secs,
+                with_friends: info.with_friends,
+            });
         }
     });
 

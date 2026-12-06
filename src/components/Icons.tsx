@@ -27,6 +27,8 @@ import {
   Heart,
   House,
   Images,
+  Flag,
+  UserRoundPlus,
   Minus,
   Package,
   Play,
@@ -100,6 +102,8 @@ export const IconHeart = icon(Heart)
 export const IconCompass = icon(Compass)
 export const IconGlobe = icon(Globe)
 export const IconImage = icon(Images)
+export const IconFlag = icon(Flag)
+export const IconToProfile = icon(UserRoundPlus)
 export const IconArchive = icon(Archive)
 export const IconPackage = icon(Package)
 export const IconUpload = icon(Upload)

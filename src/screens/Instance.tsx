@@ -10,6 +10,7 @@ import { RepairModal, SpeedupModal } from '../components/InstanceTools'
 import { Console } from '../components/Console'
 import { InstalledList } from './Content'
 import { ServersTab, UpdatesPanel } from '../components/InstanceExtras'
+import { compressShot } from '../lib/shotcompress'
 import {
   IconAlert,
   IconArchive,
@@ -23,6 +24,7 @@ import {
   IconServer,
   IconSliders,
   IconTerminal,
+  IconToProfile,
   IconTrash,
   IconWrench,
   IconZap,
@@ -222,20 +224,41 @@ function WorldsTab({ inst }: { inst: InstanceT }) {
   )
 }
 
-function Shot({ shot, onOpen }: { shot: Screenshot; onOpen: () => void }) {
+function Shot({ shot, onOpen, onProfile, sending }: { shot: Screenshot; onOpen: () => void; onProfile: () => void; sending: boolean }) {
   const [src, setSrc] = useState('')
   useEffect(() => {
     fileSrc(shot.path).then(setSrc)
   }, [shot.path])
   return (
-    <button className="shot" onClick={onOpen} title={shot.name}>
-      {src ? <img src={src} alt={shot.name} loading="lazy" /> : <div className="shot-ph" />}
-    </button>
+    <div className="shot-wrap">
+      <button className="shot" onClick={onOpen} title={shot.name}>
+        {src ? <img src={src} alt={shot.name} loading="lazy" /> : <div className="shot-ph" />}
+      </button>
+      <button className="btn sm shot-to-profile" disabled={sending} onClick={onProfile} title="Показать друзьям в профиле">
+        {sending ? <span className="spinner xs" /> : <IconToProfile size={13} />} В профиль
+      </button>
+    </div>
   )
 }
 
 function ScreenshotsTab({ inst }: { inst: InstanceT }) {
   const [shots, setShots] = useState<Screenshot[] | null>(null)
+  const [sending, setSending] = useState<string | null>(null)
+  const toast = useStore((s) => s.toast)
+
+  /** «В профиль» (ROADMAP 28): сжать в окне и отправить кусками */
+  const toProfile = async (shot: Screenshot) => {
+    setSending(shot.path)
+    try {
+      const { image, thumb, w, h } = await compressShot(await api.profileShotSource(inst.id, shot.name))
+      const list = await api.profileShotUpload(image, thumb, w, h)
+      toast('success', `Скриншот в профиле — его видят друзья (${list.length} из 12)`)
+    } catch (e) {
+      toast('error', (e as Error).message)
+    } finally {
+      setSending(null)
+    }
+  }
   useEffect(() => {
     api.screenshots(inst.id).then(setShots).catch(() => setShots([]))
   }, [inst.id])
@@ -257,7 +280,7 @@ function ScreenshotsTab({ inst }: { inst: InstanceT }) {
       {!isTauri && shots?.length === 0 ? null : (
         <div className="shots">
           {shots?.map((s) => (
-            <Shot key={s.path} shot={s} onOpen={() => api.openFile(s.path)} />
+            <Shot key={s.path} shot={s} onOpen={() => api.openFile(s.path)} onProfile={() => toProfile(s)} sending={sending === s.path} />
           ))}
         </div>
       )}

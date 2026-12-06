@@ -16,3 +16,4 @@ pub mod telemetry;
 pub mod update;
 pub mod appearance;
 pub mod drop;
+pub mod shots;

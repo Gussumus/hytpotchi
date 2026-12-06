@@ -296,3 +296,46 @@ kbd {
 .drop-kinds span.off > svg {
   color: var(--muted);
 }
+
+/* «Моя статистика» (Аккаунты) */
+.play-stats { display: flex; flex-direction: column; gap: 14px; padding: 16px; margin: 16px 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.play-stats-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.play-stats-head h3 { margin: 0; }
+.play-stats h4 { margin: 0 0 8px; font-weight: 500; }
+.play-stats-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat-tile { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); min-width: 0; }
+.stat-tile strong { font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.play-stats-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.stat-bar { display: grid; grid-template-columns: minmax(0, 120px) 1fr auto; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.stat-bar-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-bar-track { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.stat-bar-track > span { display: block; height: 100%; border-radius: 4px; background: var(--mint); }
+.stat-bar-value { color: var(--muted); font-variant-numeric: tabular-nums; }
+.stat-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
+.stat-day { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.stat-day-col { display: flex; align-items: flex-end; width: 100%; max-width: 36px; height: 70px; border-radius: 6px; background: var(--surface-2); overflow: hidden; }
+.stat-day-col > span { display: block; width: 100%; min-height: 2px; background: color-mix(in srgb, var(--mint) 55%, transparent); }
+.stat-day.best .stat-day-col > span { background: var(--mint); }
+@media (max-width: 760px) { .play-stats-cols { grid-template-columns: 1fr; } }
+
+/* Скриншоты в профиль (ROADMAP 28) */
+.shot-wrap { position: relative; }
+.shot-wrap > .shot { width: 100%; display: block; }
+.shot-to-profile { position: absolute; right: 8px; bottom: 8px; opacity: 0; transition: opacity 0.15s; backdrop-filter: blur(6px); background: rgba(10, 12, 16, 0.72); }
+.shot-wrap:hover .shot-to-profile, .shot-to-profile:focus-visible, .shot-to-profile:disabled { opacity: 1; }
+.shot-ph { width: 100%; height: 100%; min-height: 60px; background: linear-gradient(90deg, var(--surface), var(--surface-2), var(--surface)); background-size: 200% 100%; animation: shot-shimmer 1.4s linear infinite; }
+.shot-ph.failed { animation: none; background: var(--surface); }
+@keyframes shot-shimmer { to { background-position: -200% 0; } }
+.pshot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.pshot-grid .shot-ph { aspect-ratio: 16 / 9; border-radius: var(--radius-sm); }
+.pshot-view { display: flex; flex-direction: column; gap: 10px; }
+.pshot-view > img, .pshot-view > .shot-ph { width: 100%; max-height: 55vh; object-fit: contain; border-radius: var(--radius-sm); background: #000; }
+.pshot-view-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pshot-view-bar > :last-child { margin-left: auto; }
+.pshot-report { display: flex; gap: 6px; align-items: center; }
+.pshot-report input { width: 240px; }
+.admin-shot { display: flex; flex-direction: column; gap: 6px; }
+.admin-shot.open { grid-column: 1 / -1; }
+.admin-shot.open .shot { aspect-ratio: auto; }
+.admin-shot.open .shot img { object-fit: contain; max-height: 60vh; }
+.admin-shot-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; }

@@ -43,7 +43,7 @@ import type {
 } from './types'
 import { mockCall, mockListen } from './mock'
 import type { CustomBackground } from './appearance'
-import type { DropResult } from './types'
+import type { DropResult, PlaySession, ProfileShot } from './types'
 import type { CosmeticDef, CosmeticMesh, CosmeticsState, FriendInvite, FriendsState, FriendStatus, GiftNotice, HytpotchiAuth, Notice, Purchase } from './types'
 
 /** Запущено внутри Tauri (а не в обычном браузере для предпросмотра) */
@@ -113,6 +113,15 @@ export const api = {
   instanceStop: (id: string) => call<boolean>('instance_stop', { id }),
   gameLogs: (id: string) => call<string[]>('game_logs', { id }),
   openDataFolder: () => call<void>('open_data_folder'),
+  playLog: () => call<PlaySession[]>('play_log'),
+  // Скриншоты в профиль (ROADMAP 28)
+  profileShotSource: (instanceId: string, name: string) => call<string>('profile_shot_source', { instanceId, name }),
+  profileShotUpload: (image: string, thumb: string, w: number, h: number) => call<ProfileShot[]>('profile_shot_upload', { image, thumb, w, h }),
+  profileShots: (owner?: string) => call<ProfileShot[]>('profile_shots', { owner: owner ?? null }),
+  profileShotImage: (owner: string, shot: ProfileShot, kind: 't' | 'f') =>
+    call<string>('profile_shot_image', { owner, id: shot.id, kind, parts: kind === 't' ? shot.thumbParts : shot.parts }),
+  profileShotRemove: (id: string) => call<ProfileShot[]>('profile_shot_remove', { id }),
+  profileShotReport: (owner: string, id: string, reason: string) => call<void>('profile_shot_report', { owner, id, reason }),
 
   // Аккаунты
   msStart: () => call<DeviceCode>('microsoft_auth_start'),

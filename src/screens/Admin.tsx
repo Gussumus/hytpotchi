@@ -10,6 +10,7 @@ import { ServerAdmin } from '../components/ServerAdmin'
 import { JournalAdmin } from '../components/JournalAdmin'
 import { TelegramAdmin } from '../components/TelegramAdmin'
 import { RatingsAdmin } from '../components/RatingsAdmin'
+import { ShotsAdmin } from '../components/ShotsAdmin'
 import { PromoAdmin, SmmAdmin } from '../components/SmmAdmin'
 // Конвертер моделей тяжёлый (glTF + упрощение сетки) — грузим, только когда открыли вкладку
 const ModelsAdmin = lazy(() => import('../components/ModelsAdmin').then((m) => ({ default: m.ModelsAdmin })))
@@ -1254,6 +1255,7 @@ function PlayersPanel({ accountId, open, readOnly }: { accountId: string; open: 
               <Tile label="Платных вещей" value={String(player.owned.length)} />
               <Tile label="Счетов" value={String(player.payments.length)} />
             </div>
+            {player.nick && <ShotsAdmin key={player.nick} accountId={accountId} nick={player.nick} readOnly={readOnly} />}
             <div>
               <div className="admin-subhead">Счета</div>
               {player.payments.length === 0 ? (

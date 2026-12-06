@@ -7,6 +7,7 @@ import {
   IconCheck,
   IconCopy,
   IconGlobe,
+  IconImage,
   IconPlay,
   IconRefresh,
   IconSend,
@@ -16,6 +17,7 @@ import {
   IconX,
 } from '../components/Icons'
 import { PageHead } from '../components/PageHead'
+import { ProfileShots } from '../components/ProfileShots'
 
 const STATUS_LABEL: Record<FriendStatus | 'offline', string> = {
   online: 'В сети',
@@ -65,6 +67,8 @@ export function Friends() {
   const [nick, setNick] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
+  /** Открытая галерея скриншотов: друг или свои (id: '') */
+  const [shotsOf, setShotsOf] = useState<{ id: string; nick: string } | null>(null)
 
   useEffect(() => {
     api.friendsRefresh().then(setFriends).catch(() => {})
@@ -295,6 +299,7 @@ export function Friends() {
                 onInvite={invite}
                 confirm={confirmRemove === f.id}
                 onAskRemove={() => setConfirmRemove(confirmRemove === f.id ? null : f.id)}
+                onShots={() => setShotsOf({ id: f.id, nick: f.nick })}
                 onRemove={() => run(`rm-${f.id}`, () => api.friendsRemove(f.id), `${f.nick} удалён из друзей`).then(() => setConfirmRemove(null))}
               />
             ))}
@@ -316,6 +321,7 @@ export function Friends() {
                   onInvite={invite}
                   confirm={confirmRemove === f.id}
                   onAskRemove={() => setConfirmRemove(confirmRemove === f.id ? null : f.id)}
+                  onShots={() => setShotsOf({ id: f.id, nick: f.nick })}
                   onRemove={() => run(`rm-${f.id}`, () => api.friendsRemove(f.id), `${f.nick} удалён из друзей`).then(() => setConfirmRemove(null))}
                 />
               ))}
@@ -361,6 +367,9 @@ export function Friends() {
                 <IconCopy size={15} />
               </button>
             </div>
+            <button className="btn ghost sm wide" onClick={() => setShotsOf({ id: '', nick: '' })}>
+              <IconImage size={14} /> Мои скриншоты в профиле
+            </button>
             <div className="segmented status-picker">
               {(['online', 'busy', 'invisible'] as FriendStatus[]).map((st) => (
                 <button
@@ -482,6 +491,9 @@ export function Friends() {
           </button>
         </aside>
       </div>
+      {shotsOf && (
+        <ProfileShots owner={shotsOf.id ? { id: shotsOf.id } : undefined} nick={shotsOf.nick} onClose={() => setShotsOf(null)} />
+      )}
     </div>
   )
 }
@@ -504,6 +516,7 @@ function FriendRow({
   confirm,
   onAskRemove,
   onRemove,
+  onShots,
 }: {
   f: Friend
   index: number
@@ -514,6 +527,7 @@ function FriendRow({
   confirm: boolean
   onAskRemove: () => void
   onRemove: () => void
+  onShots: () => void
 }) {
   const doing = f.online
     ? f.host
@@ -541,6 +555,9 @@ function FriendRow({
             {busy === `inv-${f.id}` ? <span className="spinner xs" /> : <IconSend size={13} />} Позвать
           </button>
         )}
+        <button className="icon-btn" onClick={onShots} aria-label={`Скриншоты ${f.nick}`} title="Скриншоты в профиле">
+          <IconImage size={14} />
+        </button>
         {confirm ? (
           <>
             <button className="btn danger sm" disabled={busy !== null} onClick={onRemove}>

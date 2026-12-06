@@ -44,6 +44,7 @@ import { Inbox, type NoticeKind } from './inbox.ts'
 import { Referrals, RefError } from './referral.ts'
 import { Smm, SmmError } from './smm.ts'
 import { Ratings, RateError } from './rate.ts'
+import { Shots, ShotError } from './shots.ts'
 
 /** Сколько прошлых обращений показывать игроку */
 const MAX_HISTORY = 20
@@ -393,6 +394,7 @@ export class Hub {
   /** SMM-посты и блогеры (ROADMAP 31) */
   smm: Smm
   ratings: Ratings
+  shots: Shots
 
   constructor(
     storage: StorageLike,
@@ -437,6 +439,14 @@ export class Hub {
       notify: (id, text, from) => this.inbox.add(id, 'smm', text, from),
     })
     this.ratings = new Ratings({ storage, now })
+    this.shots = new Shots({
+      storage,
+      now,
+      isFriend: (a, b) => this.isFriend(a, b),
+      report: async (me, text) => !!(await this.admin.playerMessage(me.id, me.nick, text, null)),
+      notify: (id, text) => this.inbox.add(id, 'support', text, 'Hytpotchi'),
+      nickOf: async (id) => (await this.user(id))?.nick ?? null,
+    })
   }
 
   /** Игроки для статистики: всего, новые за неделю, были за сутки, в сети сейчас */
@@ -843,6 +853,16 @@ export class Hub {
         return await this.adminBan(cleanNick(body.nick), body)
       case 'player/unban':
         return await this.adminUnban(cleanNick(body.nick))
+      // Скриншоты в профиле игрока (ROADMAP 28)
+      case 'shots': {
+        const user = await this.userByNick(cleanNick(body.nick))
+        if (!user) throw new HttpError(404, 'Игрок не найден')
+        return await this.shots.adminList(user.id)
+      }
+      case 'shots/get':
+        return await this.shots.adminGet(body)
+      case 'shots/delete':
+        return await this.shots.adminDelete(body)
       default:
         throw new HttpError(404, 'Нет такого действия')
     }
@@ -1506,7 +1526,7 @@ export class Hub {
       if (request.method !== 'POST') throw new HttpError(405, 'Только POST')
       const text = await request.text()
       // Опись сборки бывает большой; остальные запросы — маленькие
-      const limit = path === '/api/friends/pack' ? MAX_PACK : path === '/internal/admin/crash/add' ? 128 * 1024 : path === '/api/friends/cf/fingerprints' ? 64 * 1024 : MAX_BODY
+      const limit = path === '/api/friends/pack' ? MAX_PACK : path === '/internal/admin/crash/add' ? 128 * 1024 : path === '/api/friends/cf/fingerprints' ? 64 * 1024 : path === '/api/friends/shots/part' ? 16 * 1024 : MAX_BODY
       if (text.length > limit) throw new HttpError(413, 'Слишком большой запрос')
       let body: Record<string, unknown> = {}
       if (text) {
@@ -1596,6 +1616,20 @@ export class Hub {
           return json(await this.getPack(me, body))
         case '/api/friends/cf/fingerprints':
           return json(await this.cfFingerprints(body))
+        case '/api/friends/shots/begin':
+          return json(await this.shots.begin(me, body))
+        case '/api/friends/shots/part':
+          return json(await this.shots.part(me, body))
+        case '/api/friends/shots/finish':
+          return json(await this.shots.finish(me, body))
+        case '/api/friends/shots/list':
+          return json(await this.shots.view(me, body))
+        case '/api/friends/shots/get':
+          return json(await this.shots.get(me, body))
+        case '/api/friends/shots/remove':
+          return json(await this.shots.remove(me, body))
+        case '/api/friends/shots/report':
+          return json(await this.shots.report(me, body))
         case '/api/referral/me':
           return json(await this.referrals.view(me))
         case '/api/referral/enter':
@@ -1614,7 +1648,7 @@ export class Hub {
           throw new HttpError(404, 'Нет такого действия')
       }
     } catch (e) {
-      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError) return json({ error: e.message }, e.status)
+      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError) return json({ error: e.message }, e.status)
       return json({ error: 'Внутренняя ошибка сервера' }, 500)
     }
   }

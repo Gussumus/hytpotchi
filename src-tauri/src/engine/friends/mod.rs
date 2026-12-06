@@ -109,6 +109,14 @@ pub struct FriendsService {
     failures: std::sync::atomic::AtomicU32,
 }
 
+/// Заходили в мир друга с последнего запроса (для «Моей статистики»)
+static JOINED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Был ли вход к другу с прошлого вызова; сбрасывает отметку
+pub fn take_joined() -> bool {
+    JOINED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Игра закрылась: убрать миры друзей из её списка серверов, закрыть входы и обновить статус
 pub fn game_exited(app: &AppHandle, instance_id: &str) {
     if let Some(svc) = app.try_state::<Arc<FriendsService>>() {
@@ -416,6 +424,13 @@ impl FriendsService {
         Ok(self.sync(app).await)
     }
 
+    /// Запрос к /api/friends/<action> с токеном, без синхронизации (скриншоты в профиле и т.п.)
+    pub async fn request(&self, app: &AppHandle, action: &str, body: Value) -> Result<Value> {
+        let (_, token) = Self::token(app).await?;
+        let http = app.state::<HttpClient>().inner().clone();
+        hytpotchi::post(&http, &format!("/api/friends/{action}"), Some(&token), body).await
+    }
+
     /// Зайти в мир друга через туннель: вернуть локальный адрес для игры
     pub async fn join(&self, app: &AppHandle, friend_id: &str) -> Result<String> {
         let (_, token) = Self::token(app).await?;
@@ -454,6 +469,7 @@ impl FriendsService {
     fn path_report(http: &HttpClient, token: &str) -> tunnel::PathReport {
         let (http, token) = (http.clone(), token.to_string());
         Arc::new(move |path| {
+            JOINED.store(true, std::sync::atomic::Ordering::Relaxed);
             let (http, token) = (http.clone(), token.clone());
             tokio::spawn(async move {
                 let _ = hytpotchi::post(&http, "/api/stats/join", Some(&token), json!({ "path": path })).await;

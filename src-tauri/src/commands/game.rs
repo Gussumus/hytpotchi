@@ -276,3 +276,9 @@ pub fn shared_options_set(enabled: bool) -> CmdResult<SharedOptionsView> {
     }
     Ok(shared_options_view())
 }
+
+/// Журнал игровых сессий для «Моей статистики» (только локально)
+#[command]
+pub async fn play_log() -> Vec<crate::engine::game::playlog::Session> {
+    tokio::task::spawn_blocking(crate::engine::game::playlog::read).await.unwrap_or_default()
+}

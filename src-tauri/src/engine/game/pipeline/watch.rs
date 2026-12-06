@@ -31,6 +31,8 @@ pub struct GameExitInfo {
     pub crashed: bool,
     pub killed: bool,
     pub played_secs: u64,
+    /// Открывал мир друзьям или заходил к другу (для статистики)
+    pub with_friends: bool,
     /// Вероятная причина краша
     pub hint: Option<CrashHint>,
 }
@@ -48,6 +50,8 @@ struct State {
     hosted: HashMap<String, HostedWorld>,
     /// Последний загруженный мир по id сборки
     worlds: HashMap<String, String>,
+    /// Сборки, в которых за эту сессию открывали мир друзьям
+    social: HashSet<String>,
 }
 
 /// Реестр запущенных игр (по id сборки)
@@ -129,6 +133,7 @@ impl GameWatcher {
                 false
             }
             LogEvent::Hosted { address, lan } => {
+                s.social.insert(instance_id.to_string());
                 let port = s.hosted.get(instance_id).and_then(|h| h.port);
                 s.hosted.insert(instance_id.to_string(), HostedWorld { address, world, lan, port });
                 true
@@ -139,6 +144,7 @@ impl GameWatcher {
                     h.port = Some(port);
                     return false;
                 }
+                s.social.insert(instance_id.to_string());
                 let ip = presence::local_ip().unwrap_or_else(|| "127.0.0.1".into());
                 s.hosted.insert(
                     instance_id.to_string(),
@@ -222,12 +228,15 @@ impl GameWatcher {
             } else {
                 None
             };
+            let hosted_for_friends = watcher.state.lock().social.remove(&instance_id);
+            let with_friends = hosted_for_friends | crate::engine::friends::take_joined();
             let info = GameExitInfo {
                 instance_id: instance_id.clone(),
                 exit_code,
                 crashed,
                 killed,
                 played_secs: started.elapsed().as_secs(),
+                with_friends,
                 hint,
             };
             {

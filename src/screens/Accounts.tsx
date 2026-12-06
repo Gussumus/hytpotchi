@@ -7,6 +7,7 @@ import { IconAlert, IconCheck, IconMicrosoft, IconTrash, IconUser } from '../com
 import { PageHead } from '../components/PageHead'
 import { MicrosoftHytpotchi } from '../components/MicrosoftHytpotchi'
 import { Achievements } from '../components/Achievements'
+import { PlayStats } from '../components/PlayStats'
 import { PromoCode, Referral } from '../components/Referral'
 
 const KIND_LABEL: Record<Account['kind'], string> = {
@@ -114,6 +115,8 @@ export function Accounts() {
 
       <Referral />
       <PromoCode />
+
+      <PlayStats />
 
       <Achievements />
 

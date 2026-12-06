@@ -27,6 +27,8 @@
  *   stats                              → {players, day, week, month, chart}
  *   crashes {id?, limit?, groups?}     → {crashes} | {crash} | {groups}  groups: одинаковые причины вместе (ROADMAP 3)
  *   player {nick}                      → карточка игрока: аккаунт, купленное, счета
+ *   shots {nick} → {userId, shots}; shots/get {userId, id, kind, n} → {data}; shots/delete {userId, id}
+ *                                      скриншоты в профиле игрока (shots.ts; убирать — только админы)
  *   payment/recheck {id}               → {status}                 перепроверить счёт у LAVA
  *   announce {text}                    → {announcement}           пустой text — убрать
  *   sales                              → {holidays, custom}
@@ -295,6 +297,9 @@ const SUPPORT_OPS = [
   'player/ban',
   'player/unban',
   'crashes',
+  // Скриншоты игрока — смотреть (по жалобе); убирать — админы
+  'shots',
+  'shots/get',
 ]
 /** Действия 3D-модельера: только свои черновики */
 const MODELER_OPS = ['models', 'models/save', 'models/delete', 'models/submit', 'models/wear']
@@ -471,6 +476,8 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
 /** Действия админки, которые только смотрят, — в журнал не пишутся */
 const READ_OPS = new Set([
   'me',
+  'shots',
+  'shots/get',
   'ratings',
   'support',
   'support/thread',
@@ -943,6 +950,17 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         await env.SKINS.put(key, JSON.stringify(items))
         return json({ items })
       }
+
+      // Скриншоты в профиле (ROADMAP 28): жалобы приходят в поддержку, убирают админы
+      case 'shots': {
+        const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
+        if (!NAME_RE.test(nick)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
+        return json(await hubAdmin(env, 'shots', { nick }))
+      }
+      case 'shots/get':
+        return json(await hubAdmin(env, 'shots/get', { userId: body.userId, id: body.id, kind: body.kind, n: body.n }))
+      case 'shots/delete':
+        return json(await hubAdmin(env, 'shots/delete', { userId: body.userId, id: body.id }))
 
       default:
         return json({ error: 'Нет такого действия' }, 404)

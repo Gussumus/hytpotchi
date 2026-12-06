@@ -14,6 +14,7 @@ pub mod serversdat;
 pub mod shared_options;
 pub mod splash;
 pub mod pipeline;
+pub mod playlog;
 
 pub use java::{JavaRuntime, ensure_java};
 pub use manifest::{VersionManifest, resolve_version};
