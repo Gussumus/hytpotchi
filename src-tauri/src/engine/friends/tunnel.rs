@@ -305,6 +305,9 @@ struct ControlMsg {
     c: String,
 }
 
+/// Сколько управляющее соединение может молчать (пинг каждые 25 с, сервер отвечает "pong")
+const CONTROL_SILENCE: Duration = Duration::from_secs(70);
+
 /// Управляющее соединение хозяина: держим, переподключаемся, открываем соединения для друзей
 async fn host_loop(server: String, host_id: String, secret: String, port: u16) {
     let mut backoff = 1u64;
@@ -315,13 +318,23 @@ async fn host_loop(server: String, host_id: String, secret: String, port: u16) {
                 log::info!("Туннель: мир открыт для друзей (порт {port})");
                 let (mut tx, mut rx) = ws.split();
                 let mut ping = tokio::time::interval(Duration::from_secs(25));
+                // Сервер отвечает "pong" на каждый "ping". У части провайдеров соединение с
+                // Cloudflare «замерзает» без обрыва: отправка проходит в буфер, а ответы не идут —
+                // мир выглядел открытым, но друзья не могли войти. Тишина дольше CONTROL_SILENCE —
+                // переподключаемся.
+                let mut heard = tokio::time::Instant::now();
                 loop {
                     tokio::select! {
                         _ = ping.tick() => {
+                            if heard.elapsed() > CONTROL_SILENCE {
+                                log::warn!("Туннель: управляющее соединение молчит, переподключаемся");
+                                break;
+                            }
                             if tx.send(Message::Text("ping".into())).await.is_err() { break; }
                         }
                         msg = rx.next() => {
                             let Some(Ok(msg)) = msg else { break };
+                            heard = tokio::time::Instant::now();
                             let Message::Text(text) = msg else { continue };
                             let Ok(ctl) = serde_json::from_str::<ControlMsg>(&text) else { continue };
                             if ctl.t != "open" { continue; }

@@ -1,18 +1,86 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from '../store'
-import { api } from '../lib/ipc'
+import { api, openExternal } from '../lib/ipc'
 import type { JavaList, SharedOptionsView } from '../lib/types'
 import { formatMemory } from '../lib/format'
-import { IconCoffee, IconDownload, IconFolder } from '../components/Icons'
+import { IconBell, IconCoffee, IconDownload, IconFolder, IconGlobe, IconPlay, IconRefresh, IconShield } from '../components/Icons'
 import { SharedSkinsSettings } from '../components/SharedSkinsSettings'
 import { AppearanceSettings } from '../components/AppearanceSettings'
 import { NOTICE_META, NOTICE_SETTINGS } from '../lib/notices'
 
 const JAVA_FOR: Record<number, string> = {
-  25: 'Minecraft 26.1 и новее',
   8: 'Minecraft 1.0 – 1.16.5',
   17: 'Minecraft 1.17 – 1.20.4',
   21: 'Minecraft 1.20.5 – 1.21.x',
+  25: 'Minecraft 26.1 и новее',
+}
+
+/** Разделы экрана — для быстрой навигации сверху */
+const SECTIONS = [
+  ['game', 'Игра'],
+  ['appearance', 'Внешний вид'],
+  ['notify', 'Уведомления'],
+  ['skins', 'Скины'],
+  ['java', 'Java'],
+  ['data', 'Данные'],
+  ['about', 'О программе'],
+] as const
+type SectionId = (typeof SECTIONS)[number][0]
+
+/** Раздел настроек: заголовок с иконкой и описанием, ниже — содержимое */
+function Section({
+  id,
+  icon,
+  title,
+  desc,
+  children,
+}: {
+  id: SectionId
+  icon: ReactNode
+  title: string
+  desc?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section className="settings-block" data-section={id}>
+      <div className="settings-title">
+        <span className="settings-icon">{icon}</span>
+        <div>
+          <h3>{title}</h3>
+          {desc && <p className="muted">{desc}</p>}
+        </div>
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** Переключатель-строка: заголовок, пояснение и тумблер справа */
+function Toggle({
+  title,
+  hint,
+  checked,
+  disabled,
+  onChange,
+}: {
+  title: string
+  hint: ReactNode
+  checked: boolean
+  disabled?: boolean
+  onChange: (on: boolean) => void
+}) {
+  return (
+    <div className={`setting-row ${disabled ? 'disabled' : ''}`}>
+      <div>
+        <h3>{title}</h3>
+        <p className="muted small">{hint}</p>
+      </div>
+      <label className="switch">
+        <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+        <span />
+      </label>
+    </div>
+  )
 }
 
 export function Settings() {
@@ -20,23 +88,62 @@ export function Settings() {
   const toast = useStore((s) => s.toast)
   const prefs = useStore((s) => s.prefs)
   const setPrefs = useStore((s) => s.setPrefs)
+  const features = useStore((s) => s.features)
+  const motion = useStore((s) => s.appearance.motion)
   const [java, setJava] = useState<JavaList | null>(null)
   const [installing, setInstalling] = useState<number | null>(null)
   const [discordReady, setDiscordReady] = useState(false)
-  const features = useStore((s) => s.features)
   const [checking, setChecking] = useState(false)
   const [shared, setShared] = useState<SharedOptionsView | null>(null)
+  const [sharedBusy, setSharedBusy] = useState(false)
+  const [active, setActive] = useState<SectionId>('game')
+  const screen = useRef<HTMLDivElement>(null)
+
   useEffect(() => {
     api.sharedOptionsGet().then(setShared).catch(() => {})
+    api.discordStatus().then((s) => setDiscordReady(s.available)).catch(() => {})
   }, [])
 
+  const load = () => api.javaList().then(setJava).catch((e) => toast('error', (e as Error).message))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => void load(), [])
+
+  /** Какой раздел сейчас наверху — подсвечиваем его в навигации */
+  function onScroll() {
+    const el = screen.current
+    if (!el) return
+    const top = el.getBoundingClientRect().top + 90
+    let current: SectionId = SECTIONS[0][0]
+    for (const s of el.querySelectorAll<HTMLElement>('[data-section]')) {
+      if (s.getBoundingClientRect().top <= top) current = s.dataset.section as SectionId
+    }
+    // Долистали до конца — последний раздел, даже если он короткий
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 4) current = SECTIONS[SECTIONS.length - 1][0]
+    setActive(current)
+  }
+
+  function jump(id: SectionId) {
+    const target = screen.current?.querySelector<HTMLElement>(`[data-section="${id}"]`)
+    target?.scrollIntoView({ behavior: motion === 'full' ? 'smooth' : 'auto', block: 'start' })
+    setActive(id)
+  }
+
   async function toggleShared(on: boolean) {
+    setSharedBusy(true)
     try {
       const r = await api.sharedOptionsSet(on)
       setShared(r)
-      if (on) toast('success', r.from ? `Запомнили настройки сборки «${r.from}» — их получат остальные при запуске` : 'Включено. Сыграйте в любую сборку — её настройки получат остальные')
+      if (on)
+        toast(
+          'success',
+          r.from
+            ? `Запомнили настройки сборки «${r.from}» — их получат остальные при запуске`
+            : 'Включено. Сыграйте в любую сборку — её настройки получат остальные',
+        )
     } catch (e) {
       toast('error', (e as Error).message)
+    } finally {
+      setSharedBusy(false)
     }
   }
 
@@ -55,13 +162,6 @@ export function Settings() {
       setChecking(false)
     }
   }
-  useEffect(() => {
-    api.discordStatus().then((s) => setDiscordReady(s.available)).catch(() => {})
-  }, [])
-
-  const load = () => api.javaList().then(setJava).catch((e) => toast('error', (e as Error).message))
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => void load(), [])
 
   async function install(major: number) {
     setInstalling(major)
@@ -77,9 +177,14 @@ export function Settings() {
   }
 
   const managed = new Map((java?.managed ?? []).map((j) => [j.majorVersion, j]))
+  const link = (url: string, text: string) => (
+    <button className="link-btn" onClick={() => void openExternal(url)}>
+      {text}
+    </button>
+  )
 
   return (
-    <div className="screen narrow">
+    <div className="screen narrow settings-screen" ref={screen} onScroll={onScroll}>
       <div className="page-head">
         <div>
           <h1>Настройки</h1>
@@ -92,19 +197,90 @@ export function Settings() {
         </div>
       </div>
 
-      <AppearanceSettings />
+      <nav className="settings-nav" aria-label="Разделы настроек">
+        {SECTIONS.map(([id, label]) => (
+          <button key={id} className={active === id ? 'on' : ''} aria-current={active === id} onClick={() => jump(id)}>
+            {label}
+          </button>
+        ))}
+      </nav>
 
-      <section className="settings-block">
-        <div className="settings-title">
-          <IconCoffee size={18} />
-          <div>
-            <h3>Java</h3>
-            <p className="muted">
-              Ставить Java вручную не нужно. При запуске лаунчер читает, какая версия нужна этой версии Minecraft, и сам
-              скачивает Eclipse Temurin с проверкой SHA-256. Каждая Java скачивается один раз и потом используется всеми сборками.
-            </p>
+      <Section id="game" icon={<IconPlay size={18} />} title="Игра" desc="Как лаунчер ведёт себя при запуске Minecraft.">
+        <Toggle
+          title="Общие настройки игры"
+          hint={
+            <>
+              Клавиши, звук, язык и графика переносятся во все сборки — не нужно заново настраивать управление в новой. Берутся
+              из последней сборки, в которую вы играли.
+              {shared?.enabled && shared.from && ` Сейчас — из «${shared.from}».`}
+            </>
+          }
+          checked={!!shared?.enabled}
+          disabled={!shared || sharedBusy}
+          onChange={(on) => void toggleShared(on)}
+        />
+        <Toggle
+          title="Скрывать лаунчер во время игры"
+          hint="Окно уберётся в трей при запуске и вернётся, когда вы закроете игру."
+          checked={prefs.hideOnLaunch}
+          onChange={(on) => setPrefs({ hideOnLaunch: on })}
+        />
+        <Toggle
+          title="Статус в Discord"
+          hint={discordReady ? 'Друзья в Discord увидят, в какую сборку вы играете.' : 'Недоступно в этой сборке лаунчера.'}
+          checked={prefs.discord && discordReady}
+          disabled={!discordReady}
+          onChange={(on) => {
+            setPrefs({ discord: on })
+            api.discordSetEnabled(on).catch(() => {})
+          }}
+        />
+      </Section>
+
+      <div data-section="appearance">
+        <AppearanceSettings />
+      </div>
+
+      <Section
+        id="notify"
+        icon={<IconBell size={18} />}
+        title="Уведомления"
+        desc="Пока лаунчер открыт, события видны в колокольчике сверху."
+      >
+        <Toggle
+          title="Уведомления Windows"
+          hint="Когда лаунчер свёрнут или в трее, новые события приходят уведомлением в углу экрана."
+          checked={prefs.notifyDesktop}
+          onChange={(on) => setPrefs({ notifyDesktop: on })}
+        />
+        {prefs.notifyDesktop && (
+          <div className="notify-kinds">
+            {NOTICE_SETTINGS.map((kind) => (
+              <label key={kind} className="check">
+                <input
+                  type="checkbox"
+                  checked={prefs.notify[kind] ?? true}
+                  onChange={(e) => setPrefs({ notify: { ...prefs.notify, [kind]: e.target.checked } })}
+                />
+                <span>
+                  {NOTICE_META[kind].icon} {NOTICE_META[kind].setting}
+                </span>
+              </label>
+            ))}
           </div>
-        </div>
+        )}
+      </Section>
+
+      <div data-section="skins">
+        <SharedSkinsSettings />
+      </div>
+
+      <Section
+        id="java"
+        icon={<IconCoffee size={18} />}
+        title="Java"
+        desc="Ставить Java вручную не нужно: лаунчер сам скачивает нужную версию Eclipse Temurin с проверкой SHA-256. Каждая Java скачивается один раз и подходит всем сборкам."
+      >
         <div className="java-grid">
           {[8, 17, 21, 25].map((major) => {
             const rt = managed.get(major)
@@ -137,165 +313,73 @@ export function Settings() {
             проверенные сборки.
           </p>
         )}
-      </section>
+      </Section>
 
-      <section className="settings-block">
-        <div className="setting-row">
-          <div>
-            <h3>Общие настройки игры</h3>
-            <p className="muted small">
-              Клавиши, звук, язык и графика переносятся во все сборки — не нужно заново настраивать управление в новой.
-              Берутся из последней сборки, в которую вы играли.
-              {shared?.enabled && shared.from && ` Сейчас — из «${shared.from}».`}
-            </p>
-          </div>
-          <label className="switch">
-            <input type="checkbox" checked={!!shared?.enabled} disabled={!shared} onChange={(e) => void toggleShared(e.target.checked)} />
-            <span />
-          </label>
-        </div>
-        <div className="setting-row">
-          <div>
-            <h3>Скрывать лаунчер во время игры</h3>
-            <p className="muted small">Окно уберётся в трей при запуске и вернётся, когда вы закроете игру.</p>
-          </div>
-          <label className="switch">
-            <input type="checkbox" checked={prefs.hideOnLaunch} onChange={(e) => setPrefs({ hideOnLaunch: e.target.checked })} />
-            <span />
-          </label>
-        </div>
-        <div className="setting-row">
-          <div>
-            <h3>Статус в Discord</h3>
-            <p className="muted small">
-              {discordReady
-                ? 'Друзья в Discord увидят, в какую сборку вы играете.'
-                : 'Нужен ID приложения Discord (HYTPOTCHI_DISCORD_ID) — без него статус не отправляется.'}
-            </p>
-          </div>
-          <label className="switch">
-            <input
-              type="checkbox"
-              checked={prefs.discord && discordReady}
-              disabled={!discordReady}
-              onChange={(e) => {
-                setPrefs({ discord: e.target.checked })
-                api.discordSetEnabled(e.target.checked).catch(() => {})
-              }}
-            />
-            <span />
-          </label>
-        </div>
-      </section>
-
-      <section className="settings-block">
-        <div className="setting-row">
-          <div>
-            <h3>Уведомления Windows</h3>
-            <p className="muted small">
-              Когда лаунчер свёрнут или в трее, новые события приходят уведомлением в углу экрана. Всё остальное время они видны в
-              колокольчике сверху.
-            </p>
-          </div>
-          <label className="switch">
-            <input type="checkbox" checked={prefs.notifyDesktop} onChange={(e) => setPrefs({ notifyDesktop: e.target.checked })} />
-            <span />
-          </label>
-        </div>
-        {prefs.notifyDesktop && (
-          <div className="notify-kinds">
-            {NOTICE_SETTINGS.map((kind) => (
-              <label key={kind} className="check">
-                <input
-                  type="checkbox"
-                  checked={prefs.notify[kind]}
-                  onChange={(e) => setPrefs({ notify: { ...prefs.notify, [kind]: e.target.checked } })}
-                />
-                <span>
-                  {NOTICE_META[kind].icon} {NOTICE_META[kind].setting}
-                </span>
-              </label>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <SharedSkinsSettings />
-
-      <section className="settings-block">
-        <div className="settings-title">
-          <IconFolder size={18} />
-          <div>
-            <h3>Данные</h3>
-            <p className="muted">Версии, библиотеки и ресурсы общие для всех сборок — место на диске не дублируется.</p>
-          </div>
-        </div>
+      <Section
+        id="data"
+        icon={<IconFolder size={18} />}
+        title="Данные"
+        desc="Версии, библиотеки и ресурсы общие для всех сборок — место на диске не дублируется."
+      >
         <div className="row">
           <code className="path">{system?.dataDir ?? '…'}</code>
           <button className="btn ghost" onClick={() => api.openDataFolder()}>
-            Открыть папку
+            <IconFolder size={14} /> Открыть папку
           </button>
         </div>
         {system && (
-          <p className="muted small">
-            Оперативная память: {formatMemory(system.totalMemoryMb)}, для новых сборок рекомендуем {formatMemory(system.recommendedMemoryMb)}.
-          </p>
+          <div className="service-list">
+            <span className="service">Оперативная память: {formatMemory(system.totalMemoryMb)}</span>
+            <span className="service">Рекомендуем сборкам: {formatMemory(system.recommendedMemoryMb)}</span>
+          </div>
         )}
-      </section>
-
-      <section className="settings-block">
-        <div className="settings-title">
+        <div className="settings-sub">
+          <IconGlobe size={15} />
           <div>
-            <h3>О программе</h3>
-            <p className="muted">
-              Hytpotchi {features?.version ?? ''} — свободный лаунчер Minecraft (GPL-3.0). Не связан с Mojang и Microsoft.
-              Моды предоставляются Modrinth.
+            <strong>Зеркала загрузок</strong>
+            <p className="muted small">
+              Если официальный сервер отвечает медленно или соединение зависает, лаунчер берёт тот же файл с зеркала и сверяет
+              его по хешу (SHA-1/SHA-256/SHA-512).
+            </p>
+            <p className="muted small">
+              Minecraft, Forge, Fabric, NeoForge — BMCLAPI ({link('https://bmclapidoc.bangbang93.com/', 'bmclapi2.bangbang93.com')}) ·
+              Java — TUNA, Университет Цинхуа ({link('https://mirrors.tuna.tsinghua.edu.cn/', 'mirrors.tuna.tsinghua.edu.cn')})
             </p>
           </div>
         </div>
+      </Section>
+
+      <Section
+        id="about"
+        icon={<IconShield size={18} />}
+        title="О программе"
+        desc={`Hytpotchi ${features?.version ?? ''} — свободный лаунчер Minecraft (GPL-3.0). Не связан с Mojang и Microsoft. Моды предоставляются Modrinth.`}
+      >
         {features && (
           <div className="service-list">
             {(
               [
                 ['Обновления', features.updater],
                 ['Вход через Microsoft', features.microsoft],
-                ['Общие скины', features.skinServer],
+                ['Сервер Hytpotchi', features.skinServer],
                 ['Статус в Discord', features.discord],
               ] as const
             ).map(([name, on]) => (
-              <span key={name} className={`service ${on ? 'on' : ''}`}>
+              <span key={name} className={`service ${on ? 'on' : ''}`} title={on ? 'Работает' : 'Недоступно в этой сборке'}>
                 <span className="service-dot" />
                 {name}
               </span>
             ))}
           </div>
         )}
-        <div className="row">
-          <button className="btn ghost" onClick={() => useStore.setState({ whatsNew: true })}>
-            Что нового
-          </button>
-          {features?.updater && (
+        {features?.updater && (
+          <div className="row">
             <button className="btn ghost" disabled={checking} onClick={checkUpdates}>
-              {checking ? <span className="spinner xs" /> : null} Проверить обновления
+              {checking ? <span className="spinner xs" /> : <IconRefresh size={14} />} Проверить обновления
             </button>
-          )}
-        </div>
-      </section>
-
-      <section className="settings-block">
-        <div className="settings-title">
-          <div>
-            <h3>Источники загрузок</h3>
-            <p className="muted small">
-              Если официальный сервер отвечает медленно или соединение зависает, лаунчер берёт тот же файл с зеркала. Каждый файл с зеркала сверяется по хешу (SHA-1/SHA-256/SHA-512).
-            </p>
           </div>
-        </div>
-        <div className="service-list">
-          <span className="muted small">Minecraft, Forge, Fabric, NeoForge — зеркало BMCLAPI (bangbang93) · <a href="https://bmclapidoc.bangbang93.com/" target="_blank" rel="noreferrer">bmclapi2.bangbang93.com</a></span>
-          <span className="muted small">Java (Eclipse Temurin) — зеркало TUNA, Университет Цинхуа · <a href="https://mirrors.tuna.tsinghua.edu.cn/" target="_blank" rel="noreferrer">mirrors.tuna.tsinghua.edu.cn</a></span>
-        </div>
-      </section>
+        )}
+      </Section>
     </div>
   )
 }

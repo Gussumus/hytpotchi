@@ -57,7 +57,11 @@ pub async fn server_error(resp: reqwest::Response) -> anyhow::Error {
 /// POST на сервер Hytpotchi; ошибки сервера приходят понятным текстом
 pub async fn post(http: &HttpClient, path: &str, token: Option<&str>, body: Value) -> Result<Value> {
     let server = server()?;
-    send_json(http, Duration::from_secs(20), || {
+    // Регистрацию, восстановление и смену пароля нельзя повторять, если запрос уже ушёл:
+    // ответ мог потеряться в «замёрзшем» соединении, а повтор получил бы «ник занят» /
+    // «неверный код» / «неверный пароль», хотя всё уже прошло.
+    let retry_sent = !matches!(path, "/api/account/register" | "/api/account/recover" | "/api/account/password");
+    send_json_with(http, Duration::from_secs(20), retry_sent, || {
         let req = http.oneshot.post(format!("{server}{path}")).json(&body);
         match token {
             Some(t) => req.bearer_auth(t),
@@ -84,6 +88,17 @@ pub async fn send_json(
     timeout: Duration,
     build: impl Fn() -> reqwest::RequestBuilder,
 ) -> Result<Value> {
+    send_json_with(http, timeout, true, build).await
+}
+
+/// Как [`send_json`], но `retry_sent = false` повторяет запрос только если он не ушёл
+/// (не удалось соединиться): для действий, которые нельзя выполнить дважды
+pub async fn send_json_with(
+    http: &HttpClient,
+    timeout: Duration,
+    retry_sent: bool,
+    build: impl Fn() -> reqwest::RequestBuilder,
+) -> Result<Value> {
     let mut last = None;
     for attempt in 0..3u64 {
         if attempt > 0 {
@@ -94,6 +109,9 @@ pub async fn send_json(
             Err(e) => {
                 log::warn!("Сервер Hytpotchi (попытка {}): {}", attempt + 1, error_chain(&e));
                 http.network_failed();
+                if !retry_sent && !e.is_connect() {
+                    bail!(UNSURE);
+                }
                 last = Some(e);
                 continue;
             }
@@ -109,6 +127,9 @@ pub async fn send_json(
             Err(e) => {
                 log::warn!("Сервер Hytpotchi: ответ оборвался (попытка {}): {}", attempt + 1, error_chain(&e));
                 http.network_failed();
+                if !retry_sent {
+                    bail!(UNSURE);
+                }
                 last = Some(e);
             }
         }
@@ -118,6 +139,9 @@ pub async fn send_json(
     }
     bail!("Сервер Hytpotchi недоступен — проверьте интернет")
 }
+
+/// Запрос ушёл, а ответа нет — неизвестно, выполнил ли его сервер
+const UNSURE: &str = "Сервер Hytpotchi не ответил — проверьте, прошло ли действие (например, попробуйте войти), и повторите";
 
 /// Полная цепочка причин ошибки reqwest (в Display он показывает только верхний уровень)
 fn error_chain(e: &reqwest::Error) -> String {
@@ -213,15 +237,8 @@ pub async fn license_body(http: &HttpClient, mc: &McLicense<'_>) -> Value {
 async fn license_proof(http: &HttpClient, mc: &McLicense<'_>) -> Result<Option<(Value, String)>> {
     use sha2::Digest as _;
     let server = server()?;
-    let info = http
-        .oneshot
-        .get(format!("{server}/api/mojang-check"))
-        .timeout(GET_TIMEOUT)
-        .send()
-        .await?
-        .error_for_status()?
-        .json::<Value>()
-        .await?;
+    // С повторами: одно «замёрзшее» соединение с Cloudflare не должно срывать проверку лицензии
+    let info = send_json(http, GET_TIMEOUT, || http.oneshot.get(format!("{server}/api/mojang-check"))).await?;
     // Релей не настроен — сервер проверит сам
     let Some(relay) = info["url"].as_str() else { return Ok(None) };
     let mut raw = [0u8; 32];
@@ -258,15 +275,8 @@ async fn license_proof(http: &HttpClient, mc: &McLicense<'_>) -> Result<Option<(
 /// Some(подтверждение) — лицензия есть; Some(null) — такой лицензии нет; None — релей не настроен.
 pub async fn license_by_name(http: &HttpClient, nick: &str) -> Result<Option<Value>> {
     let server = server()?;
-    let info = http
-        .oneshot
-        .get(format!("{server}/api/mojang-check"))
-        .timeout(GET_TIMEOUT)
-        .send()
-        .await?
-        .error_for_status()?
-        .json::<Value>()
-        .await?;
+    // С повторами: одно «замёрзшее» соединение с Cloudflare не должно срывать проверку лицензии
+    let info = send_json(http, GET_TIMEOUT, || http.oneshot.get(format!("{server}/api/mojang-check"))).await?;
     let Some(relay) = info["url"].as_str() else { return Ok(None) };
     let answer = http
         .oneshot
@@ -313,4 +323,46 @@ pub async fn logout(http: &HttpClient, token: &str) {
         post(http, "/api/account/logout", Some(token), json!({})),
     )
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Сервер, который принимает запрос и молчит — как «замёрзшее» соединение с Cloudflare
+    async fn silent_server() -> (String, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = hits.clone();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((sock, _)) = listener.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                held.push(sock);
+            }
+        });
+        (format!("http://{addr}"), hits)
+    }
+
+    #[tokio::test]
+    async fn sent_request_is_not_repeated_when_not_allowed() {
+        let http = HttpClient::new().unwrap();
+        let (url, hits) = silent_server().await;
+        let err = send_json_with(&http, Duration::from_millis(300), false, || http.oneshot.post(&url))
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), UNSURE);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn frozen_request_is_repeated_by_default() {
+        let http = HttpClient::new().unwrap();
+        let (url, hits) = silent_server().await;
+        assert!(send_json(&http, Duration::from_millis(300), || http.oneshot.get(&url)).await.is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+    }
 }

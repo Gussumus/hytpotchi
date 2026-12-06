@@ -439,9 +439,13 @@ pub async fn support_call_anon(http: &HttpClient, server: &str, action: &str, bo
         .oneshot
         .post(format!("{server}/api/support/{action}"))
         .json(&body)
+        .timeout(std::time::Duration::from_secs(30))
         .send()
         .await
-        .map_err(|_| anyhow::anyhow!("Сервер Hytpotchi недоступен"))?;
+        .map_err(|_| {
+            http.network_failed();
+            anyhow::anyhow!("Сервер Hytpotchi недоступен")
+        })?;
     if !resp.status().is_success() {
         return Err(hytpotchi::server_error(resp).await);
     }

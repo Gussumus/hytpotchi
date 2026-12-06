@@ -31,6 +31,7 @@ pub async fn publish(
         .bearer_auth(token)
         .header("content-type", "image/png")
         .body(png)
+        .timeout(REQUEST_TIMEOUT)
         .send()
         .await
         .map_err(|_| anyhow::anyhow!("Сервер скинов недоступен"))?;
@@ -50,6 +51,7 @@ pub async fn unpublish(http: &HttpClient, vault: &SecretsVault, server: &str, ac
         .oneshot
         .delete(format!("{server}/api/skins/{}", urlencoding::encode(username)))
         .bearer_auth(token)
+        .timeout(REQUEST_TIMEOUT)
         .send()
         .await?;
     if !resp.status().is_success() {
@@ -57,6 +59,10 @@ pub async fn unpublish(http: &HttpClient, vault: &SecretsVault, server: &str, ac
     }
     Ok(())
 }
+
+/// Предел ожидания запроса к серверу: соединение с Cloudflare у части провайдеров «замерзает»,
+/// и без предела загрузка скина могла висеть бесконечно
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Загрузить свой плащ (только владелец аккаунта)
 pub async fn put_cape(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, png: Vec<u8>) -> Result<()> {
@@ -67,6 +73,7 @@ pub async fn put_cape(http: &HttpClient, vault: &SecretsVault, server: &str, acc
         .bearer_auth(token)
         .header("content-type", "image/png")
         .body(png)
+        .timeout(REQUEST_TIMEOUT)
         .send()
         .await
         .map_err(|_| anyhow::anyhow!("Сервер Hytpotchi недоступен"))?;
@@ -83,6 +90,7 @@ pub async fn delete_cape(http: &HttpClient, vault: &SecretsVault, server: &str, 
         .oneshot
         .delete(format!("{server}/api/capes/{}", urlencoding::encode(&account.username)))
         .bearer_auth(token)
+        .timeout(REQUEST_TIMEOUT)
         .send()
         .await
         .map_err(|_| anyhow::anyhow!("Сервер Hytpotchi недоступен"))?;
@@ -95,8 +103,9 @@ pub async fn delete_cape(http: &HttpClient, vault: &SecretsVault, server: &str, 
 /// Проверить, что по адресу отвечает сервер скинов Hytpotchi
 pub async fn check(http: &HttpClient, server: &str) -> Result<()> {
     let resp = http
-        .client
+        .oneshot
         .get(format!("{server}/"))
+        .timeout(REQUEST_TIMEOUT)
         .send()
         .await
         .map_err(|_| anyhow::anyhow!("Сервер не отвечает"))?;

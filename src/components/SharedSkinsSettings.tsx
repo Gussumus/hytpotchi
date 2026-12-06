@@ -38,7 +38,9 @@ export function SharedSkinsSettings() {
   return (
     <section className="settings-block">
       <div className="settings-title">
-        <IconShirt size={18} />
+        <span className="settings-icon">
+          <IconShirt size={18} />
+        </span>
         <div>
           <h3>Общие скины</h3>
           <p className="muted">
@@ -55,7 +57,7 @@ export function SharedSkinsSettings() {
           </p>
         </div>
         <label className="switch">
-          <input type="checkbox" checked={state.enabled} disabled={busy} onChange={(e) => save(e.target.checked, url)} />
+          <input type="checkbox" checked={state.enabled} disabled={busy} onChange={(e) => save(e.target.checked, state.customServer ?? '')} />
           <span />
         </label>
       </div>

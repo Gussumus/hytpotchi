@@ -408,7 +408,8 @@
   resize: vertical;
   font: inherit;
 }
-.page-head .link-btn {
+.page-head .link-btn,
+.settings-sub .link-btn {
   padding: 0;
   border: 0;
   background: none;
@@ -416,6 +417,90 @@
   font: inherit;
   cursor: pointer;
 }
-.page-head .link-btn:hover {
+.page-head .link-btn:hover,
+.settings-sub .link-btn:hover {
   text-decoration: underline;
+}
+
+/* ============ Настройки: навигация по разделам и единые заголовки ============ */
+.settings-nav {
+  position: sticky;
+  top: -24px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 16px;
+  padding: 6px;
+  border-radius: calc(13px * var(--round));
+  /* Панели полупрозрачные — под липкой навигацией подкладываем тёмный фон, чтобы не просвечивал контент */
+  background: linear-gradient(var(--surface-2), var(--surface-2)), color-mix(in srgb, var(--bg) 86%, transparent);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+}
+.settings-nav button {
+  height: 30px;
+  padding: 0 13px;
+  border-radius: calc(8px * var(--round));
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 13px;
+  transition: background 0.15s, color 0.15s;
+}
+.settings-nav button:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+.settings-nav button.on {
+  color: var(--text);
+  background: rgba(var(--mint-rgb), 0.16);
+  box-shadow: inset 0 0 0 1px rgba(var(--mint-rgb), 0.35);
+}
+/* Раздел под липкой навигацией не прячется при переходе */
+.settings-screen [data-section] {
+  scroll-margin-top: 70px;
+}
+.settings-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: calc(10px * var(--round));
+  background: rgba(var(--mint-rgb), 0.12);
+  color: var(--mint);
+}
+.settings-icon .ap-swatch-icon {
+  margin: 0;
+}
+.settings-title {
+  align-items: flex-start;
+}
+.settings-title h3 {
+  margin-top: 1px;
+}
+/* Строки-переключатели внутри раздела разделены тонкой линией */
+.settings-block > .setting-row + .setting-row {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.setting-row.disabled h3 {
+  color: var(--muted);
+}
+.settings-sub {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: calc(12px * var(--round));
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--border);
+}
+.settings-sub > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.settings-sub p {
+  margin-top: 4px;
 }

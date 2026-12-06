@@ -125,7 +125,9 @@ export function AppearanceSettings() {
   return (
     <section className="settings-block appearance">
       <div className="settings-title">
-        <span className="ap-swatch-icon" aria-hidden="true" />
+        <span className="settings-icon" aria-hidden="true">
+          <span className="ap-swatch-icon" />
+        </span>
         <div>
           <h3>Внешний вид</h3>
           <p className="muted">
