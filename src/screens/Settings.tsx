@@ -3,7 +3,8 @@ import { useStore } from '../store'
 import { api, openExternal } from '../lib/ipc'
 import type { JavaList, SharedOptionsView } from '../lib/types'
 import { formatMemory } from '../lib/format'
-import { IconBell, IconCoffee, IconDownload, IconFolder, IconGlobe, IconPlay, IconRefresh, IconShield } from '../components/Icons'
+import { IconBell, IconCoffee, IconDownload, IconFolder, IconGlobe, IconPlay, IconRefresh, IconSettings, IconShield } from '../components/Icons'
+import { PageHead } from '../components/PageHead'
 import { SharedSkinsSettings } from '../components/SharedSkinsSettings'
 import { AppearanceSettings } from '../components/AppearanceSettings'
 import { NOTICE_META, NOTICE_SETTINGS } from '../lib/notices'
@@ -185,17 +186,18 @@ export function Settings() {
 
   return (
     <div className="screen narrow settings-screen" ref={screen} onScroll={onScroll}>
-      <div className="page-head">
-        <div>
-          <h1>Настройки</h1>
-          <p className="muted">
+      <PageHead
+        icon={<IconSettings size={20} />}
+        title="Настройки"
+        subtitle={
+          <>
             Hytpotchi {features?.version ?? ''} ·{' '}
             <button className="link-btn" onClick={() => useStore.setState({ whatsNew: true })}>
               что нового
             </button>
-          </p>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <nav className="settings-nav" aria-label="Разделы настроек">
         {SECTIONS.map(([id, label]) => (

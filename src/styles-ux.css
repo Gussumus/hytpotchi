@@ -180,3 +180,65 @@ kbd {
   padding: 8px 14px;
   border-top: 1px solid var(--border);
 }
+
+/* ============ Общий вид: шапки экранов и пустые состояния ============ */
+.page-head {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.page-head-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.page-head-main p {
+  max-width: 640px;
+}
+.page-head-icon {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border-radius: calc(14px * var(--round));
+  color: var(--mint);
+  background:
+    radial-gradient(circle at 30% 20%, rgba(var(--mint-rgb), 0.28), transparent 70%),
+    rgba(var(--mint-rgb), 0.1);
+  border: 1px solid rgba(var(--mint-rgb), 0.25);
+}
+.page-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+/* Пустые состояния: иконка в плашке, заголовок, текст, действие */
+.empty-state {
+  border: 1px dashed var(--border);
+  border-radius: calc(16px * var(--round));
+  background: rgba(0, 0, 0, 0.12);
+}
+.empty-state > svg {
+  box-sizing: content-box;
+  padding: 14px;
+  border-radius: 50%;
+  color: var(--mint);
+  background: rgba(var(--mint-rgb), 0.1);
+}
+.empty-state h3 {
+  color: var(--text);
+  font-size: 15px;
+}
+.empty-state p {
+  max-width: 420px;
+  font-size: 13px;
+}
+.empty-state.small {
+  padding: 26px 20px;
+}
+.empty-state.small > svg {
+  padding: 11px;
+}

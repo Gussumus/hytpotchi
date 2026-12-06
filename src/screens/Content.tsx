@@ -3,7 +3,8 @@ import { rememberTab, savedTab, useStore } from '../store'
 import { api } from '../lib/ipc'
 import { ACCENTS, formatCount, formatSize, loaderName, timeAgo } from '../lib/format'
 import type { Instance, LocalContent, ProjectType, SearchHit } from '../lib/types'
-import { IconCheck, IconDownload, IconHeart, IconPackage, IconSearch } from '../components/Icons'
+import { IconCheck, IconCompass, IconDownload, IconHeart, IconPackage, IconSearch } from '../components/Icons'
+import { EmptyState, PageHead } from '../components/PageHead'
 import { ConfirmDelete } from '../components/ConfirmDelete'
 import { VersionPicker } from '../components/VersionPicker'
 import { PackVersionPicker } from '../components/PackVersionPicker'
@@ -243,7 +244,11 @@ function Browse({
             <span className="spinner" />
           </div>
         )}
-        {!loading && hits.length === 0 && <div className="empty muted">Ничего не нашлось</div>}
+        {!loading && hits.length === 0 && (
+          <EmptyState small icon={<IconSearch size={26} />} title="Ничего не нашлось">
+            Попробуйте другое название или сортировку
+          </EmptyState>
+        )}
         {hits.length > 0 && hits.length < total && (
           <button className="btn ghost wide" disabled={loading} onClick={() => search(hits.length)}>
             {loading ? 'Загружаем…' : 'Показать ещё'}
@@ -294,7 +299,11 @@ export function InstalledList({ inst, items, reload }: { inst: Instance; items: 
   }, [items, query, show, kind])
 
   if (items.length === 0) {
-    return <div className="empty muted">В этой сборке пока ничего не установлено</div>
+    return (
+      <EmptyState small icon={<IconPackage size={26} />} title="Пока пусто">
+        Моды, ресурспаки и шейдеры для этой сборки — во вкладке «Каталог»
+      </EmptyState>
+    )
   }
   const off = items.filter((i) => !i.enabled).length
   return (
@@ -360,19 +369,23 @@ export function InstalledList({ inst, items, reload }: { inst: Instance; items: 
           </div>
         ))}
         {visible.length === 0 && (
-          <div className="empty muted">
-            Ничего не нашлось{' '}
-            <button
-              className="btn ghost sm"
-              onClick={() => {
-                setQuery('')
-                setShow('all')
-                setKind('all')
-              }}
-            >
-              Сбросить фильтры
-            </button>
-          </div>
+          <EmptyState
+            small
+            icon={<IconSearch size={26} />}
+            title="Ничего не нашлось"
+            action={
+              <button
+                className="btn ghost sm"
+                onClick={() => {
+                  setQuery('')
+                  setShow('all')
+                  setKind('all')
+                }}
+              >
+                Сбросить фильтры
+              </button>
+            }
+          />
         )}
       </div>
     </>
@@ -405,15 +418,11 @@ export function Content() {
 
   return (
     <div className="screen">
-      <div className="page-head">
-        <div>
-          <h1>Каталог</h1>
-          <p className="muted">
-            {isPack
-              ? 'Готовые модпаки ставятся в один клик'
-              : 'Подбираем совместимые версии и ставим зависимости автоматически'}
-          </p>
-        </div>
+      <PageHead
+        icon={<IconCompass size={20} />}
+        title="Каталог"
+        subtitle={isPack ? 'Готовые модпаки ставятся в один клик' : 'Подбираем совместимые версии и ставим зависимости автоматически'}
+      >
         {!isPack && inst && (
           <label className="instance-picker">
             <span className="muted small">Ставить в</span>
@@ -426,7 +435,7 @@ export function Content() {
             </select>
           </label>
         )}
-      </div>
+      </PageHead>
       <div className="tabs">
         {TYPES.map((t) => (
           <button key={t.id} className={type === t.id ? 'on' : ''} onClick={() => setType(t.id)} disabled={!inst && t.id !== 'modpack'}>

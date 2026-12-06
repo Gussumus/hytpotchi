@@ -5,6 +5,7 @@ import type { ActiveSale, CosmeticDef, Purchase, SkinProfile } from '../lib/type
 import { SkinViewer3D } from '../components/SkinViewer3D'
 import { Modal } from '../components/Modal'
 import { IconCheck, IconCrown, IconExternal, IconGift, IconReceipt, IconRefresh } from '../components/Icons'
+import { PageHead } from '../components/PageHead'
 
 /** Фильтры витрины: по месту на персонаже и «моё» */
 const FILTERS = [
@@ -288,12 +289,7 @@ export function Cosmetics() {
   if (!account || !isHytpotchi) {
     return (
       <div className="screen">
-        <div className="page-head">
-          <div>
-            <h1>Косметика</h1>
-            <p className="muted">Шапки, крылья, хвосты и другое — видно всем в игре</p>
-          </div>
-        </div>
+        <PageHead icon={<IconCrown size={20} />} title="Косметика" subtitle="Шапки, крылья, хвосты и другое — видно всем в игре" />
         <div className="info-box">
           {account?.kind === 'microsoft'
             ? 'Чтобы носить косметику, подключите Hytpotchi к лицензии.'
@@ -313,18 +309,15 @@ export function Cosmetics() {
 
   return (
     <div className="screen">
-      <div className="page-head">
-        <div>
-          <h1>Косметика</h1>
-          <p className="muted">
-            Видна игрокам Hytpotchi в сборках Fabric и Quilt на 1.16.5, 1.18.2, 1.19.2, 1.20.1, 1.21.1, 1.21.4 и 26.3,
-            а также Forge 1.20.1 — мод лаунчер ставит сам
-          </p>
-        </div>
+      <PageHead
+        icon={<IconCrown size={20} />}
+        title="Косметика"
+        subtitle="Видна игрокам Hytpotchi в сборках Fabric и Quilt на 1.16.5, 1.18.2, 1.19.2, 1.20.1, 1.21.1, 1.21.4 и 26.3, а также Forge 1.20.1 — мод лаунчер ставит сам"
+      >
         <button className="btn ghost" onClick={() => setHistoryOpen(true)}>
           <IconReceipt size={16} /> Мои покупки
         </button>
-      </div>
+      </PageHead>
       {historyOpen && <PurchaseHistory accountId={account.id} catalog={catalog} sales={sales} onClose={() => setHistoryOpen(false)} />}
 
       <div className="shop-layout">

@@ -15,6 +15,7 @@ import {
   IconUsers,
   IconX,
 } from '../components/Icons'
+import { PageHead } from '../components/PageHead'
 
 const STATUS_LABEL: Record<FriendStatus | 'offline', string> = {
   online: 'В сети',
@@ -487,13 +488,9 @@ export function Friends() {
 
 function Head({ right }: { right?: React.ReactNode }) {
   return (
-    <div className="page-head">
-      <div>
-        <h1>Друзья</h1>
-        <p className="muted">Кто в сети, во что играет, и как зайти друг к другу в мир</p>
-      </div>
+    <PageHead icon={<IconUsers size={20} />} title="Друзья" subtitle="Кто в сети, во что играет, и как зайти друг к другу в мир">
       {right}
-    </div>
+    </PageHead>
   )
 }
 

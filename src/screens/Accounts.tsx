@@ -4,6 +4,7 @@ import { api } from '../lib/ipc'
 import type { Account } from '../lib/types'
 import { Avatar } from '../components/Avatar'
 import { IconAlert, IconCheck, IconMicrosoft, IconTrash, IconUser } from '../components/Icons'
+import { PageHead } from '../components/PageHead'
 import { MicrosoftHytpotchi } from '../components/MicrosoftHytpotchi'
 import { Achievements } from '../components/Achievements'
 import { PromoCode, Referral } from '../components/Referral'
@@ -34,12 +35,11 @@ export function Accounts() {
 
   return (
     <div className="screen narrow">
-      <div className="page-head">
-        <div>
-          <h1>Аккаунты</h1>
-          <p className="muted">Пароли не сохраняются, токены шифруются и хранятся только на этом компьютере</p>
-        </div>
-      </div>
+      <PageHead
+        icon={<IconUser size={20} />}
+        title="Аккаунты"
+        subtitle="Пароли не сохраняются, токены шифруются и хранятся только на этом компьютере"
+      />
 
       <div className="account-list">
         {accounts.map((a) => (

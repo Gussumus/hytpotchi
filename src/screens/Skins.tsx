@@ -6,6 +6,7 @@ import { SkinPreview } from '../components/SkinPreview'
 import { SkinViewer3D } from '../components/SkinViewer3D'
 import { EMOTES, type EmoteId } from '../lib/emotes'
 import { IconCheck, IconCrown, IconPlus, IconShirt, IconUpload } from '../components/Icons'
+import { PageHead } from '../components/PageHead'
 import { ConfirmDelete } from '../components/ConfirmDelete'
 
 const POKES: EmoteId[] = ['wave', 'yes', 'clap', 'bow', 'cheer']
@@ -81,11 +82,7 @@ export function Skins() {
 
   return (
     <div className="screen">
-      <div className="page-head">
-        <div>
-          <h1>Скины</h1>
-          <p className="muted">Библиотека скинов, свои плащи и плащи Microsoft</p>
-        </div>
+      <PageHead icon={<IconShirt size={20} />} title="Скины" subtitle="Библиотека скинов, свои плащи и плащи Microsoft">
         <button
           className="btn primary"
           disabled={busy !== null}
@@ -96,7 +93,7 @@ export function Skins() {
         >
           <IconUpload size={16} /> Добавить скин
         </button>
-      </div>
+      </PageHead>
 
       <div className="skins-layout">
         <section className="skin-stage">
