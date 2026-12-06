@@ -1,4 +1,5 @@
 // Демо-бэкенд для предпросмотра интерфейса в обычном браузере (без Tauri).
+import { ALL_ACHIEVEMENTS } from './achievements'
 import type { Friend, FriendInvite, FriendPerson, FriendsState, FriendStatus } from './types'
 import type { Account, Instance, LaunchStage, LocalContent, SearchHit } from './types'
 import cosmeticsDemo from './cosmetics-demo.json'
@@ -574,17 +575,10 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'holiday_get':
       return r({ holiday: demoHoliday() })
     case 'achievements_sync': {
-      // Демо: аккаунт, первый друг, первая покупка + присланные лаунчером
-      const base: Record<string, [string, string, string]> = {
-        welcome: ['👋', 'Добро пожаловать', 'Создал аккаунт Hytpotchi'],
-        first_friend: ['🤝', 'Первый друг', 'Добавил друга в Hytpotchi'],
-        first_purchase: ['🛍️', 'Первая покупка', 'Купил косметику'],
-        play_10h: ['⏱️', '10 часов в игре', 'Наиграл 10 часов через Hytpotchi'],
-        modder: ['🧩', 'Моддер', 'Играл в сборку с модами'],
-        builder: ['🧱', 'Сборщик', 'Создал 3 сборки'],
-      }
-      const ids = ['welcome', 'first_friend', 'first_purchase', ...((args.ids as string[]) ?? [])].filter((id) => base[id])
-      return r({ achievements: [...new Set(ids)].map((id) => ({ id, icon: base[id][0], name: base[id][1], desc: base[id][2], at: Date.now() - 86_400_000 })), total: 11 })
+      // Демо: серверные — аккаунт, друг, покупка, подарок, оценка; остальное присылает лаунчер
+      const ids = new Set(['welcome', 'first_friend', 'first_purchase', 'gifted', ...(demoRate.vote ? ['critic'] : []), ...((args.ids as string[]) ?? [])])
+      const list = ALL_ACHIEVEMENTS.filter((a) => ids.has(a.id)).map((a) => ({ ...a, at: Date.now() - 86_400_000 }))
+      return r({ achievements: list, total: ALL_ACHIEVEMENTS.length })
     }
     case 'referral_call': {
       await sleep(250)

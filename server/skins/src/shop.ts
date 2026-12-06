@@ -344,10 +344,14 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
 /** Оплаченный подарок: получателю; у него уже есть — дарителю; есть у обоих — сообщить владельцу */
 async function settleGift(env: ShopEnv, id: string, record: Payment, items: string[], notify?: Notify) {
   const to = record.to!
+  // Значок «Щедрая душа» (achievements.ts)
+  await env.SKINS.put(`gave:${record.nick.toLowerCase()}`, '1')
   const theirs = await owned(env, to)
   if (items.some((i) => !theirs.includes(i))) {
     await grant(env, to, items)
     record.gift = 'to'
+    // Значок «Сюрприз!» (achievements.ts)
+    await env.SKINS.put(`gotgift:${to}`, '1')
     // В истории покупок получателя — «подарок от …»
     const pays = await paymentsOf(env, to)
     if (!pays.includes(id)) await env.SKINS.put(`pays:${to}`, JSON.stringify([id, ...pays].slice(0, 50)))

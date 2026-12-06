@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { api, events, showWindow } from './lib/ipc'
+import { onGameExited, onGameLaunched } from './lib/achievements'
 import type {
   Account,
   CrashHint,
@@ -444,6 +445,7 @@ export const useStore = create<State>((set, get) => ({
       })
     })
     events.exit((e) => {
+      onGameExited(e.playedSecs)
       set((s) => ({
         instances: s.instances.map((i) =>
           i.id === e.instanceId ? { ...i, running: false, playtimeSecs: i.playtimeSecs + e.playedSecs } : i,
@@ -579,6 +581,7 @@ export const useStore = create<State>((set, get) => ({
     }))
     try {
       await api.instanceLaunch(id, server)
+      onGameLaunched()
       if (get().prefs.hideOnLaunch) showWindow(false)
       await get().refreshInstances()
       // «Пригласи друга»: первый запуск игры — награда за приглашение

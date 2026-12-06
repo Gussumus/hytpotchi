@@ -820,6 +820,21 @@ export class Hub {
         return await this.ratings.summary()
       case 'player':
         return await this.playerInfo(cleanNick(body.nick))
+      case 'player/achievements': {
+        // Факты для значков (achievements.ts): без лишнего — достижения смотрит кто угодно
+        const user = await this.userByNick(cleanNick(body.nick))
+        if (!user) return { registered: false }
+        const refs = (await this.storage.get<{ done?: number }[]>(`refs:${user.id}`)) ?? []
+        return {
+          registered: true,
+          created: user.created,
+          friends: (await this.list<string>(`f:${user.id}`)).length,
+          microsoft: !!user.ms,
+          invited: refs.filter((r) => r.done).length,
+          rated: !!(await this.storage.get(`rate:any:${user.id}`)),
+          promo: !!user.promoBy,
+        }
+      }
       case 'player/link-microsoft':
         return await this.adminLinkMicrosoft(cleanNick(body.nick), body.proof)
       case 'player/rename':

@@ -319,6 +319,13 @@ assert.equal(r.body.versions[0].comments.length, 1)
 assert.equal(r.body.versions[0].comments[0].text, 'починили')
 assert.equal(r.body.versions[0].comments[0].user, undefined, 'id аккаунта наружу не отдаём')
 assert.equal((await admin('ratings', {}, smm)).status, 403, 'итоги — только команде со статистикой')
+// Значки: «Критик» за оценку, «Зритель» за код блогера
+{
+  const achOf = async (nick) => (await call(`/api/achievements/${nick}`)).body.achievements.map((x) => x.id)
+  assert.ok((await achOf('Viewer')).includes('critic'))
+  assert.ok((await achOf('Viewer')).includes('viewer'), 'Viewer вводил код блогера')
+  assert.ok(!(await achOf('Helper')).includes('critic'))
+}
 
 // ---------- Автопосты (ROADMAP 15) ----------
 {

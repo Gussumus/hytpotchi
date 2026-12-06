@@ -88,6 +88,8 @@ export class Ratings {
     tally.comments = tally.comments.slice(0, MAX_COMMENTS)
     await storage.put(`rate:t:${v}`, tally)
     await storage.put(key, { vote, text: note, at: now() } satisfies Mine)
+    // Значок «Критик» (achievements.ts)
+    await storage.put(`rate:any:${user.id}`, 1)
     const versions = (await storage.get<string[]>('rate:versions')) ?? []
     if (!versions.includes(v)) {
       versions.push(v)

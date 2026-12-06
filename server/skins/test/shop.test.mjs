@@ -313,6 +313,11 @@ assert.deepEqual((await (await call('GET', '/api/cosmetics/Steve')).json()).owne
   assert.deepEqual(await ownedBy('Friendo'), [g1.id])
   assert.deepEqual(await ownedBy('Giver'), [], 'дарителю — ничего')
   assert.equal((await gift({ item: g1.id, to: 'Friendo' })).status, 409, 'у получателя уже есть')
+  // Значки за подарок: «Щедрая душа» дарителю, «Сюрприз!» получателю
+  const achOf = async (nick) => (await (await call('GET', `/api/achievements/${nick}`)).json()).achievements.map((x) => x.id)
+  assert.ok((await achOf('Giver')).includes('generous'))
+  assert.ok(!(await achOf('Giver')).includes('gifted'))
+  assert.ok((await achOf('Friendo')).includes('gifted'))
 
   // Получатель узнаёт о подарке один раз
   assert.equal((await call('GET', '/api/shop/gifts')).status, 401)
