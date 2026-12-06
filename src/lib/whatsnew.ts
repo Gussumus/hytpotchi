@@ -8,6 +8,16 @@ declare const __APP_VERSION__: string
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0'
 
 export const WHATS_NEW: Record<string, { title?: string; items: string[] }> = {
+  '2.9.0': {
+    title: 'Код блогера, оценка обновления и починка настроек',
+    items: [
+      '📣 «Код блогера» в «Аккаунтах»: узнали о Hytpotchi у блогера — введите его код в первые 30 дней, так вы поддержите его.',
+      '👍 Обновление можно оценить прямо здесь, в окне «Что нового», и написать, что понравилось или что починить.',
+      '📜 «Что нового» теперь можно открыть в любой момент: «Настройки» → «что нового» рядом с номером версии — там все изменения по версиям.',
+      '🎨 «Скругление углов» в «Настройках» теперь меняет все углы, а свой фон можно поставить и на экран «Косметика».',
+      '🪟 «Скрывать лаунчер во время игры»: окно возвращается, когда закрыта последняя запущенная игра, а не первая.',
+    ],
+  },
   // В 2.7.0 окно не показалось (забыли текст) — рассказываем о ней здесь
   '2.8.0': {
     title: 'Пригласи друга, подарки, уведомления, ускорение и починка сборок',
@@ -95,6 +105,11 @@ export function pendingWhatsNew(existing: boolean): { version: string; sections:
   } catch {
     return null
   }
+}
+
+/** Все записи до текущей версии — для «Что нового» из «Настроек» */
+export function allWhatsNew(): { version: string; sections: { version: string; title?: string; items: string[] }[] } {
+  return { version: APP_VERSION, sections: notesBetween('0.0.0', APP_VERSION) }
 }
 
 export function markWhatsNewSeen() {

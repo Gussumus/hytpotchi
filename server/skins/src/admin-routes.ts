@@ -87,6 +87,7 @@ import { EMPTY_MONITOR, telegram, type MonitorEnv, type MonitorState } from './m
 import { botName, linkCode, linkOf, LINK_TTL, notifyTeam, setup as setupTelegram, unlink } from './tgadmin.ts'
 import { owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, type ShopEnv } from './shop.ts'
 import { publishPost } from './smm-publish.ts'
+import { autoShare } from './smm-auto.ts'
 import type { Channel, ChannelConfig, Post } from './smm.ts'
 
 interface DONamespace {
@@ -470,6 +471,7 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
 /** Действия админки, которые только смотрят, — в журнал не пишутся */
 const READ_OPS = new Set([
   'me',
+  'ratings',
   'support',
   'support/thread',
   'support/archive',
@@ -651,6 +653,9 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         return json({ owners: owners(env), admins: roles.admins, support: roles.support, modelers: roles.modelers, smm: roles.smm ?? [], promoters: roles.promoters ?? [] })
       }
 
+      case 'ratings':
+        return json(await hubAdmin(env, 'ratings', {}))
+
       case 'stats': {
         const r = await hubAdmin<{ players: unknown; days: { day: string; stats: DayStats }[] }>(env, 'stats')
         return json({ players: r.players, ...summarize(r.days) })
@@ -734,8 +739,18 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
       }
 
       case 'announce': {
-        const r = await hubAdmin<{ announcement: unknown }>(env, 'announce/set', { text: String(body.text ?? ''), by: role.nick })
-        return json(r)
+        const text = String(body.text ?? '').trim()
+        const r = await hubAdmin<{ announcement: unknown }>(env, 'announce/set', { text, by: role.nick })
+        // Автопост в каналы (ROADMAP 15); ошибка каналов объявлению не мешает
+        let shared = null
+        if (text && r.announcement) {
+          try {
+            shared = await autoShare(env, 'announce', null, `📢 ${text}`)
+          } catch (e) {
+            console.error('Автопост объявления', e)
+          }
+        }
+        return json({ ...r, shared: shared ? shared.status : null })
       }
 
       case 'sales':
@@ -856,6 +871,9 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
       }
       case 'smm/channels':
         return json(await hubAdmin(env, 'smm/channels'))
+      case 'smm/auto/set':
+        if (!role.owner) return json({ error: 'Автопосты настраивает только владелец' }, 403)
+        return json(await hubAdmin(env, 'smm/auto/set', { auto: body.auto }))
       case 'smm/channels/set':
         if (!role.owner) return json({ error: 'Каналы настраивает только владелец' }, 403)
         return json(await hubAdmin(env, 'smm/channels/set', { channels: body.channels }))

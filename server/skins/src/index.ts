@@ -11,6 +11,7 @@
  * Аккаунты и друзья — Durable Object FriendsHub (см. hub.ts):
  *   POST /api/account/*, POST /api/friends/*, POST /api/referral/* («Пригласи друга», referral.ts)
  *   POST /api/promo/me, /api/promo/enter {code} — код блогера (smm.ts, ROADMAP 31)
+ *   POST /api/rate/me {version}, /api/rate/vote {version, vote, text} — оценка обновления (rate.ts, ROADMAP 30)
  * Плащ (тот же владелец ника): PUT/DELETE /api/capes/{ник}   (PNG 64×32, 128×64, 256×128 или 512×256)
  * Косметика (мод Hytpotchi Cosmetics): GET /api/cosmetics/catalog, GET|PUT /api/cosmetics/{ник} (см. cosmetics.ts)
  * Магазин (см. shop.ts): POST /api/shop/buy (лаунчер), POST /api/shop/order (сайт, по нику), вебхук /api/shop/lava
@@ -50,6 +51,7 @@ import { achievements } from './achievements.ts'
 import { beatAllowed, cronCheck, onBeat, telegramDiag } from './monitor.ts'
 import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
+import { autoCron } from './smm-auto.ts'
 import {
   ShopError,
   clearNewGifts,
@@ -262,6 +264,12 @@ export default {
     } catch (e) {
       console.error('Перепроверка счетов', e)
     }
+    // Автопосты в каналы SMM: начавшиеся акции, новая версия лаунчера (ROADMAP 15)
+    try {
+      await autoCron(env)
+    } catch (e) {
+      console.error('Автопосты', e)
+    }
     const before = await monitorState(env)
     const after = await cronCheck(env, before)
     if (JSON.stringify(after) !== JSON.stringify(before)) await saveMonitorState(env, after)
@@ -329,7 +337,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     const adminRes = await handleAdmin(request, env, path)
     if (adminRes) return adminRes
 
-    if (path.startsWith('/api/friends/') || path.startsWith('/api/account/') || path.startsWith('/api/promo/')) {
+    if (path.startsWith('/api/friends/') || path.startsWith('/api/account/') || path.startsWith('/api/promo/') || path.startsWith('/api/rate/')) {
       if (!env.FRIENDS) return error('Аккаунты на этом сервере не включены — обновите его (wrangler deploy)', 501)
       const res = await hubOf(env).fetch(request)
       // Новый владелец ника — старый скин с этим ником (от прежних офлайн-игроков) убираем

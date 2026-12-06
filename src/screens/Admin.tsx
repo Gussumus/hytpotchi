@@ -9,6 +9,7 @@ import { ReferralAdmin } from '../components/ReferralAdmin'
 import { ServerAdmin } from '../components/ServerAdmin'
 import { JournalAdmin } from '../components/JournalAdmin'
 import { TelegramAdmin } from '../components/TelegramAdmin'
+import { RatingsAdmin } from '../components/RatingsAdmin'
 import { PromoAdmin, SmmAdmin } from '../components/SmmAdmin'
 // Конвертер моделей тяжёлый (glTF + упрощение сетки) — грузим, только когда открыли вкладку
 const ModelsAdmin = lazy(() => import('../components/ModelsAdmin').then((m) => ({ default: m.ModelsAdmin })))
@@ -138,7 +139,12 @@ export function Admin() {
             }}
           />
         )}
-        {tab === 'stats' && <StatsPanel accountId={account.id} />}
+        {tab === 'stats' && (
+          <>
+            <StatsPanel accountId={account.id} />
+            <RatingsAdmin accountId={account.id} />
+          </>
+        )}
         {tab === 'sales' && <SalesTab accountId={account.id} />}
         {tab === 'models' && (
           <Suspense fallback={<Loading />}>

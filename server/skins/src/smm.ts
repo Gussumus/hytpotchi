@@ -16,9 +16,26 @@
  *
  * Каналы (только владелец): smm:channels — {telegram: {chat}, discord: {webhook}, vk: {group, token}}.
  * Секреты наружу не отдаём — только «настроено» и хвост.
+ *
+ * Автопосты (ROADMAP 15): объявление из админки, новая версия лаунчера и старт акции сами уходят во все
+ * настроенные каналы — постом от AUTO_AUTHOR, сразу без одобрения (видно в списке постов, неудачный можно
+ * повторить). Что включено — smm:auto (владелец); каждое событие — один раз (smm:sent:<ключ>),
+ * последняя увиденная версия — smm:release (самую первую только запоминаем, чтобы не постить старую).
  */
 
 export const CHANNELS = ['telegram', 'discord', 'vk'] as const
+/** Автор автопостов: не ник (у ников нет «@»), уведомлений никому не уходит */
+export const AUTO_AUTHOR = '@auto'
+export const AUTO_KINDS = ['announce', 'release', 'sale'] as const
+export type AutoKind = (typeof AUTO_KINDS)[number]
+export interface AutoConfig {
+  announce: boolean
+  release: boolean
+  sale: boolean
+  /** Ссылка в постах о новой версии (сайт); пусто — страница выпуска на GitHub */
+  link: string
+}
+export const DEFAULT_AUTO: AutoConfig = { announce: true, release: true, sale: true, link: '' }
 export type Channel = (typeof CHANNELS)[number]
 
 export const MAX_POSTS = 200
@@ -295,6 +312,50 @@ export class Smm {
     await this.savePost(p)
     if (allOk) await this.notifyNick(p.author, 'Ваш пост опубликован')
     return p
+  }
+
+  // ---------- Автопосты ----------
+
+  async auto(): Promise<AutoConfig> {
+    return { ...DEFAULT_AUTO, ...(await this.d.storage.get<Partial<AutoConfig>>('smm:auto')) }
+  }
+
+  async setAuto(raw: unknown): Promise<AutoConfig> {
+    const r = (raw ?? {}) as Record<string, unknown>
+    const a = await this.auto()
+    for (const k of AUTO_KINDS) if (typeof r[k] === 'boolean') a[k] = r[k] as boolean
+    if (r.link !== undefined) a.link = cleanLink(r.link)
+    await this.d.storage.put('smm:auto', a)
+    return a
+  }
+
+  /**
+   * Автопост: пост от AUTO_AUTHOR сразу в публикацию, во все настроенные каналы.
+   * key — событие один раз (повтор → null); null также если этот вид выключен или каналов нет.
+   */
+  async autoPost(kind: AutoKind, key: string | null, text: string, link: string): Promise<{ post: Post; pending: Channel[]; config: ChannelConfig } | null> {
+    const auto = await this.auto()
+    if (!AUTO_KINDS.includes(kind) || !auto[kind]) return null
+    const config = await this.channels()
+    const channels = CHANNELS.filter((c) => config[c])
+    if (!channels.length) return null
+    if (key) {
+      const k = `smm:sent:${key.slice(0, 100)}`
+      if (await this.d.storage.get(k)) return null
+      await this.d.storage.put(k, this.d.now())
+    }
+    const p = await this.save({ text: text.slice(0, MAX_TEXT), link, channels }, { nick: AUTO_AUTHOR, staff: true })
+    await this.submit(p.id, { nick: AUTO_AUTHOR, staff: true })
+    return { ...(await this.lock(p.id)), config }
+  }
+
+  /** Новая версия лаунчера: true — видим впервые. Самую первую только запоминаем */
+  async newRelease(version: string): Promise<boolean> {
+    if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version)) return false
+    const last = await this.d.storage.get<string>('smm:release')
+    if (last === version) return false
+    await this.d.storage.put('smm:release', version)
+    return last !== undefined
   }
 
   // ---------- Каналы ----------

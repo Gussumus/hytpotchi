@@ -1254,3 +1254,107 @@
   letter-spacing: 2px;
   font-family: ui-monospace, Consolas, monospace;
 }
+
+/* «Статистика» → «Оценки обновлений» (ROADMAP 30) */
+.rating-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rating-version {
+  border: 1px solid var(--border);
+  border-radius: calc(12px * var(--round));
+}
+.rating-head {
+  display: grid;
+  grid-template-columns: 70px 1fr auto 70px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rating-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(229, 72, 77, 0.55);
+  overflow: hidden;
+}
+.rating-bar span {
+  display: block;
+  height: 100%;
+  background: var(--mint);
+}
+.rating-nums {
+  font-variant-numeric: tabular-nums;
+}
+.rating-comments {
+  margin: 0;
+  padding: 0 14px 12px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rating-comments li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+/* «Статистика» → «Оценки обновлений» (ROADMAP 30) */
+.rating-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rating-version {
+  border: 1px solid var(--border);
+  border-radius: calc(12px * var(--round));
+}
+.rating-head {
+  display: grid;
+  grid-template-columns: 70px 1fr auto 70px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rating-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(229, 72, 77, 0.55);
+  overflow: hidden;
+}
+.rating-bar span {
+  display: block;
+  height: 100%;
+  background: var(--mint);
+}
+.rating-nums {
+  font-variant-numeric: tabular-nums;
+}
+.rating-comments {
+  margin: 0;
+  padding: 0 14px 12px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rating-comments li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}

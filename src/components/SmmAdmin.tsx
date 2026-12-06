@@ -216,8 +216,8 @@ function PostsPanel({ accountId, staff }: { accountId: string; staff: boolean })
           {[...review, ...rest].map((p) => (
             <div key={p.id} className={`smm-post ${p.status}`}>
               <div className="smm-post-head">
-                <Avatar nick={p.author} />
-                <strong>{p.author}</strong>
+                <Avatar nick={p.author === AUTO_AUTHOR ? 'Hytpotchi' : p.author} />
+                <strong>{p.author === AUTO_AUTHOR ? 'Hytpotchi · автопост' : p.author}</strong>
                 <span className={`tag ${STATUS[p.status].strong ? 'strong' : ''}`}>{STATUS[p.status].label}</span>
                 <span className="muted small">{date(p.publishedAt ?? p.updated)}</span>
               </div>
@@ -312,11 +312,44 @@ function PostsPanel({ accountId, staff }: { accountId: string; staff: boolean })
 
 // ---------- Каналы ----------
 
+/** Автор автопостов на сервере (smm.ts) */
+const AUTO_AUTHOR = '@auto'
+
+interface Auto {
+  announce: boolean
+  release: boolean
+  sale: boolean
+  link: string
+}
+
+const AUTO_KINDS: [keyof Omit<Auto, 'link'>, string, string][] = [
+  ['announce', 'Объявления', 'Объявление из «Админ» → «Объявление» сразу уходит в каналы'],
+  ['release', 'Новые версии лаунчера', 'Пост, когда выходит новая версия (сервер проверяет раз в 5 минут)'],
+  ['sale', 'Старт акций', 'Пост в первый день акции: название, скидка и до какого числа'],
+]
+
 function ChannelsPanel({ accountId, owner }: { accountId: string; owner: boolean }) {
   const toast = useStore((s) => s.toast)
-  const { data, setData, error, load } = useCall<{ channels: Channels }>(accountId, 'smm/channels')
+  const { data, setData, error, load } = useCall<{ channels: Channels; auto?: Auto }>(accountId, 'smm/channels')
   const [form, setForm] = useState({ chat: '', webhook: '', group: '', token: '' })
   const [saving, setSaving] = useState(false)
+  const [link, setLink] = useState('')
+  useEffect(() => {
+    if (data?.auto) setLink(data.auto.link)
+  }, [data?.auto])
+
+  async function saveAuto(patch: Partial<Auto>, done: string) {
+    setSaving(true)
+    try {
+      const r = await api.adminCall<{ auto: Auto }>(accountId, 'smm/auto/set', { auto: patch })
+      setData((d) => (d ? { ...d, auto: r.auto } : d))
+      toast('success', done)
+    } catch (e) {
+      toast('error', (e as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
 
   useEffect(() => {
     if (data) setForm({ chat: data.channels.telegram?.chat ?? '', webhook: '', group: data.channels.vk?.group ?? '', token: '' })
@@ -325,7 +358,8 @@ function ChannelsPanel({ accountId, owner }: { accountId: string; owner: boolean
   async function save(channels: Record<string, unknown>, done: string) {
     setSaving(true)
     try {
-      setData(await api.adminCall(accountId, 'smm/channels/set', { channels }))
+      const r = await api.adminCall<{ channels: Channels }>(accountId, 'smm/channels/set', { channels })
+      setData((d) => ({ ...d, channels: r.channels }))
       toast('success', done)
     } catch (e) {
       toast('error', (e as Error).message)
@@ -413,6 +447,40 @@ function ChannelsPanel({ accountId, owner }: { accountId: string; owner: boolean
               </div>
             )}
           </div>
+          {data?.auto && (
+            <div className="smm-channel">
+              <strong>Автопосты</strong>
+              <p className="smm-note small">Сами уходят во все настроенные каналы, без одобрения. Видны в списке постов выше.</p>
+              {AUTO_KINDS.map(([k, name, hint]) => (
+                <div key={k} className="setting-row">
+                  <div>
+                    <h3>{name}</h3>
+                    <p className="muted small">{hint}</p>
+                  </div>
+                  <label className="switch">
+                    <input
+                      type="checkbox"
+                      checked={data.auto![k]}
+                      disabled={!owner || saving}
+                      onChange={(e) => void saveAuto({ [k]: e.target.checked }, e.target.checked ? `${name}: включено` : `${name}: выключено`)}
+                    />
+                    <span />
+                  </label>
+                </div>
+              ))}
+              {owner && (
+                <div className="smm-channel-form">
+                  <label className="field">
+                    <span>Ссылка в постах о новой версии и акциях</span>
+                    <input value={link} placeholder="https://… (пусто — страница выпуска на GitHub)" onChange={(e) => setLink(e.target.value.trim())} />
+                  </label>
+                  <button className="btn sm" disabled={saving || link === data.auto.link} onClick={() => void saveAuto({ link }, 'Ссылка сохранена')}>
+                    Сохранить
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>

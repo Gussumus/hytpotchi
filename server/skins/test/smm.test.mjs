@@ -302,5 +302,72 @@ acc[1].created -= 31 * 86_400_000
 hubStore.set(acc[0], acc[1])
 assert.equal((await call('/api/promo/enter', { code: 'STREAM2' }, oldUser)).status, 409)
 
+// ---------- Оценка обновления (ROADMAP 30) ----------
+assert.equal((await call('/api/rate/vote', { version: '2.9.0', vote: 'up' })).status, 401, 'только с аккаунтом')
+assert.equal((await call('/api/rate/vote', { version: 'x', vote: 'up' }, viewer)).status, 400)
+assert.equal((await call('/api/rate/vote', { version: '2.9.0', vote: 'meh' }, viewer)).status, 400)
+assert.deepEqual((await call('/api/rate/me', { version: '2.9.0' }, viewer)).body, { vote: null, text: '' })
+assert.deepEqual((await call('/api/rate/vote', { version: '2.9.0', vote: 'down', text: ' лагает ' }, viewer)).body, { vote: 'down', text: 'лагает' })
+await call('/api/rate/vote', { version: '2.9.0', vote: 'up' }, other)
+await call('/api/rate/vote', { version: '2.8.0', vote: 'up', text: 'класс' }, other)
+// Передумал — голос меняется, комментарий заменяется
+await call('/api/rate/vote', { version: '2.9.0', vote: 'up', text: 'починили' }, viewer)
+assert.deepEqual((await call('/api/rate/me', { version: '2.9.0' }, viewer)).body, { vote: 'up', text: 'починили' })
+r = await admin('ratings', {}, boss)
+assert.deepEqual(r.body.versions.map((v) => [v.version, v.up, v.down]), [['2.9.0', 2, 0], ['2.8.0', 1, 0]])
+assert.equal(r.body.versions[0].comments.length, 1)
+assert.equal(r.body.versions[0].comments[0].text, 'починили')
+assert.equal(r.body.versions[0].comments[0].user, undefined, 'id аккаунта наружу не отдаём')
+assert.equal((await admin('ratings', {}, smm)).status, 403, 'итоги — только команде со статистикой')
+
+// ---------- Автопосты (ROADMAP 15) ----------
+{
+  const { autoCron } = await import(new URL('../src/smm-auto.ts', import.meta.url).href)
+  const posts = async () => (await admin('smm/posts', {}, boss)).body.posts
+  // Объявление уходит в каналы сразу
+  let n = outbox.length
+  r = await admin('announce', { text: 'Сегодня турнир в 18:00' }, boss)
+  assert.equal(r.status, 200)
+  assert.equal(r.body.shared, 'published')
+  assert.ok(outbox.length > n && outbox.at(-1).body.includes('Сегодня турнир'))
+  let p = (await posts())[0]
+  assert.equal(p.author, '@auto')
+  assert.equal(p.status, 'published')
+  // Пустое объявление (снять) — никуда не уходит
+  n = outbox.length
+  await admin('announce', { text: '' }, boss)
+  assert.equal(outbox.length, n)
+
+  // Выключили объявления — не уходят; настройку меняет только владелец
+  assert.equal((await admin('smm/auto/set', { auto: { announce: false } }, helper)).status, 403)
+  assert.equal((await admin('smm/auto/set', { auto: { announce: false, link: 'https://hytpotchi.test' } }, boss)).body.auto.announce, false)
+  n = outbox.length
+  await admin('announce', { text: 'Тихое объявление' }, boss)
+  assert.equal(outbox.length, n)
+
+  // Крон: акция — один раз; новая версия — первую только запоминаем, следующую постим один раз
+  let latest = '2.8.0'
+  const sent = []
+  const fake = async (url, init = {}) => {
+    if (url.includes('latest.json')) return Response.json({ version: latest })
+    sent.push(String(init.body ?? ''))
+    if (url.includes('api.telegram.org')) return Response.json({ ok: true, result: { message_id: 1 } })
+    return Response.json({ id: '1' })
+  }
+  const newYear = Date.UTC(2026, 11, 21, 12)
+  await autoCron(env, fake, newYear)
+  assert.ok(sent.some((b) => b.includes('Акция «Новый год»') && b.includes('10 января')), 'акция ушла')
+  assert.ok(!sent.some((b) => b.includes('Вышла')), 'первую увиденную версию не постим')
+  const count = sent.length
+  await autoCron(env, fake, newYear + 300_000)
+  assert.equal(sent.length, count, 'повторно — ничего')
+  latest = '2.9.0'
+  await autoCron(env, fake, newYear + 600_000)
+  assert.ok(sent.some((b) => b.includes('Вышла Hytpotchi 2.9.0') && b.includes('hytpotchi.test')))
+  const after = sent.length
+  await autoCron(env, fake, newYear + 900_000)
+  assert.equal(sent.length, after)
+}
+
 globalThis.fetch = realFetch
 console.log('smm: все проверки пройдены')

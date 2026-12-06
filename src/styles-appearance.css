@@ -373,3 +373,49 @@
   margin: 0 0 8px;
   font-size: 15px;
 }
+
+/* «Что нового»: оценка обновления (ROADMAP 30) */
+.whatsnew-rate {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(var(--mint-rgb), 0.25);
+  background: rgba(var(--mint-rgb), 0.06);
+}
+.whatsnew-rate-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-weight: 600;
+}
+.whatsnew-rate-votes {
+  display: flex;
+  gap: 8px;
+}
+.whatsnew-rate-comment {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.whatsnew-rate-comment textarea {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  font: inherit;
+}
+.page-head .link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mint);
+  font: inherit;
+  cursor: pointer;
+}
+.page-head .link-btn:hover {
+  text-decoration: underline;
+}

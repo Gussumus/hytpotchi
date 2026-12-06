@@ -43,6 +43,7 @@ import { verifyNameProof, verifyProof } from './mojangproof.ts'
 import { Inbox, type NoticeKind } from './inbox.ts'
 import { Referrals, RefError } from './referral.ts'
 import { Smm, SmmError } from './smm.ts'
+import { Ratings, RateError } from './rate.ts'
 
 /** Сколько прошлых обращений показывать игроку */
 const MAX_HISTORY = 20
@@ -391,6 +392,7 @@ export class Hub {
   referrals: Referrals
   /** SMM-посты и блогеры (ROADMAP 31) */
   smm: Smm
+  ratings: Ratings
 
   constructor(
     storage: StorageLike,
@@ -434,6 +436,7 @@ export class Hub {
       banned: (u) => banActive((u as User).ban, this.now()),
       notify: (id, text, from) => this.inbox.add(id, 'smm', text, from),
     })
+    this.ratings = new Ratings({ storage, now })
   }
 
   /** Игроки для статистики: всего, новые за неделю, были за сутки, в сети сейчас */
@@ -766,7 +769,13 @@ export class Hub {
       case 'smm/published':
         return { post: await this.smm.published(String(body.id ?? ''), (body.results ?? {}) as Record<string, never>, String(body.by ?? '')) }
       case 'smm/channels':
-        return { channels: await this.smm.channelsView() }
+        return { channels: await this.smm.channelsView(), auto: await this.smm.auto() }
+      case 'smm/auto/set':
+        return { auto: await this.smm.setAuto(body.auto) }
+      case 'smm/auto/post':
+        return { job: await this.smm.autoPost(body.kind as never, typeof body.key === 'string' ? body.key : null, String(body.text ?? ''), String(body.link ?? '')) }
+      case 'smm/release':
+        return { fresh: await this.smm.newRelease(String(body.version ?? '')) }
       case 'smm/channels/set':
         return { channels: await this.smm.setChannels(body.channels) }
       case 'smm/bloggers': {
@@ -807,6 +816,8 @@ export class Hub {
       }
       case 'stats':
         return { players: await this.playerStats(), days: await this.admin.days(30) }
+      case 'ratings':
+        return await this.ratings.summary()
       case 'player':
         return await this.playerInfo(cleanNick(body.nick))
       case 'player/link-microsoft':
@@ -1580,11 +1591,15 @@ export class Hub {
           return json(await this.smm.promoView(me))
         case '/api/promo/enter':
           return json(await this.smm.enter(me, body.code))
+        case '/api/rate/me':
+          return json(await this.ratings.mine(me.id, body.version))
+        case '/api/rate/vote':
+          return json(await this.ratings.vote(me, body.version, body.vote, body.text))
         default:
           throw new HttpError(404, 'Нет такого действия')
       }
     } catch (e) {
-      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError) return json({ error: e.message }, e.status)
+      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError) return json({ error: e.message }, e.status)
       return json({ error: 'Внутренняя ошибка сервера' }, 500)
     }
   }

@@ -130,6 +130,8 @@ interface State {
   /** Вышла новая версия лаунчера: плашка сверху. installing — уже скачиваем */
   update: { version: string; installing?: boolean } | null
   dismissUpdate: () => void
+  /** Открыть «Что нового» вручную (из «Настроек») — все версии, а не только пропущенные */
+  whatsNew: boolean
   checkAdmin: () => Promise<void>
   loadAnnouncement: () => Promise<void>
   markCrashSent: (instanceId: string, reportId: string) => void
@@ -225,6 +227,7 @@ export const useStore = create<State>((set, get) => ({
   crashes: {},
   update: null,
   dismissUpdate: () => set({ update: null }),
+  whatsNew: false,
 
   checkAdmin: async () => {
     const acc = get().accounts.find((a) => a.active)

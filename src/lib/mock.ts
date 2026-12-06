@@ -598,6 +598,12 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       if (args.action === 'promo/me' || args.action === 'promo/enter') {
         return r({ canEnter: !demoPromoBy, enterUntil: Date.now() + 20 * 86_400_000, blogger: demoPromoBy })
       }
+      // Оценка обновления (ROADMAP 30)
+      if (args.action === 'rate/vote') {
+        if (body.vote !== 'up' && body.vote !== 'down') throw new Error('Выберите 👍 или 👎')
+        demoRate = { vote: body.vote, text: String(body.text ?? '').trim() }
+      }
+      if (args.action === 'rate/me' || args.action === 'rate/vote') return r(demoRate)
       if (args.action === 'device') return r({ pending: !!demoRefInviter, rewarded: false, blocked: false })
       if (args.action === 'enter') {
         const code = String(body.code ?? '').toUpperCase().replace(/[\s-]/g, '')
@@ -927,6 +933,8 @@ let demoPosts: DemoPost[] = [
   { id: 'p2', author: 'smmqueen', text: 'Новое видео: как поставить шейдеры в Hytpotchi за минуту! 🎮', link: 'https://youtu.be/dQw4w9WgXcQ', channels: ['telegram', 'discord', 'vk'], status: 'review', created: Date.now() - 3600_000, updated: Date.now() - 3600_000 },
   { id: 'p1', author: 'smmqueen', text: 'Hytpotchi 2.8.0 вышел: подарки друзьям, уведомления и режимы «Ускорить».', link: '', channels: ['telegram', 'discord'], status: 'published', created: Date.now() - 2 * 86_400_000, updated: Date.now() - 2 * 86_400_000, publishedAt: Date.now() - 2 * 86_400_000, results: { telegram: { ok: true, url: 'https://t.me/hytpotchi/12' }, discord: { ok: true } } },
 ]
+let demoRate: { vote: string | null; text: string } = { vote: null, text: '' }
+let demoAuto = { announce: true, release: true, sale: true, link: '' }
 let demoChannels: { telegram: { chat: string } | null; discord: { webhook: string } | null; vk: { group: string; token: string } | null } = { telegram: { chat: '@hytpotchi' }, discord: { webhook: '…x9Qa' }, vk: null }
 const demoBlogger = {
   nick: 'Streamer', code: 'STREAMER', active: true, percent: 10, players: 37,
@@ -1286,7 +1294,17 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
         aliases: demoAliases.get(String(body.nick).toLowerCase()) ?? [],
         created: Date.now() - 30 * 86_400_000, lastSeen: Date.now() - 3600_000, online: false, friends: 3, owned: ['crown'], payments: [{ id: 'b73840e4-f765', item: 'crown', sum: 79, status: 'succeeded', created: new Date().toISOString() }] }
     case 'announce':
-      return { announcement: body.text ? { text: body.text, at: Date.now() } : null }
+      return { announcement: body.text ? { text: body.text, at: Date.now() } : null, shared: body.text && demoAuto.announce ? 'failed' : null }
+    case 'ratings':
+      return {
+        versions: [
+          { version: '2.9.0', up: 41, down: 6, comments: [
+            { nick: 'Alex', vote: 'up', text: 'Оценка прямо в окне — удобно', at: Date.now() - 3600_000 },
+            { nick: 'Masha', vote: 'down', text: 'Долго грузится каталог', at: Date.now() - 7200_000 },
+          ] },
+          { version: '2.8.0', up: 87, down: 9, comments: [{ nick: 'Steve', vote: 'up', text: 'Подарки — огонь', at: Date.now() - 5 * 86_400_000 }] },
+        ],
+      }
     case 'sales/save':
       demoCustomSales = [...demoCustomSales.filter((x) => x.id !== (body.sale as { id?: string }).id), { ...(body.sale as object), id: 'c' + Date.now().toString(36), by: 'Hytpotchi', active: true }]
       return demoSales()
@@ -1360,7 +1378,10 @@ function demoSmm(action: string, body: Record<string, unknown>): unknown {
       demoPosts = demoPosts.filter((p) => p.id !== body.id)
       return { ok: true }
     case 'smm/channels':
-      return { channels: demoChannels }
+      return { channels: demoChannels, auto: demoAuto }
+    case 'smm/auto/set':
+      demoAuto = { ...demoAuto, ...(body.auto as object) }
+      return { auto: demoAuto }
     case 'smm/channels/set': {
       const c = (body.channels ?? {}) as Record<string, Record<string, string> | null>
       if (c.telegram !== undefined) demoChannels.telegram = c.telegram ? { chat: c.telegram.chat } : null

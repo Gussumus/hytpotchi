@@ -83,7 +83,12 @@ export function Settings() {
       <div className="page-head">
         <div>
           <h1>Настройки</h1>
-          <p className="muted">Hytpotchi {features?.version ?? ''}</p>
+          <p className="muted">
+            Hytpotchi {features?.version ?? ''} ·{' '}
+            <button className="link-btn" onClick={() => useStore.setState({ whatsNew: true })}>
+              что нового
+            </button>
+          </p>
         </div>
       </div>
 
@@ -265,13 +270,16 @@ export function Settings() {
             ))}
           </div>
         )}
-        {features?.updater && (
-          <div className="row">
+        <div className="row">
+          <button className="btn ghost" onClick={() => useStore.setState({ whatsNew: true })}>
+            Что нового
+          </button>
+          {features?.updater && (
             <button className="btn ghost" disabled={checking} onClick={checkUpdates}>
               {checking ? <span className="spinner xs" /> : null} Проверить обновления
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </section>
 
       <section className="settings-block">
