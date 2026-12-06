@@ -98,9 +98,12 @@ function Hero({ inst }: { inst: InstanceT }) {
 function ModsTab({ inst }: { inst: InstanceT }) {
   const [items, setItems] = useState<LocalContent[] | null>(null)
   const setScreen = useStore((s) => s.setScreen)
+  // Растёт, когда в окно бросили мод — перечитываем список
+  const dropTick = useStore((s) => s.dropTick)
   const reload = useCallback(() => {
+    void dropTick
     api.localContent(inst.id).then(setItems).catch(() => setItems([]))
-  }, [inst.id])
+  }, [inst.id, dropTick])
   useEffect(() => reload(), [reload])
 
   return (

@@ -242,3 +242,57 @@ kbd {
 .empty-state.small > svg {
   padding: 11px;
 }
+
+/* ============ Перетаскивание файлов в окно ============ */
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(4, 6, 10, 0.6);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+  animation: fade-in 0.12s ease;
+}
+.drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: min(560px, 100%);
+  padding: 34px 28px;
+  border-radius: calc(20px * var(--round));
+  border: 2px dashed rgba(var(--mint-rgb), 0.6);
+  background: linear-gradient(rgba(var(--mint-rgb), 0.08), rgba(var(--mint-rgb), 0.08)), color-mix(in srgb, var(--bg) 92%, transparent);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+.drop-card > strong {
+  font-size: 18px;
+}
+.drop-kinds {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.drop-kinds span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: calc(10px * var(--round));
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 13.5px;
+}
+.drop-kinds span > svg {
+  flex: none;
+  color: var(--mint);
+}
+.drop-kinds span.off {
+  color: var(--muted);
+}
+.drop-kinds span.off > svg {
+  color: var(--muted);
+}

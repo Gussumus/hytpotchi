@@ -294,6 +294,18 @@ export interface SearchResult {
   total_hits: number
 }
 
+/** Файл, брошенный в окно лаунчера (commands/drop.rs) */
+export interface DroppedFile {
+  index: number
+  name: string
+  kind: 'mod' | 'modpack' | 'skin' | 'unknown'
+}
+
+export type DropResult =
+  | { kind: 'mod'; name: string; instance: string }
+  | { kind: 'modpack'; instance: Instance }
+  | { kind: 'skin'; id: string; name: string }
+
 export interface LocalContent {
   filename: string
   title: string

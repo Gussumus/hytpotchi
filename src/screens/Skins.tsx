@@ -32,9 +32,12 @@ export function Skins() {
   const backToIdle = useCallback(() => setEmote('idle'), [])
   const poke = useCallback(() => setEmote(POKES[Math.floor(Math.random() * POKES.length)]), [])
 
+  // Растёт, когда в окно бросили скин — перечитываем библиотеку
+  const dropTick = useStore((s) => s.dropTick)
   const loadLibrary = useCallback(() => {
+    void dropTick
     api.skinLibrary().then(setLibrary).catch(() => setLibrary([]))
-  }, [])
+  }, [dropTick])
 
   useEffect(() => {
     loadLibrary()

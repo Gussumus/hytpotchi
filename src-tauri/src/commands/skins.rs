@@ -669,7 +669,7 @@ fn save_meta(dir: &Path, items: &[LibrarySkin]) -> Result<()> {
     Ok(())
 }
 
-fn add_to_library(bytes: &[u8], name: &str, variant: &str) -> Result<LibrarySkin> {
+pub(crate) fn add_to_library(bytes: &[u8], name: &str, variant: &str) -> Result<LibrarySkin> {
     validate_skin(bytes)?;
     let dir = library_dir()?;
     let mut items = library_meta(&dir);

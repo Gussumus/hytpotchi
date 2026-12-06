@@ -132,6 +132,8 @@ interface State {
   logs: Record<string, LogLine[]>
   toasts: Toast[]
   pack: PackProgress | null
+  /** Растёт после установки брошенного файла — списки модов и скинов перечитываются */
+  dropTick: number
   prefs: Prefs
   appearance: Appearance
   backgrounds: CustomBackground[]
@@ -235,6 +237,7 @@ export const useStore = create<State>((set, get) => ({
   logs: {},
   toasts: [],
   pack: null,
+  dropTick: 0,
   prefs: loadPrefs(),
   appearance: loadAppearance(),
   backgrounds: [],

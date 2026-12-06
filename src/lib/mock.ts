@@ -17,6 +17,17 @@ function emit(event: string, payload: unknown) {
   listeners.get(event)?.forEach((h) => h(payload))
 }
 
+/** Демо: файлы, брошенные в окно браузера, — как событие бэкенда files-dropped */
+let droppedNames: string[] = []
+export function mockDrop(names: string[]) {
+  droppedNames = names.slice(0, 20)
+  const kindOf = (n: string) => {
+    const ext = n.toLowerCase().split('.').pop()
+    return ext === 'jar' ? 'mod' : ext === 'mrpack' ? 'modpack' : ext === 'png' ? 'skin' : 'unknown'
+  }
+  emit('files-dropped', droppedNames.map((name, index) => ({ index, name, kind: kindOf(name) })))
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 const now = Date.now()
@@ -516,6 +527,20 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       ])
     }
     case 'modpack_install':
+    case 'drop_import': {
+      const name = droppedNames[args.index as number]
+      if (!name) throw new Error('Файл уже недоступен — перетащите его ещё раз')
+      await sleep(400)
+      if (name.endsWith('.jar')) {
+        const inst = instances.find((i) => i.id === args.instanceId)
+        if (!inst) throw new Error('Сначала выберите сборку, в которую ставить мод')
+        if (!inst.loader) throw new Error(`«${inst.name}» — ванильная сборка, моды в неё не ставятся`)
+        return r({ kind: 'mod', name, instance: inst.name })
+      }
+      if (name.endsWith('.mrpack')) return r({ kind: 'modpack', instance: await mockCall('mrpack_import', args) })
+      if (name.endsWith('.png')) return r({ kind: 'skin', id: 'drop', name: name.replace(/\.png$/i, '') })
+      throw new Error('Такие файлы лаунчер не принимает — только .jar, .mrpack и .png')
+    }
     case 'mrpack_import': {
       for (const [label, total] of [['Скачиваем модпак', 1], ['Скачиваем моды', 40], ['Распаковываем настройки', 1]] as const) {
         for (let i = 1; i <= Math.min(total, 10); i++) {

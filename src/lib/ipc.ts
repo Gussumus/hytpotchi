@@ -43,6 +43,7 @@ import type {
 } from './types'
 import { mockCall, mockListen } from './mock'
 import type { CustomBackground } from './appearance'
+import type { DropResult } from './types'
 import type { CosmeticDef, CosmeticMesh, CosmeticsState, FriendInvite, FriendsState, FriendStatus, GiftNotice, HytpotchiAuth, Notice, Purchase } from './types'
 
 /** Запущено внутри Tauri (а не в обычном браузере для предпросмотра) */
@@ -199,6 +200,9 @@ export const api = {
   skinProfile: (accountId: string) => call<SkinProfile>('skin_profile', { accountId }),
   skinLibrary: () => call<LibrarySkin[]>('skin_library'),
   skinLibraryAdd: (variant: string) => call<LibrarySkin | null>('skin_library_add', { variant }),
+  /** Установить файл из последнего броска в окно: мод — в сборку, модпак — новой сборкой, скин — в библиотеку */
+  dropImport: (index: number, opts: { instanceId?: string; variant?: string; accent?: string; memoryMb?: number }) =>
+    call<DropResult>('drop_import', { index, ...opts }),
   skinLibraryRemove: (id: string) => call<void>('skin_library_remove', { id }),
 
   // Друзья

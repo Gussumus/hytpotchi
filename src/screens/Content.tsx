@@ -408,9 +408,11 @@ export function Content() {
   }
   const [items, setItems] = useState<LocalContent[]>([])
 
+  const dropTick = useStore((s) => s.dropTick)
   const reload = useCallback(() => {
+    void dropTick
     if (inst) api.localContent(inst.id).then(setItems).catch(() => setItems([]))
-  }, [inst])
+  }, [inst, dropTick])
   useEffect(() => reload(), [reload])
 
   const installedIds = useMemo(() => new Set(items.map((i) => i.projectId).filter(Boolean) as string[]), [items])

@@ -168,6 +168,7 @@ pub fn run() {
             commands::skins::skin_profile,
             commands::skins::skin_library,
             commands::skins::skin_library_add,
+            commands::drop::drop_import,
             commands::skins::skin_library_remove,
             commands::skins::skin_apply,
             commands::skins::skin_reset,
@@ -250,6 +251,7 @@ pub fn run() {
             app.manage(engine::accounts::AccountStore::load(&root)?);
             app.manage(engine::game::GameWatcher::new());
             app.manage(engine::core::http::HttpClient::new()?);
+            app.manage(commands::drop::DroppedFiles::default());
 
             // Друзья: фоновая синхронизация статусов и приглашений
             let friends = engine::friends::FriendsService::new();
@@ -270,9 +272,16 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             // Закрытие окна сворачивает лаунчер в трей (выход — через меню трея)
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let _ = window.hide();
-                api.prevent_close();
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    let _ = window.hide();
+                    api.prevent_close();
+                }
+                // Файлы перетащили в окно: мод, модпак или скин (commands/drop.rs)
+                tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                    commands::drop::on_drop(window.app_handle(), paths);
+                }
+                _ => {}
             }
         })
         .run(tauri::generate_context!())

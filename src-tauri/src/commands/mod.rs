@@ -15,3 +15,4 @@ pub mod server;
 pub mod telemetry;
 pub mod update;
 pub mod appearance;
+pub mod drop;
