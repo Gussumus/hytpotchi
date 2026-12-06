@@ -2,7 +2,8 @@ import { activeAccount, useStore, type Screen } from '../store'
 import { loaderName } from '../lib/format'
 import { Avatar } from './Avatar'
 import { InstanceArt } from './InstanceArt'
-import { IconCompass, IconCrown, IconHome, IconPlus, IconSettings, IconShield, IconShirt, IconUser, IconUsers } from './Icons'
+import { IconCompass, IconCrown, IconHome, IconPlus, IconSearch, IconSettings, IconShield, IconShirt, IconUser, IconUsers } from './Icons'
+import { openQuickSearch } from './QuickSearch'
 import type { Instance } from '../lib/types'
 
 const NAV: { id: Screen; label: string; icon: typeof IconHome }[] = [
@@ -33,9 +34,19 @@ export function Sidebar() {
 
   return (
     <aside className="sidebar">
+      <button className="side-search" onClick={openQuickSearch} title="Быстрый поиск">
+        <IconSearch size={15} />
+        <span>Поиск</span>
+        <kbd>Ctrl K</kbd>
+      </button>
       <nav className="nav">
-        {NAV.filter((n) => n.id !== 'admin' || isAdmin).map(({ id, label, icon: Icon }) => (
-          <button key={id} className={`nav-item ${screen === id ? 'on' : ''}`} onClick={() => setScreen(id)}>
+        {NAV.filter((n) => n.id !== 'admin' || isAdmin).map(({ id, label, icon: Icon }, i) => (
+          <button
+            key={id}
+            className={`nav-item ${screen === id ? 'on' : ''}`}
+            onClick={() => setScreen(id)}
+            title={`${label} · Ctrl+${i + 1}`}
+          >
             <Icon size={18} />
             <span>{label}</span>
             {id === 'friends' && friendsBadge > 0 && <span className="nav-badge">{friendsBadge}</span>}

@@ -174,8 +174,6 @@ export function Home() {
 
   return (
     <div className="screen">
-      <Announcement />
-      <HolidayBanner />
       <div className="page-head">
         <div>
           <h1>
@@ -195,6 +193,11 @@ export function Home() {
             <IconPlus size={16} /> Новая сборка
           </button>
         </div>
+      </div>
+
+      <div className="home-notes">
+        <Announcement />
+        <HolidayBanner />
       </div>
 
       {recent ? <Continue inst={recent} /> : <Welcome />}

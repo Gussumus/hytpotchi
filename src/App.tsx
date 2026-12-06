@@ -21,6 +21,7 @@ import { Support } from './components/Support'
 import { UpdateBar } from './components/UpdateBar'
 import { WhatsNew } from './components/WhatsNew'
 import { GiftNotices } from './components/GiftNotices'
+import { QuickSearch } from './components/QuickSearch'
 
 export default function App() {
   const screen = useStore((s) => s.screen)
@@ -56,6 +57,7 @@ export default function App() {
       <PackProgress />
       <WhatsNew />
       <GiftNotices />
+      <QuickSearch />
       <Toasts />
       <Support />
     </div>
