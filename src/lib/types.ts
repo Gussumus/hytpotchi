@@ -517,7 +517,7 @@ export interface Purchase {
   item: string
   items: string[]
   sum: number
-  status: 'pending' | 'succeeded' | 'canceled'
+  status: 'pending' | 'succeeded' | 'canceled' | 'refunding' | 'refunded'
   created: string
   to?: string
   from?: string

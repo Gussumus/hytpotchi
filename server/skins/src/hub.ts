@@ -762,6 +762,10 @@ export class Hub {
         // Блогеру — процент, если покупатель пришёл по его коду (ROADMAP 31)
         if (typeof body.nick === 'string' && typeof body.orderId === 'string') await this.smm.sale(body.nick, Number(body.sum) || 0, body.orderId)
         return { ok: true }
+      // Возврат денег (shop.ts, ROADMAP 5): снять начисление блогеру
+      case 'refund':
+        if (typeof body.orderId === 'string') await this.smm.refund(body.orderId)
+        return { ok: true }
       // SMM (ROADMAP 31): права проверяет воркер (admin-routes.ts), здесь — только данные
       case 'smm/posts':
         return { posts: await this.smm.posts() }

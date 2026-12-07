@@ -87,7 +87,7 @@ import { activeHoliday, cleanHolidayConfig, EMPTY_HOLIDAY, type HolidayConfig } 
 import { downloadToken, listSnapshots, runBackup, type BackupEnv } from './backup.ts'
 import { EMPTY_MONITOR, telegram, type MonitorEnv, type MonitorState } from './monitor.ts'
 import { botName, linkCode, linkOf, LINK_TTL, notifyTeam, setup as setupTelegram, unlink } from './tgadmin.ts'
-import { owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, type ShopEnv } from './shop.ts'
+import { cancelRefund, finishRefund, owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, startRefund, type ShopEnv } from './shop.ts'
 import { publishPost } from './smm-publish.ts'
 import { autoShare } from './smm-auto.ts'
 import { BadgeError, badgesOf, setManual } from './badges.ts'
@@ -197,9 +197,11 @@ export async function notifyOwner(env: AdminEnv, text: string) {
 export function shopNotify(env: AdminEnv) {
   return async (text: string) => {
     await notifyOwner(env, text)
+    // ↩️ — возврат завершён (finishRefund), остальное — спорный подарок, деньги надо вернуть
+    const refund = text.startsWith('↩️')
     await addJournal(env, {
-      at: Date.now(), by: 'сервер', role: 'server', op: 'shop/gift', target: null, details: text, before: null,
-      ok: false, error: 'Нужно вернуть деньги в LAVA', source: 'server',
+      at: Date.now(), by: 'сервер', role: 'server', op: refund ? 'shop/refund' : 'shop/gift', target: null, details: text, before: null,
+      ok: refund, error: refund ? null : 'Нужно вернуть деньги в LAVA', source: 'server',
     })
   }
 }
@@ -751,6 +753,29 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         const info = await hubAdmin<{ nick: string }>(env, 'player/unban', { nick })
         await env.SKINS.delete(`ban:${info.nick.toLowerCase()}`)
         return json(info)
+      }
+
+      // Возврат денег (ROADMAP 5): начать → вернуть в кабинете LAVA → предмет заберётся сам
+      // (или «Деньги вернул»). Деньги сотрудника возвращает только владелец.
+      case 'payment/refund':
+      case 'payment/refund/done':
+      case 'payment/refund/cancel': {
+        const id = typeof body.id === 'string' ? body.id : ''
+        const record = await paymentRecord(env, id)
+        if (!record) return json({ error: 'Счёт не найден' }, 404)
+        if (!role.owner && (await roleOfNick(env, record.nick))) return json({ error: 'Деньги сотрудника возвращает только владелец' }, 403)
+        try {
+          if (op === 'payment/refund') {
+            const r = await startRefund(env, id, role.nick, body.reason)
+            if (!role.owner) await notifyOwner(env, `↩️ ${role.nick} начал(а) возврат: счёт ${id}, ${r.sum} ₽, ${r.fromName ?? r.nick}. Причина: ${r.refund?.reason}`)
+            return json({ payment: { id, ...r } })
+          }
+          if (op === 'payment/refund/cancel') return json({ payment: { id, ...(await cancelRefund(env, id)) } })
+          return json({ payment: { id, ...(await finishRefund(env, id, 'manual', role.nick, shopNotify(env))) } })
+        } catch (e) {
+          if (e instanceof ShopError) return json({ error: e.message }, e.status)
+          throw e
+        }
       }
 
       case 'payment/recheck': {

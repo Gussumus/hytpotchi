@@ -1247,6 +1247,14 @@
   color: #ff9a9a;
 }
 
+/* Возврат денег по счёту (ROADMAP 5): блок — отдельной строкой под счётом */
+.admin-pay {
+  flex-wrap: wrap;
+}
+.admin-pay > .admin-refund {
+  flex: 1 0 100%;
+}
+
 /* Прошлые обращения игрока (ROADMAP 37) */
 .support-history {
   list-style: none;

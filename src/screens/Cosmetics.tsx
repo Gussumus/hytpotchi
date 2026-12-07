@@ -504,6 +504,8 @@ const STATUS: Record<Purchase['status'], [string, string]> = {
   succeeded: ['ok', 'Оплачено'],
   pending: ['wait', 'Ждёт оплаты'],
   canceled: ['off', 'Отменено'],
+  refunding: ['ok', 'Оплачено'],
+  refunded: ['off', 'Деньги возвращены'],
 }
 
 /** «Мои покупки» (ROADMAP 14): что, когда, за сколько, статус; подарки — кому и от кого */

@@ -353,5 +353,74 @@ assert.deepEqual((await (await call('GET', '/api/cosmetics/Steve')).json()).owne
   assert.ok(JSON.stringify(journal).includes(p3), 'спорный подарок — в журнале админов')
 }
 
+// Возврат денег (ROADMAP 5): начать → LAVA подтвердила (или админ сам) → предмет забран
+{
+  const { settleRefunds } = await import(new URL('../src/shop.ts', import.meta.url).href)
+  const buyer = await register('Refundee')
+  const boss = await register('RefundBoss')
+  const helper = await register('RefundHelper')
+  const benv = { ...env, ADMIN_NICKS: 'refundboss' }
+  const admin = (op, body, token = boss) => call('POST', `/api/admin/${op}`, { token, body, e: benv })
+  assert.equal((await admin('admins', { add: 'RefundHelper' })).status, 200)
+  const [a, b] = CATALOG.filter((c) => c.price > 0).slice(8, 10)
+  const ownedBy = async (nick) => (await (await call('GET', `/api/cosmetics/${nick}`)).json()).owned
+  const buy = async (item) => {
+    const id = (await (await call('POST', '/api/shop/buy', { token: buyer, body: { nick: 'Refundee', item } })).json()).paymentId
+    setInv(id, { status: 'success' })
+    assert.equal((await (await call('GET', `/api/shop/payment/${id}`, { token: buyer })).json()).status, 'succeeded')
+    return id
+  }
+  const p1 = await buy(a.id)
+  const p2 = await buy(b.id)
+  await call('PUT', '/api/cosmetics/Refundee', { token: buyer, body: { items: [a.id] } })
+
+  // Причина обязательна, вернуть можно только оплаченный счёт
+  assert.equal((await admin('payment/refund', { id: p1 })).status, 400)
+  assert.equal((await admin('payment/refund', { id: 'no-such-payment-0000000' , reason: 'тест' })).status, 404)
+  // Админ (не владелец) может; повторное нажатие — 409, второго возврата нет
+  let r = await admin('payment/refund', { id: p1, reason: 'Купил по ошибке' }, helper)
+  assert.equal(r.status, 200)
+  assert.equal((await r.json()).payment.status, 'refunding')
+  assert.equal((await admin('payment/refund', { id: p1, reason: 'ещё раз' })).status, 409)
+  // Пока LAVA не подтвердила — предмет у игрока
+  assert.deepEqual((await ownedBy('Refundee')).sort(), [a.id, b.id].sort())
+  await settleRefunds(benv)
+  assert.ok((await ownedBy('Refundee')).includes(a.id))
+  // LAVA вернула деньги → крон забирает предмет, снимает его с игрока
+  setInv(p1, { status: 'refund' })
+  assert.deepEqual(await settleRefunds(benv), { checked: 1, done: 1 })
+  assert.deepEqual(await ownedBy('Refundee'), [b.id])
+  assert.deepEqual((await (await call('GET', '/api/cosmetics/Refundee')).json()).items, [], 'надетый предмет снят')
+  assert.equal((await (await call('GET', `/api/shop/payment/${p1}`, { token: buyer })).json()).status, 'refunded')
+  assert.equal((await admin('payment/refund/done', { id: p1 })).status, 200, 'повтор подтверждения ничего не ломает')
+  assert.deepEqual(await ownedBy('Refundee'), [b.id])
+  const bell = await (await call('POST', '/api/account/notices', { token: buyer })).json()
+  assert.match(bell.items[0].text, /возвращены/)
+
+  // Отмена возврата: счёт снова оплачен, предмет на месте
+  assert.equal((await admin('payment/refund', { id: p2, reason: 'Спорный' })).status, 200)
+  r = await admin('payment/refund/cancel', { id: p2 })
+  assert.equal((await r.json()).payment.status, 'succeeded')
+  assert.equal((await admin('payment/refund/done', { id: p2 })).status, 409, 'без начатого возврата не подтвердить')
+  // LAVA статус не прислала — админ подтверждает сам
+  await admin('payment/refund', { id: p2, reason: 'Спорный' })
+  r = await admin('payment/refund/done', { id: p2 })
+  const done = (await r.json()).payment
+  assert.deepEqual([done.status, done.refund.how, done.refund.doneBy], ['refunded', 'manual', 'RefundBoss'])
+  assert.deepEqual(await ownedBy('Refundee'), [])
+
+  // Деньги сотрудника возвращает только владелец
+  const p3 = (await (await call('POST', '/api/shop/buy', { token: helper, body: { nick: 'RefundHelper', item: a.id } })).json()).paymentId
+  setInv(p3, { status: 'success' })
+  await call('GET', `/api/shop/payment/${p3}`, { token: helper })
+  await admin('admins', { add: 'Refundee' })
+  assert.equal((await admin('payment/refund', { id: p3, reason: 'сам себе' }, helper)).status, 403)
+  assert.equal((await admin('payment/refund', { id: p3, reason: 'владелец решил' })).status, 200)
+
+  // В журнале — кто начал и кто подтвердил
+  const journal = JSON.stringify(await (await hub.fetch(new Request('https://hub/internal/admin/journal', { method: 'POST', body: '{}' }))).json())
+  assert.ok(journal.includes('payment/refund') && journal.includes('Купил по ошибке'))
+}
+
 globalThis.fetch = realFetch
 console.log('shop: все проверки пройдены')

@@ -584,14 +584,30 @@ export class Smm {
     if (!buyer?.promoBy) return
     const b = await this.blogger(buyer.promoBy)
     if (!b) return
-    await this.d.storage.put(`smm:paid:${orderId}`, 1)
     const earn = Math.floor(sumRub * b.percent)
+    // Кому и сколько начислили — чтобы снять при возврате денег (ROADMAP 5)
+    await this.d.storage.put(`smm:paid:${orderId}`, { b: b.id, sum: sumRub, earn })
     b.sales++
     b.revenue += sumRub
     b.earned += earn
     await this.d.storage.put(`smm:pr:${b.id}`, b)
     const list = await this.sales(b.id)
     await this.d.storage.put(`smm:sales:${b.id}`, [{ at: this.d.now(), nick: buyer.nick, sum: sumRub, earn }, ...list].slice(0, MAX_SALES))
+  }
+
+  /** Деньги за счёт вернули — снять начисление блогеру. Старые записи (без суммы) не трогаем */
+  async refund(orderId: string): Promise<void> {
+    const paid = await this.d.storage.get<{ b: string; sum: number; earn: number } | number>(`smm:paid:${orderId}`)
+    if (!paid || typeof paid !== 'object') return
+    const b = await this.blogger(paid.b)
+    await this.d.storage.put(`smm:paid:${orderId}`, 'refunded')
+    if (!b) return
+    b.sales = Math.max(0, b.sales - 1)
+    b.revenue -= paid.sum
+    b.earned -= paid.earn
+    await this.d.storage.put(`smm:pr:${b.id}`, b)
+    const list = await this.sales(b.id)
+    await this.d.storage.put(`smm:sales:${b.id}`, [{ at: this.d.now(), nick: 'возврат', sum: -paid.sum, earn: -paid.earn }, ...list].slice(0, MAX_SALES))
   }
 
   private async notifyNick(nick: string, text: string) {

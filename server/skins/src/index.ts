@@ -67,6 +67,7 @@ import {
   setOwned,
   settle,
   settlePending,
+  settleRefunds,
   shopEnabled,
 } from './shop.ts'
 
@@ -291,6 +292,13 @@ const worker = {
       if (r.checked) console.log('Перепроверка счетов', JSON.stringify(r))
     } catch (e) {
       console.error('Перепроверка счетов', e)
+    }
+    // Начатые возвраты: LAVA подтвердила — забрать предмет (ROADMAP 5)
+    try {
+      const r = await settleRefunds(env, shopNotify(env))
+      if (r.checked) console.log('Проверка возвратов', JSON.stringify(r))
+    } catch (e) {
+      console.error('Проверка возвратов', e)
     }
     // Автопосты в каналы SMM: начавшиеся акции, новая версия лаунчера (ROADMAP 15)
     try {

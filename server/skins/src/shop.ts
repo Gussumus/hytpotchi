@@ -22,6 +22,13 @@
  *     pays:<ник> — номера счетов игрока (для админки), последние 50,
  *     pend:<orderId> — счёт ждёт оплаты: крон раз в 5 минут перепроверяет его у LAVA (settlePending),
  *     если вебхук не дошёл. Исчезает, когда счёт оплачен или отменён, или сам через 2 дня.
+ *     rfd:<orderId> — идёт возврат (ROADMAP 5): крон ждёт от LAVA статус refund и забирает предмет.
+ *
+ * Возврат денег (ROADMAP 5). Метода возврата в API LAVA нет — деньги возвращают в кабинете LAVA.
+ * Админ жмёт «Вернуть деньги» с причиной → счёт `refunding` (повторное нажатие ничего не делает).
+ * Как только LAVA покажет у счёта статус refund (вебхук или крон), предмет забирается, счёт —
+ * `refunded`. Если LAVA статус не пришлёт, админ подтверждает возврат сам («Деньги вернул»).
+ * Пока возврат не подтверждён, предмет остаётся у игрока; возврат можно отменить.
  *
  * Цена — с учётом акций (sales.ts). Покупка bundle_<акция> — набор: все предметы акции,
  * которых у игрока ещё нет, одним счётом.
@@ -61,8 +68,10 @@ export interface Payment {
   sum: number
   /** id счёта в LAVA */
   invoice?: string
-  status: 'pending' | 'succeeded' | 'canceled'
+  status: 'pending' | 'succeeded' | 'canceled' | 'refunding' | 'refunded'
   created: string
+  /** Возврат денег: кто начал, почему; done — когда подтверждён (lava — статус от LAVA, manual — админ) */
+  refund?: { reason: string; by: string; at: string; done?: string; how?: 'lava' | 'manual'; doneBy?: string }
   /** Подарок: кому (ник в нижнем регистре) */
   to?: string
   /** Ники как их написали — для истории покупок */
@@ -315,6 +324,15 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
     if (/^[0-9a-f-]{20,64}$/.test(id)) await env.SKINS.delete(`${PENDING_PREFIX}${id}`)
     return null
   }
+  if (record.status === 'refunding') {
+    await env.SKINS.delete(`${PENDING_PREFIX}${id}`)
+    if (!shopEnabled(env)) return record.status
+    const inv = await lava<LavaInvoice>(env, 'invoice/status', { shopId: env.LAVA_SHOP_ID, orderId: id })
+    if (inv.order_id === id && inv.shop_id === env.LAVA_SHOP_ID && inv.status === 'refund') {
+      return (await finishRefund(env, id, 'lava', 'LAVA', notify)).status
+    }
+    return record.status
+  }
   if (record.status !== 'pending') {
     await env.SKINS.delete(`${PENDING_PREFIX}${id}`)
     return record.status
@@ -342,6 +360,104 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
   await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
   await env.SKINS.delete(`${PENDING_PREFIX}${id}`)
   return record.status
+}
+
+/** rfd:<orderId> — идёт возврат; крон ждёт от LAVA статус refund. Сам исчезает через 60 дней */
+export const REFUND_PREFIX = 'rfd:'
+const REFUND_TTL = 60 * 86_400
+
+const itemName = (record: Payment) =>
+  record.item.startsWith(BUNDLE_PREFIX) ? 'набор' : `«${CATALOG.find((c) => c.id === record.item)?.name ?? record.item}»`
+
+/** Начать возврат оплаченного счёта: дальше — вернуть деньги в кабинете LAVA */
+export async function startRefund(env: ShopEnv, id: string, by: string, reason: unknown): Promise<Payment> {
+  const record = await paymentRecord(env, id)
+  if (!record) throw new ShopError('Счёт не найден', 404)
+  const why = typeof reason === 'string' ? reason.trim() : ''
+  if (why.length < 3 || why.length > 300) throw new ShopError('Напишите причину возврата (3–300 символов)', 400)
+  if (record.status === 'refunding') throw new ShopError('Возврат по этому счёту уже начат', 409)
+  if (record.status === 'refunded') throw new ShopError('Деньги по этому счёту уже возвращены', 409)
+  if (record.status !== 'succeeded') throw new ShopError('Вернуть можно только оплаченный счёт', 400)
+  record.status = 'refunding'
+  record.refund = { reason: why, by, at: new Date().toISOString() }
+  await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
+  await env.SKINS.put(`${REFUND_PREFIX}${id}`, '1', { expirationTtl: REFUND_TTL })
+  return record
+}
+
+/** Передумали: возврат не делали — счёт снова оплачен */
+export async function cancelRefund(env: ShopEnv, id: string): Promise<Payment> {
+  const record = await paymentRecord(env, id)
+  if (!record) throw new ShopError('Счёт не найден', 404)
+  if (record.status !== 'refunding') throw new ShopError('По этому счёту возврат не идёт', 409)
+  record.status = 'succeeded'
+  delete record.refund
+  await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
+  await env.SKINS.delete(`${REFUND_PREFIX}${id}`)
+  return record
+}
+
+/**
+ * Деньги вернули: забрать предмет у того, кому он достался, вычесть из суммы покупок (значок
+ * «Спонсор»), снять начисление блогеру, сообщить игроку. Повторный вызов ничего не делает.
+ */
+export async function finishRefund(env: ShopEnv, id: string, how: 'lava' | 'manual', by: string, notify?: Notify): Promise<Payment> {
+  const record = await paymentRecord(env, id)
+  if (!record) throw new ShopError('Счёт не найден', 404)
+  if (record.status === 'refunded') return record
+  if (record.status !== 'refunding') throw new ShopError('Сначала начните возврат', 409)
+  const items = record.items ?? [record.item]
+  const holder = record.to ? (record.gift === 'to' ? record.to : record.gift === 'payer' ? record.nick : null) : record.nick
+  if (holder) {
+    const list = await owned(env, holder)
+    const left = list.filter((i) => !items.includes(i))
+    if (left.length !== list.length) await setOwned(env, holder, left)
+  }
+  await addSpent(env, record.nick, -record.sum)
+  record.status = 'refunded'
+  record.refund = { ...(record.refund ?? { reason: '', by, at: new Date().toISOString() }), done: new Date().toISOString(), how, doneBy: by }
+  await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
+  await env.SKINS.delete(`${REFUND_PREFIX}${id}`)
+  await recordRefund(env, record.sum, id)
+  const name = itemName(record)
+  // Вид support: у старых лаунчеров нет своего вида для возвратов, а «Вам подарок» тут не к месту
+  await notifyHub(env, record.nick, 'support', `Деньги за ${name} (${record.sum} ₽) возвращены${holder ? ', предмет убран' : ''}`)
+  if (holder && holder !== record.nick) await notifyHub(env, holder, 'support', `Подарок ${name} убран: дарителю вернули деньги`)
+  try {
+    await notify?.(`↩️ Возврат по счёту ${id}: ${name}, ${record.sum} ₽, ${record.fromName ?? record.nick}. ` +
+      `Причина: ${record.refund.reason}. ${how === 'lava' ? 'LAVA подтвердила возврат' : `Подтвердил ${by}`}.`)
+  } catch (e) {
+    console.error('Возврат: сообщение владельцу', e)
+  }
+  return record
+}
+
+/** Снять начисление блогеру за возвращённый счёт. Ошибки не мешают возврату */
+async function recordRefund(env: ShopEnv, sum: number, orderId: string) {
+  if (!env.FRIENDS) return
+  try {
+    await env.FRIENDS.get(env.FRIENDS.idFromName('hub')).fetch(
+      new Request('https://hub/internal/admin/refund', { method: 'POST', body: JSON.stringify({ sum, orderId }) }),
+    )
+  } catch (e) {
+    console.error('Возврат: блогер', e)
+  }
+}
+
+/** Крон: счета с начатым возвратом — спросить LAVA, вернули ли деньги */
+export async function settleRefunds(env: ShopEnv, notify?: Notify): Promise<{ checked: number; done: number }> {
+  if (!shopEnabled(env)) return { checked: 0, done: 0 }
+  const page = await env.SKINS.list({ prefix: REFUND_PREFIX, limit: PENDING_PER_RUN })
+  let done = 0
+  for (const { name } of page.keys) {
+    const id = name.slice(REFUND_PREFIX.length)
+    try {
+      if ((await settle(env, id, notify)) === 'refunded') done++
+    } catch (e) {
+      console.error('Проверка возврата', id, e)
+    }
+  }
+  return { checked: page.keys.length, done }
 }
 
 /** Оплаченный подарок: получателю; у него уже есть — дарителю; есть у обоих — сообщить владельцу */

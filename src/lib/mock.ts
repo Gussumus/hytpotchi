@@ -972,6 +972,10 @@ const demoMsMessages: typeof demoSupport = [
   { from: 'player', by: 'Notch', text: 'Вошёл с лицензией, а лаунчер пишет, что ник Notch уже занят. Это мой ник!', at: Date.now() - 120_000, crashId: null },
 ]
 // Роль в демо: localStorage.setItem('hytpotchi-demo-role', 'support' | 'modeler' | 'admin'), по умолчанию владелец
+/** Счёт игрока в демо-карточке «Игроки» — с возвратом денег */
+const demoPayment: { id: string; item: string; sum: number; status: string; created: string; refund?: { reason: string; by: string; at: string; done?: string; how?: string; doneBy?: string } } = {
+  id: 'b73840e4-f765', item: 'crown', sum: 79, status: 'succeeded', created: new Date().toISOString(),
+}
 const demoRole = () => (localStorage.getItem('hytpotchi-demo-role') ?? 'owner') as 'owner' | 'admin' | 'support' | 'modeler' | 'smm' | 'promoter'
 const demoTeam = { admins: ['helper'], support: ['answerer'], modelers: ['blockmaster'], smm: ['smmqueen'], promoters: ['streamer'] }
 // SMM и блогеры (ROADMAP 31)
@@ -1386,7 +1390,18 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
         microsoft: demoLinked.has(String(body.nick).toLowerCase()),
         password: true,
         aliases: demoAliases.get(String(body.nick).toLowerCase()) ?? [],
-        created: Date.now() - 30 * 86_400_000, lastSeen: Date.now() - 3600_000, online: false, friends: 3, owned: ['crown'], payments: [{ id: 'b73840e4-f765', item: 'crown', sum: 79, status: 'succeeded', created: new Date().toISOString() }] }
+        created: Date.now() - 30 * 86_400_000, lastSeen: Date.now() - 3600_000, online: false, friends: 3, owned: ['crown'], payments: [demoPayment] }
+    // Возврат денег (ROADMAP 5)
+    case 'payment/refund':
+      if (String(body.reason ?? '').trim().length < 3) throw new Error('Напишите причину возврата (3–300 символов)')
+      Object.assign(demoPayment, { status: 'refunding', refund: { reason: String(body.reason), by: 'hytpotchi', at: new Date().toISOString() } })
+      return { payment: demoPayment }
+    case 'payment/refund/cancel':
+      Object.assign(demoPayment, { status: 'succeeded', refund: undefined })
+      return { payment: demoPayment }
+    case 'payment/refund/done':
+      Object.assign(demoPayment, { status: 'refunded', refund: { ...demoPayment.refund!, done: new Date().toISOString(), how: 'manual', doneBy: 'hytpotchi' } })
+      return { payment: demoPayment }
     case 'announce':
       return { announcement: body.text ? { text: body.text, at: Date.now() } : null, shared: body.text && demoAuto.announce ? 'failed' : null }
     case 'ratings':
