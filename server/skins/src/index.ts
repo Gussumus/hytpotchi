@@ -662,7 +662,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       const item = typeof body.item === 'string' ? body.item : ''
       if (!NAME_RE.test(nick)) return cors(error('Ник — от 3 до 16 латинских букв, цифр или _', 400))
       if ((await nickAccess(request, env, nick)) === 'free') {
-        return cors(error('Такого игрока нет в Hytpotchi. Проверьте ник или зарегистрируйтесь в лаунчере', 404))
+        return cors(error('Такого игрока нет в Hytpotchi. Проверьте ник или зарегистрируйтесь на сайте (кнопка «Войти» → «Регистрация») или в лаунчере', 404))
       }
       try {
         return cors(json(await createPayment(env, nick, item, url.origin, await currentSales(env))))
