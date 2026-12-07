@@ -15,6 +15,16 @@ export type BgRef = string
 
 export type MotionLevel = 'full' | 'reduced' | 'off'
 
+/** Купленная тема (ROADMAP 20): цвета фона, карточек и текста. Акцент, затемнение, размытие
+ *  и фон тема ставит в обычные поля — их можно подправить и после */
+export interface ThemeLook {
+  id: string
+  name: string
+  bg: string
+  surface: string
+  text: string
+}
+
 export interface Appearance {
   /** Фон по умолчанию для всех экранов */
   background: BgRef
@@ -37,6 +47,8 @@ export interface Appearance {
   parallax: boolean
   /** Ставить видеофон на паузу, пока идёт игра */
   pauseVideoInGame: boolean
+  /** Купленная тема; нет — стандартные цвета */
+  theme?: ThemeLook | null
 }
 
 export const SCREEN_LABELS: Record<Screen, string> = {
@@ -106,7 +118,7 @@ export const PRESETS: Preset[] = [
     css: 'radial-gradient(1000px 650px at 50% 120%, #b3261e 0%, transparent 60%), radial-gradient(700px 500px at 90% 0%, #4a0f12 0%, transparent 60%), #120506',
     animated: true,
   },
-  { id: 'plain', name: 'Однотонный', css: '#0b0d11' },
+  { id: 'plain', name: 'Однотонный', css: 'var(--bg)' },
 ]
 
 export const ACCENT_PRESETS = ['#3ddc84', '#4f9cff', '#8b7bff', '#c06bff', '#ff6fb1', '#ff5d6c', '#ff9f43', '#ffd23f', '#2ed3d3']
@@ -123,6 +135,17 @@ export const DEFAULT_APPEARANCE: Appearance = {
   motion: 'full',
   parallax: false,
   pauseVideoInGame: true,
+  theme: null,
+}
+
+const HEX = /^#[0-9a-f]{6}$/i
+
+function cleanTheme(t: unknown): ThemeLook | null {
+  if (!t || typeof t !== 'object') return null
+  const v = t as Record<string, unknown>
+  if (typeof v.id !== 'string' || typeof v.name !== 'string') return null
+  if (![v.bg, v.surface, v.text].every((c) => typeof c === 'string' && HEX.test(c))) return null
+  return { id: v.id, name: v.name, bg: v.bg as string, surface: v.surface as string, text: v.text as string }
 }
 
 const KEY = 'hyt.appearance'
@@ -145,6 +168,7 @@ export function loadAppearance(): Appearance {
       roundness: clamp(raw.roundness, 0, 2, d.roundness),
       accent: /^#[0-9a-f]{6}$/i.test(raw.accent ?? '') ? raw.accent! : d.accent,
       motion: raw.motion === 'reduced' || raw.motion === 'off' ? raw.motion : 'full',
+      theme: cleanTheme(raw.theme),
     }
   } catch {
     return DEFAULT_APPEARANCE
@@ -190,6 +214,29 @@ export function applyAppearance(a: Appearance) {
   root.style.setProperty('--round', String(a.roundness))
   root.style.zoom = a.scale === 100 ? '' : String(a.scale / 100)
   root.dataset.motion = a.motion
+  applyTheme(a.theme ?? null)
+}
+
+const THEME_VARS = ['--bg', '--bg-2', '--text', '--muted', '--faint', '--panel-rgb', '--side-rgb', '--card-rgb']
+
+/** Цвета темы: фон, карточки и текст. Без темы — значения из styles.css */
+export function applyTheme(t: ThemeLook | null) {
+  const root = document.documentElement
+  if (!t) {
+    for (const v of THEME_VARS) root.style.removeProperty(v)
+    delete root.dataset.theme
+    return
+  }
+  const rgb = (hex: string) => hexToRgb(hex).join(', ')
+  root.style.setProperty('--bg', t.bg)
+  root.style.setProperty('--bg-2', `color-mix(in srgb, ${t.bg}, ${t.surface} 50%)`)
+  root.style.setProperty('--text', t.text)
+  root.style.setProperty('--muted', `color-mix(in srgb, ${t.text}, ${t.bg} 38%)`)
+  root.style.setProperty('--faint', `color-mix(in srgb, ${t.text}, ${t.bg} 60%)`)
+  root.style.setProperty('--panel-rgb', rgb(t.bg))
+  root.style.setProperty('--side-rgb', rgb(t.bg))
+  root.style.setProperty('--card-rgb', rgb(t.surface))
+  root.dataset.theme = t.id
 }
 
 /** Анимации выключены пользователем или системой */

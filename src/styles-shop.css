@@ -324,3 +324,82 @@
   gap: 8px 16px;
   margin-top: 4px;
 }
+
+/* ============ Темы лаунчера (ROADMAP 20) ============ */
+.themes-shop {
+  margin-top: 22px;
+}
+.themes-shop-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.themes-shop-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.themes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.theme-card.on {
+  border-color: var(--mint);
+  box-shadow: 0 0 0 1px var(--mint) inset;
+}
+.theme-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.theme-card .btn {
+  align-self: flex-start;
+}
+.theme-swatch {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  aspect-ratio: 16 / 9;
+  padding: 8px;
+  border-radius: calc(8px * var(--round));
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.theme-swatch-side {
+  width: 18%;
+  border-radius: 5px;
+  filter: brightness(1.25);
+}
+.theme-swatch-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 6px;
+}
+.theme-swatch-line {
+  height: 5px;
+  width: 70%;
+  border-radius: 3px;
+}
+.theme-swatch-line.short {
+  width: 45%;
+}
+.theme-swatch-btn {
+  margin-top: auto;
+  width: 38%;
+  height: 12px;
+  border-radius: 4px;
+}

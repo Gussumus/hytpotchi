@@ -391,7 +391,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
 
     // Партнёрские серверы: список и картинки для лаунчера (через релей), «Играть» (partners.ts)
-    if (path.startsWith('/cosmetics/servers/') || path.startsWith('/cosmetics/srvimg/') || path === '/cosmetics/events/list.json' || path === '/api/servers/play') {
+    if (path.startsWith('/cosmetics/servers/') || path.startsWith('/cosmetics/srvimg/') || path === '/cosmetics/events/list.json' || path === '/cosmetics/themes/list.json' || path.startsWith('/cosmetics/themebg/') || path === '/api/servers/play') {
       const res = await handlePartners(request, env, path)
       if (res) return res
     }

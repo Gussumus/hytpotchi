@@ -46,8 +46,9 @@ export function themeOf(holiday: HolidayInfo | null, enabled: boolean): HolidayT
   return HOLIDAY_THEMES[holiday.id] ?? null
 }
 
-/** Оформление игрока с праздничным цветом поверх (сами настройки не меняются) */
-export const festive = (a: Appearance, theme: HolidayTheme | null): Appearance => (theme ? { ...a, accent: theme.accent } : a)
+/** Оформление игрока с праздничным цветом поверх (сами настройки не меняются).
+ *  Праздничный акцент поверх оформления; купленная тема (ROADMAP 20) важнее — её цвета не трогаем */
+export const festive = (a: Appearance, theme: HolidayTheme | null): Appearance => (theme && !a.theme ? { ...a, accent: theme.accent } : a)
 
 /** «12 д 5 ч», «5 ч 20 мин», «20 мин» */
 export function countdown(ms: number): string {

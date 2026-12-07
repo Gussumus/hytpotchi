@@ -18,7 +18,7 @@ type Target = 'all' | Screen
 
 const TARGETS: Target[] = ['all', 'home', 'instance', 'content', 'friends', 'skins', 'cosmetics', 'accounts', 'settings', 'admin']
 
-function Slider({
+export function Slider({
   label,
   value,
   min,
@@ -136,6 +136,24 @@ export function AppearanceSettings() {
           </p>
         </div>
       </div>
+
+      {a.theme && (
+        <div className="ap-theme-on">
+          <span className="ap-theme-dots" aria-hidden="true">
+            <i style={{ background: a.theme.bg }} />
+            <i style={{ background: a.theme.surface }} />
+            <i style={{ background: a.theme.text }} />
+            <i style={{ background: a.accent }} />
+          </span>
+          <span>
+            Тема <strong>«{a.theme.name}»</strong>
+            <span className="muted small"> · другие темы — в «Косметике»</span>
+          </span>
+          <button className="btn ghost sm" onClick={() => set({ theme: null })}>
+            Стандартные цвета
+          </button>
+        </div>
+      )}
 
       <div className="ap-group">
         <div className="ap-group-head">

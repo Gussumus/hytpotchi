@@ -250,6 +250,11 @@ export const api = {
   partnerServers: () => call<{ servers: PartnerServerCard[]; bot: string | null }>('partner_servers'),
   /** События для «Главной» (ROADMAP 37) */
   eventsList: () => call<{ events: GameEventCard[] }>('events_list'),
+  /** Темы лаунчера в магазине (ROADMAP 20) */
+  themesList: () => call<{ themes: ThemeCard[] }>('themes_list'),
+  /** Скачать фон купленной темы в свои фоны (уже скачанный вернётся сразу) */
+  themeBgInstall: (t: ThemeCard) =>
+    call<CustomBackground>('theme_bg_install', { id: t.id, name: t.name, mime: t.bg?.mime ?? '', parts: t.bg?.parts ?? 0 }),
   partnerServerImage: (id: string) => call<{ type: string; data: string }>('partner_server_image', { id }),
   partnerServerPlay: (id: string) => call<void>('partner_server_play', { id }),
   cosmeticsMesh: async (path: string) => {
@@ -363,6 +368,18 @@ export interface PartnerServerCard {
   max: number | null
   /** Не отвечает (меньше суток) */
   down: boolean
+}
+
+/** Тема лаунчера в магазине (themes.ts → publicTheme) */
+export interface ThemeCard {
+  id: string
+  name: string
+  author: string
+  colors: { accent: string; bg: string; surface: string; text: string }
+  dim: number
+  blur: number
+  bg: { mime: string; parts: number; size: number } | null
+  price: number
 }
 
 /** Событие на «Главной» (events.ts → publicEvent) */

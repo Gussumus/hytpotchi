@@ -56,6 +56,7 @@ import type { SalesConfig } from './sales.ts'
 import { ledgerRow } from './money.ts'
 import { ServerError, Servers, type PingResult } from './servers.ts'
 import { EventError, Events } from './events.ts'
+import { ThemeError, Themes } from './themes.ts'
 
 export interface StorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>
@@ -402,6 +403,8 @@ export class Hub {
   servers: Servers
   /** События и объявления по расписанию (ROADMAP 37, 6) */
   events: Events
+  /** Платные темы лаунчера (ROADMAP 20, 36) */
+  themes: Themes
 
   constructor(
     storage: StorageLike,
@@ -421,6 +424,7 @@ export class Hub {
     this.inbox = new Inbox(storage, now)
     this.servers = new Servers(storage, now)
     this.events = new Events(storage, now)
+    this.themes = new Themes(storage, now)
     this.referrals = new Referrals({
       storage,
       now,
@@ -782,6 +786,33 @@ export class Hub {
         for (const a of due) await this.inbox.addAll('announce', a.text)
         return { due }
       }
+      // Темы (ROADMAP 20, 36): права проверяет воркер
+      case 'themes/all':
+        return { themes: await this.themes.all(), designers: await this.themes.designers() }
+      case 'themes/published':
+        return { themes: await this.themes.published() }
+      case 'themes/get':
+        return { theme: await this.themes.get(String(body.id ?? '')) }
+      case 'themes/save':
+        return { theme: await this.themes.save((body.theme ?? {}) as Record<string, unknown>, body.by as { nick: string; staff: boolean }) }
+      case 'themes/bg-set':
+        return { theme: await this.themes.setBg(String(body.id ?? ''), (body.bg ?? null) as { mime: string; parts: number; size: number } | null) }
+      case 'themes/submit':
+        return { theme: await this.themes.submit(String(body.id ?? ''), String(body.nick ?? '')) }
+      case 'themes/publish':
+        return { theme: await this.themes.publish(String(body.id ?? ''), body.price, String(body.by ?? '')) }
+      case 'themes/reject':
+        return { theme: await this.themes.reject(String(body.id ?? ''), body.note) }
+      case 'themes/unpublish':
+        return { theme: await this.themes.unpublish(String(body.id ?? '')) }
+      case 'themes/remove':
+        return { theme: await this.themes.remove(String(body.id ?? ''), body.by as { nick: string; staff: boolean }) }
+      case 'themes/designers':
+        return { designers: await this.themes.designers() }
+      case 'themes/percent':
+        return { designer: await this.themes.setPercent(String(body.nick ?? ''), body.percent) }
+      case 'themes/payout':
+        return { designer: await this.themes.payout(String(body.nick ?? ''), body.sum, body.note, String(body.by ?? '')) }
       // События (ROADMAP 37): права проверяет воркер
       case 'events/all':
         return { events: await this.events.all(), prizes: await this.events.prizes(), trusted: await this.events.trusted() }
@@ -850,10 +881,13 @@ export class Hub {
         await this.admin.sale(Array.isArray(body.items) ? body.items.map(String) : [], Number(body.sum) || 0)
         // Блогеру — процент, если покупатель пришёл по его коду (ROADMAP 31)
         if (typeof body.nick === 'string' && typeof body.orderId === 'string') await this.smm.sale(body.nick, Number(body.sum) || 0, body.orderId)
+        // Тема — процент дизайнеру (ROADMAP 36)
+        if (typeof body.orderId === 'string') await this.themes.sale(Array.isArray(body.items) ? body.items.map(String) : [], Number(body.sum) || 0, body.orderId)
         return { ok: true }
       // Возврат денег (shop.ts, ROADMAP 5): снять начисление блогеру
       case 'refund':
         if (typeof body.orderId === 'string') await this.smm.refund(body.orderId)
+        if (typeof body.orderId === 'string') await this.themes.refund(body.orderId)
         await this.admin.refund(Number(body.sum) || 0)
         return { ok: true }
       // «Деньги» (ROADMAP 35): копия оплаченного счёта; import — пачка старых счетов из KV
@@ -1824,7 +1858,7 @@ export class Hub {
           throw new HttpError(404, 'Нет такого действия')
       }
     } catch (e) {
-      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError || e instanceof ServerError || e instanceof EventError) return json({ error: e.message }, e.status)
+      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError || e instanceof ServerError || e instanceof EventError || e instanceof ThemeError) return json({ error: e.message }, e.status)
       return json({ error: 'Внутренняя ошибка сервера' }, 500)
     }
   }

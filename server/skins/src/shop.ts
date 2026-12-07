@@ -246,6 +246,15 @@ export async function createPayment(
     items = bundle.items
     price = bundle.price
     name = `набор «${bundle.name}»`
+  } else if (item.startsWith('theme_')) {
+    // Тема лаунчера (ROADMAP 20): цену ставит админ при публикации (themes:prices — пишет admin-routes)
+    const prices = JSON.parse((await env.SKINS.get('themes:prices')) ?? '{}') as Record<string, { price: number; name: string }>
+    const t = prices[item]
+    if (!t) throw new ShopError('Этой темы нет в магазине', 404)
+    if (have.includes(item)) throw new ShopError(to !== undefined ? `У ${to} уже есть эта тема` : 'Эта тема уже куплена', 409)
+    items = [item]
+    price = t.price
+    name = `тему «${t.name}»`
   } else {
     const p = priceOf(item, sales)
     if (p === undefined) throw new ShopError('Такого предмета нет', 404)

@@ -15,6 +15,7 @@ import { ModerationAdmin } from '../components/ModerationAdmin'
 import { MoneyAdmin } from '../components/MoneyAdmin'
 import { PartnerAdmin, ServersAdmin } from '../components/ServersAdmin'
 import { AnnounceQueue, EventsAdmin, GiftAll } from '../components/EventsAdmin'
+import { DesignersPanel, ThemesAdmin } from '../components/ThemesAdmin'
 import { RefundBox, STATUS, STATUS_CLS, type AdminPayment } from '../components/RefundBox'
 import { PromoAdmin, SmmAdmin } from '../components/SmmAdmin'
 // Конвертер моделей тяжёлый (glTF + упрощение сетки) — грузим, только когда открыли вкладку
@@ -36,6 +37,7 @@ import {
   IconHome,
   IconInbox,
   IconMegaphone,
+  IconImage,
   IconMessage,
   IconPencil,
   IconPackage,
@@ -71,6 +73,7 @@ type Tab =
   | 'money'
   | 'servers'
   | 'events'
+  | 'themes'
   | 'partner'
 
 /** Разделы, сгруппированные по смыслу, — в боковом меню админки */
@@ -90,6 +93,7 @@ const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }
       { id: 'money', label: 'Деньги', icon: <IconReceipt size={15} /> },
       { id: 'sales', label: 'Скидки', icon: <IconPercent size={15} /> },
       { id: 'models', label: '3D-модели', icon: <IconPackage size={15} /> },
+      { id: 'themes', label: 'Темы', icon: <IconImage size={15} /> },
     ],
   },
   {
@@ -249,6 +253,8 @@ export function Admin() {
         {tab === 'servers' && <ServersAdmin accountId={account.id} />}
         {tab === 'partner' && <PartnerAdmin accountId={account.id} />}
         {tab === 'money' && <MoneyAdmin accountId={account.id} owner={admin.owner} />}
+        {tab === 'money' && <DesignersPanel accountId={account.id} owner={admin.owner} canPay={admin.owner || admin.role === 'accountant'} />}
+        {tab === 'themes' && <ThemesAdmin accountId={account.id} staff={staff} owner={admin.owner} me={admin.nick} />}
         {tab === 'moderation' && <ModerationAdmin accountId={account.id} me={admin.nick} />}
         {tab === 'players' && <PlayersPanel accountId={account.id} open={playerNick} readOnly={!staff} owner={admin.owner} />}
         {tab === 'players' && staff && <GiftAll accountId={account.id} />}

@@ -187,6 +187,8 @@ pub fn run() {
             commands::skins::cosmetics_mesh,
             commands::skins::partner_servers,
             commands::skins::events_list,
+            commands::skins::themes_list,
+            commands::skins::theme_bg_install,
             commands::skins::partner_server_image,
             commands::skins::partner_server_play,
             commands::skins::shop_buy,

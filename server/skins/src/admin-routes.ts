@@ -90,6 +90,7 @@ import { botName, linkCode, linkOf, LINK_TTL, notifyTeam, setup as setupTelegram
 import { approveApp, health, notifyServerAdmins, putImage, rejectApp } from './partners.ts'
 import { ServerError } from './servers.ts'
 import type { GameEvent } from './events.ts'
+import { BG_PART, BG_TYPES, MAX_BG, type Designer, type Theme } from './themes.ts'
 import { cleanFilter, filterRows, toCsv, totals, type LedgerRow } from './money.ts'
 import { cancelRefund, finishRefund, owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, startRefund, type ShopEnv } from './shop.ts'
 import { publishPost } from './smm-publish.ts'
@@ -360,11 +361,14 @@ const SERVERADMIN_OPS = [
 const PARTNER_OPS = ['partner', 'partner/save', 'partner/address', 'partner/image']
 /** Организатор (ROADMAP 37): свои события, призы из призового списка, объявления по расписанию */
 const ORGANIZER_OPS = ['events', 'events/save', 'events/submit', 'events/remove', 'events/winners', 'announce/queue', 'announce/add', 'announce/remove']
+/** Дизайнер тем (ROADMAP 36): свои темы, фон, на рассмотрение. Цены и публикация — нет */
+const DESIGNER_OPS = ['themes', 'themes/save', 'themes/bg', 'themes/submit', 'themes/remove']
 /** Бухгалтер (ROADMAP 35): «Деньги», возвраты, выплаты блогерам. Цены, скидки и роли — нет */
 const ACCOUNTANT_OPS = [
   'money', 'money/csv', 'money/import',
   'payment/refund', 'payment/refund/done', 'payment/refund/cancel',
   'smm/bloggers', 'smm/payout',
+  'themes/designers', 'themes/payout',
 ]
 
 /**
@@ -389,7 +393,7 @@ export const ROLE_DEFS: RoleDef[] = [
   { key: 'serveradmin', list: 'serveradmins', name: 'Админ серверов', icon: '🖥️', tabs: ['servers', 'telegram'], ops: [...TG_OPS, ...SERVERADMIN_OPS], grantBy: 'owner' },
   { key: 'organizer', list: 'organizers', name: 'Организатор', icon: '🎉', tabs: ['events', 'telegram'], ops: [...TG_OPS, ...ORGANIZER_OPS], grantBy: 'owner' },
   { key: 'modeler', list: 'modelers', name: '3D-модельер', icon: '🧊', tabs: ['models'], ops: MODELER_OPS, grantBy: 'staff' },
-  { key: 'designer', list: 'designers', name: 'Дизайнер тем', icon: '🎨', tabs: ['themes', 'telegram'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'designer', list: 'designers', name: 'Дизайнер тем', icon: '🎨', tabs: ['themes', 'telegram'], ops: [...TG_OPS, ...DESIGNER_OPS], grantBy: 'owner' },
   { key: 'smm', list: 'smm', name: 'SMM', icon: '📣', tabs: ['smm'], ops: SMM_OPS, grantBy: 'staff' },
   { key: 'partner', list: 'partners', name: 'Партнёр-сервер', icon: '🤝', tabs: ['partner', 'telegram'], ops: [...TG_OPS, ...PARTNER_OPS], grantBy: 'owner' },
   { key: 'promoter', list: 'promoters', name: 'Блогер', icon: '🎥', tabs: ['promo'], ops: PROMOTER_OPS, grantBy: 'smm' },
@@ -585,6 +589,8 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
 /** Действия админки, которые только смотрят, — в журнал не пишутся */
 const READ_OPS = new Set([
   'me',
+  'themes',
+  'themes/designers',
   'events',
   'announce/queue',
   'gift/targets',
@@ -903,6 +909,69 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
           throw e
         }
       }
+
+      // ---------- Темы лаунчера (ROADMAP 20, 36; themes.ts) ----------
+      case 'themes': {
+        const r = await hubAdmin<{ themes: Theme[]; designers: Designer[] }>(env, 'themes/all')
+        const me = role.nick.toLowerCase()
+        return json(role.staff ? r : { themes: r.themes.filter((t) => t.author === me), designers: r.designers.filter((d) => d.nick === me) })
+      }
+      case 'themes/save':
+        return json(await hubAdmin(env, 'themes/save', { theme: body.theme, by: { nick: role.nick, staff: role.staff } }))
+      // Фон кусками по 512 КБ: n = 0…parts−1; последний кусок записывает фон в тему
+      case 'themes/bg': {
+        const { theme } = await hubAdmin<{ theme: Theme }>(env, 'themes/get', { id: body.id })
+        if (theme.author !== role.nick.toLowerCase() && !role.staff) return json({ error: 'Это тема другого дизайнера' }, 403)
+        if (theme.status === 'published') return json({ error: 'Тема в магазине — фон не меняется' }, 409)
+        if (body.data === null) return json(await hubAdmin(env, 'themes/bg-set', { id: theme.id, bg: null }))
+        const mime = String(body.mime ?? '')
+        const parts = Number(body.parts)
+        const n = Number(body.n)
+        const size = Number(body.size)
+        if (!BG_TYPES.includes(mime)) return json({ error: 'Фон: JPEG, PNG, WebP, GIF, MP4 или WebM' }, 400)
+        if (!(size > 0 && size <= MAX_BG)) return json({ error: 'Фон — не больше 5 МБ' }, 400)
+        if (!(Number.isInteger(parts) && parts >= 1 && parts <= Math.ceil(MAX_BG / BG_PART)) || !(Number.isInteger(n) && n >= 0 && n < parts)) return json({ error: 'Неверный кусок фона' }, 400)
+        const data = String(body.data ?? '')
+        if (data.length > Math.ceil((BG_PART * 4) / 3) + 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return json({ error: 'Кусок фона повреждён или больше 512 КБ' }, 400)
+        await env.SKINS.put(`themebg:${theme.id}:${n}`, data)
+        if (n < parts - 1) return json({ ok: true, n })
+        return json(await hubAdmin(env, 'themes/bg-set', { id: theme.id, bg: { mime, parts, size } }))
+      }
+      case 'themes/submit': {
+        const r = await hubAdmin<{ theme: Theme }>(env, 'themes/submit', { id: body.id, nick: role.nick })
+        await notifyTeam(env, new URL(request.url).origin, `🎨 Тема «${r.theme.name}» от ${role.nick} ждёт рассмотрения. Цену и публикацию — «Админ» → «Темы».`, 'staff')
+        return json(r)
+      }
+      case 'themes/publish':
+      case 'themes/unpublish': {
+        if (!role.staff) return json({ error: 'Публикуют владелец и админы' }, 403)
+        const r = await hubAdmin<{ theme: Theme }>(env, op, { id: body.id, price: body.price, by: role.nick })
+        const prices = JSON.parse((await env.SKINS.get('themes:prices')) ?? '{}') as Record<string, { price: number; name: string }>
+        if (op === 'themes/publish') prices[r.theme.id] = { price: r.theme.price!, name: r.theme.name }
+        else delete prices[r.theme.id]
+        await env.SKINS.put('themes:prices', JSON.stringify(prices))
+        await hubAdmin(env, 'notify', { nick: r.theme.author, kind: 'smm', text: op === 'themes/publish' ? `🎨 Тема «${r.theme.name}» в магазине за ${r.theme.price} ₽` : `🎨 Тема «${r.theme.name}» снята с продажи` }).catch(() => {})
+        return json(r)
+      }
+      case 'themes/reject': {
+        if (!role.staff) return json({ error: 'Только владелец и админы' }, 403)
+        const r = await hubAdmin<{ theme: Theme }>(env, 'themes/reject', { id: body.id, note: body.note })
+        await hubAdmin(env, 'notify', { nick: r.theme.author, kind: 'smm', text: `↩️ Тему «${r.theme.name}» вернули на доработку: ${r.theme.note}` }).catch(() => {})
+        return json(r)
+      }
+      case 'themes/remove': {
+        const r = await hubAdmin<{ theme: Theme }>(env, 'themes/remove', { id: body.id, by: { nick: role.nick, staff: role.staff } })
+        for (let n = 0; n < (r.theme.bg?.parts ?? 0); n++) await env.SKINS.delete(`themebg:${r.theme.id}:${n}`)
+        return json({ ok: true })
+      }
+      case 'themes/designers':
+        return json(await hubAdmin(env, 'themes/designers'))
+      case 'themes/percent':
+        if (!role.owner) return json({ error: 'Процент дизайнера задаёт владелец' }, 403)
+        return json(await hubAdmin(env, 'themes/percent', { nick: body.nick, percent: body.percent }))
+      case 'themes/payout':
+        if (!role.owner && !role.roles.includes('accountant')) return json({ error: 'Выплаты отмечают владелец и бухгалтер' }, 403)
+        return json(await hubAdmin(env, 'themes/payout', { nick: body.nick, sum: body.sum, note: body.note, by: role.nick }))
 
       // ---------- События и объявления по расписанию (ROADMAP 37, 6; events.ts) ----------
       case 'events': {

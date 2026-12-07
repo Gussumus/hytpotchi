@@ -6,6 +6,9 @@
   --bg-blur: 0px;
   --panel-alpha: 0.55;
   --round: 1;
+  /* Цвета панелей; купленная тема (applyTheme) ставит свои */
+  --panel-rgb: 12, 14, 19;
+  --side-rgb: 8, 10, 14;
 }
 
 /* ---------- Слой фона ---------- */
@@ -67,11 +70,11 @@
 
 /* ---------- Панели поверх фона ---------- */
 .main {
-  background: rgba(12, 14, 19, var(--panel-alpha));
+  background: rgba(var(--panel-rgb), var(--panel-alpha));
   backdrop-filter: blur(calc(18px * var(--panel-alpha)));
 }
 .sidebar {
-  background: rgba(8, 10, 14, calc(var(--panel-alpha) * 0.5));
+  background: rgba(var(--side-rgb), calc(var(--panel-alpha) * 0.5));
 }
 
 /* ---------- Скругление ---------- */
@@ -503,4 +506,34 @@
 }
 .settings-sub p {
   margin-top: 4px;
+}
+
+/* ---------- Купленная тема: карточки своего цвета ---------- */
+:root[data-theme] .card,
+:root[data-theme] .settings-block,
+:root[data-theme] .shop-card {
+  background-color: rgba(var(--card-rgb), 0.72);
+}
+.ap-theme-on {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.ap-theme-on .btn {
+  margin-left: auto;
+}
+.ap-theme-dots {
+  display: flex;
+}
+.ap-theme-dots i {
+  width: 16px;
+  height: 16px;
+  margin-right: -4px;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 0, 0, 0.4);
 }

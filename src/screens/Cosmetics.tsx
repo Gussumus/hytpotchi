@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { activeAccount, useStore } from '../store'
-import { api, openExternal } from '../lib/ipc'
+import { api, openExternal, type ThemeCard } from '../lib/ipc'
 import type { ActiveSale, CosmeticDef, Purchase, SkinProfile } from '../lib/types'
 import { SkinViewer3D } from '../components/SkinViewer3D'
 import { Modal } from '../components/Modal'
 import { IconCheck, IconCrown, IconExternal, IconGift, IconReceipt, IconRefresh } from '../components/Icons'
 import { PageHead } from '../components/PageHead'
 import { CosmeticThumb } from '../components/CosmeticThumb'
+import { ThemesShop } from '../components/ThemesShop'
 
 /** Фильтры витрины: по месту на персонаже и «моё» */
 const FILTERS = [
@@ -67,6 +68,7 @@ export function Cosmetics() {
   const [catalog, setCatalog] = useState<CosmeticDef[]>([])
   const [shopOpen, setShopOpen] = useState(false)
   const [sales, setSales] = useState<ActiveSale[]>([])
+  const [themes, setThemes] = useState<ThemeCard[]>([])
   const [worn, setWorn] = useState<string[]>([])
   const [owned, setOwned] = useState<string[]>([])
   const [profile, setProfile] = useState<SkinProfile | null>(null)
@@ -109,6 +111,10 @@ export function Cosmetics() {
       .skinProfile(accountId)
       .then((p) => alive && setProfile(p))
       .catch(() => alive && setProfile(null))
+    api
+      .themesList()
+      .then((r) => alive && setThemes(r.themes))
+      .catch(() => {})
     Promise.all([api.cosmeticsCatalog(), api.cosmeticsGet(accountId)])
       .then(([cat, state]) => {
         if (!alive) return
@@ -200,7 +206,7 @@ export function Cosmetics() {
     void sync()
   }
 
-  async function buy(c: CosmeticDef) {
+  async function buy(c: { id: string }) {
     if (!account) return
     setBusy(true)
     try {
@@ -257,11 +263,14 @@ export function Cosmetics() {
       if (r.status === 'succeeded') {
         setPaying(null)
         const bundle = sales.find((s) => s.bundle === p.item)
-        const itemName = catalog.find((c) => c.id === p.item)?.name ?? 'Предмет'
+        const theme = themes.find((t) => t.id === p.item)
+        const itemName = catalog.find((c) => c.id === p.item)?.name ?? (theme ? `Тема «${theme.name}»` : 'Предмет')
         if (p.to) {
           if (r.gift === 'payer') toast('success', `У ${p.to} «${itemName}» уже был — предмет достался вам`)
           else if (r.gift === 'none') toast('error', `У ${p.to} и у вас «${itemName}» уже есть — напишите админу, деньги вернём`)
           else toast('success', `Подарок отправлен: «${itemName}» теперь у ${p.to}`)
+        } else if (theme) {
+          toast('success', `Тема «${theme.name}» — ваша навсегда. Нажмите «Применить»`)
         } else if (bundle) {
           toast('success', `Набор «${bundle.name}» — теперь ваш навсегда`)
         } else {
@@ -279,7 +288,7 @@ export function Cosmetics() {
       // Сеть моргнула — спросим ещё раз
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- wear читает свежее состояние сам
-  }, [account, catalog, sales, toast])
+  }, [account, catalog, sales, themes, toast])
 
   useEffect(() => {
     if (!paying) return
@@ -319,7 +328,7 @@ export function Cosmetics() {
           <IconReceipt size={16} /> Мои покупки
         </button>
       </PageHead>
-      {historyOpen && <PurchaseHistory accountId={account.id} catalog={catalog} sales={sales} onClose={() => setHistoryOpen(false)} />}
+      {historyOpen && <PurchaseHistory accountId={account.id} catalog={catalog} sales={sales} themes={themes} onClose={() => setHistoryOpen(false)} />}
 
       <div className="shop-layout">
         <section className="skin-stage shop-stage">
@@ -494,6 +503,7 @@ export function Cosmetics() {
               )
             })}
           </div>
+          <ThemesShop themes={themes} owned={owned} busy={busy} paying={paying?.item ?? null} onBuy={(t) => void buy(t)} />
         </section>
       </div>
     </div>
@@ -513,11 +523,13 @@ function PurchaseHistory({
   accountId,
   catalog,
   sales,
+  themes,
   onClose,
 }: {
   accountId: string
   catalog: CosmeticDef[]
   sales: ActiveSale[]
+  themes: ThemeCard[]
   onClose: () => void
 }) {
   const [rows, setRows] = useState<Purchase[] | null>(null)
@@ -535,7 +547,9 @@ function PurchaseHistory({
     const bundle = sales.find((s) => s.bundle === p.item)
     if (bundle) return `Набор «${bundle.name}»`
     if (p.item.startsWith('bundle_')) return `Набор: ${p.items.map((id) => catalog.find((c) => c.id === id)?.name ?? id).join(', ')}`
-    return catalog.find((c) => c.id === p.item)?.name ?? p.item
+    const theme = themes.find((t) => t.id === p.item)
+    if (theme) return `Тема «${theme.name}»`
+    return catalog.find((c) => c.id === p.item)?.name ?? (p.item.startsWith('theme_') ? 'Тема лаунчера' : p.item)
   }
   const when = (iso: string) =>
     new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })

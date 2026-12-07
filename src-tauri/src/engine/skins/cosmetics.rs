@@ -454,6 +454,30 @@ pub async fn events(http: &HttpClient, server: &str) -> Result<Value> {
     get_cosmetic_json(http, server, "/cosmetics/events/list.json").await
 }
 
+/// Темы лаунчера в магазине (ROADMAP 20): {themes}. Через релей, как и события
+pub async fn themes(http: &HttpClient, server: &str) -> Result<Value> {
+    get_cosmetic_json(http, server, "/cosmetics/themes/list.json").await
+}
+
+/// Фон темы целиком: куски по 512 КБ в base64 (путь пропускает релей)
+pub async fn theme_bg(http: &HttpClient, server: &str, id: &str, parts: u32) -> Result<Vec<u8>> {
+    use base64::Engine as _;
+    let hex = id.strip_prefix("theme_").unwrap_or("");
+    if hex.len() != 10 || !hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        bail!("Нет такой темы");
+    }
+    if parts == 0 || parts > 10 {
+        bail!("Повреждённый фон темы");
+    }
+    let mut out = Vec::new();
+    for n in 0..parts {
+        let v = get_cosmetic_json(http, server, &format!("/cosmetics/themebg/{id}-{n}.json")).await?;
+        let data = v.get("data").and_then(|d| d.as_str()).context("Фон темы не найден")?;
+        out.extend(base64::engine::general_purpose::STANDARD.decode(data).context("Фон темы повреждён")?);
+    }
+    Ok(out)
+}
+
 /// Картинка партнёрского сервера: {type, data} (base64)
 pub async fn partner_server_image(http: &HttpClient, server: &str, id: &str) -> Result<Value> {
     if id.len() != 12 || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) {

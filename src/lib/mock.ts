@@ -591,6 +591,10 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       return { type: 'image/svg+xml', data: demoPicture(`a1b2c3d4e5f6a7${String(args.id).slice(-2)}`).split(',')[1] } as T
     case 'partner_server_play':
       return null as T
+    case 'themes_list':
+      return { themes: demoThemes.filter((t) => t.status === 'published').map((t) => ({ id: t.id, name: t.name, author: t.authorName, colors: t.colors, dim: t.dim, blur: t.blur, bg: t.bg, price: t.price })) } as T
+    case 'theme_bg_install':
+      return { id: String(args.id).replace('_', ''), name: String(args.name), kind: 'image', path: demoPicture(String(args.id)), file: 'theme.svg' } as T
     case 'events_list':
       return { events: demoEvents.filter((e) => e.status === 'published' && e.end > Date.now()).sort((a, b) => a.start - b.start).map((e) => ({ ...e, author: e.authorName, going: e.going.length })) } as T
     case 'cosmetics_catalog': {
@@ -1222,7 +1226,72 @@ function demoEventsOp(action: string, body: Record<string, unknown>): unknown {
   }
   throw new Error('Неизвестное действие')
 }
-const demoRole = () => (localStorage.getItem('hytpotchi-demo-role') ?? 'owner') as 'owner' | 'admin' | 'support' | 'modeler' | 'smm' | 'promoter' | 'accountant'
+const demoRole = () => (localStorage.getItem('hytpotchi-demo-role') ?? 'owner') as 'owner' | 'admin' | 'support' | 'modeler' | 'smm' | 'promoter' | 'accountant' | 'designer'
+// Темы лаунчера и дизайнеры (ROADMAP 20, 36)
+type DemoTheme = { id: string; name: string; author: string; authorName: string; colors: { accent: string; bg: string; surface: string; text: string }; dim: number; blur: number; bg: { mime: string; parts: number; size: number } | null; status: 'draft' | 'review' | 'published' | 'rejected'; price: number | null; note?: string; sales: number }
+const demoThemes: DemoTheme[] = [
+  { id: 'theme_a1b2c3d4e5', name: 'Северное сияние', author: 'pixelart', authorName: 'PixelArt', colors: { accent: '#5ee6c8', bg: '#071018', surface: '#10202c', text: '#e8f6ff' }, dim: 30, blur: 4, bg: { mime: 'image/jpeg', parts: 2, size: 812_000 }, status: 'published', price: 149, sales: 7 },
+  { id: 'theme_b2c3d4e5f6', name: 'Тыквенный латте', author: 'pixelart', authorName: 'PixelArt', colors: { accent: '#ff9f43', bg: '#1a120c', surface: '#2a1d14', text: '#fff3e6' }, dim: 20, blur: 0, bg: null, status: 'published', price: 99, sales: 3 },
+  { id: 'theme_c3d4e5f6a7', name: 'Сакура', author: 'pixelart', authorName: 'PixelArt', colors: { accent: '#ff6fb1', bg: '#160c14', surface: '#241521', text: '#fbeaf3' }, dim: 35, blur: 2, bg: null, status: 'review', price: null, sales: 0 },
+]
+const demoDesigners = [{ nick: 'pixelart', percent: 30, earned: 7 * 149 * 30 + 3 * 99 * 30, paid: 20000, sales: 10, payouts: [{ sum: 20000, note: 'перевод на карту', by: 'Hytpotchi', at: Date.now() - 3 * 86_400_000 }] }]
+function demoThemesOp(action: string, body: Record<string, unknown>): unknown {
+  const find = () => {
+    const t = demoThemes.find((x) => x.id === body.id)
+    if (!t) throw new Error('Тема не найдена')
+    return t
+  }
+  const mine = demoRole() === 'designer'
+  switch (action) {
+    case 'themes':
+      return { themes: mine ? demoThemes.filter((t) => t.author === 'pixelart') : demoThemes, designers: mine ? demoDesigners : demoDesigners }
+    case 'themes/save': {
+      const v = body.theme as DemoTheme
+      const old = v.id ? find() : undefined
+      if (old?.status === 'published') throw new Error('Тема в магазине — попросите админа снять её с продажи, чтобы изменить')
+      if (old) return { theme: Object.assign(old, { name: v.name, colors: v.colors, dim: v.dim, blur: v.blur }) }
+      const t: DemoTheme = { ...v, id: `theme_${Date.now().toString(16).slice(-10)}`, author: 'pixelart', authorName: 'PixelArt', bg: null, status: 'draft', price: null, sales: 0 }
+      demoThemes.unshift(t)
+      return { theme: t }
+    }
+    case 'themes/bg': {
+      const t = find()
+      if (body.data === null) return { theme: Object.assign(t, { bg: null }) }
+      if (Number(body.n) < Number(body.parts) - 1) return { ok: true }
+      return { theme: Object.assign(t, { bg: { mime: body.mime, parts: body.parts, size: body.size } }) }
+    }
+    case 'themes/submit':
+      return { theme: Object.assign(find(), { status: 'review', note: undefined }) }
+    case 'themes/publish':
+      if (!demoStaff()) throw new Error('Публикуют владелец и админы')
+      return { theme: Object.assign(find(), { status: 'published', price: Number(body.price) }) }
+    case 'themes/unpublish':
+      return { theme: Object.assign(find(), { status: 'draft' }) }
+    case 'themes/reject':
+      return { theme: Object.assign(find(), { status: 'rejected', note: body.note }) }
+    case 'themes/remove':
+      demoThemes.splice(demoThemes.indexOf(find()), 1)
+      return { ok: true }
+    case 'themes/designers':
+      return { designers: demoDesigners }
+    case 'themes/percent': {
+      const nick = String(body.nick).toLowerCase()
+      let d = demoDesigners.find((x) => x.nick === nick)
+      if (!d) demoDesigners.push((d = { nick, percent: 0, earned: 0, paid: 0, sales: 0, payouts: [] }))
+      d.percent = Number(body.percent)
+      return { designer: d }
+    }
+    case 'themes/payout': {
+      const d = demoDesigners.find((x) => x.nick === String(body.nick).toLowerCase())!
+      const sum = Math.round(Number(body.sum) * 100)
+      if (sum > d.earned - d.paid) throw new Error('Это больше, чем начислено')
+      d.paid += sum
+      d.payouts.unshift({ sum, note: String(body.note ?? ''), by: 'Hytpotchi', at: Date.now() })
+      return { designer: d }
+    }
+  }
+  return null
+}
 const demoTeam: Record<string, string[]> = {
   admins: ['helper'], support: ['answerer'], modelers: ['blockmaster'], smm: ['smmqueen'], promoters: ['streamer'],
   moderators: ['answerer'], serveradmins: [], accountants: [], designers: [], organizers: [], partners: [],
@@ -1395,6 +1464,7 @@ function demoAdmin(action: string, body: Record<string, unknown>): unknown {
   if (action.startsWith('moderation/')) return demoModeration(action, body)
   if (action === 'shots/delete') return { shots: demoFriendShots().filter((x) => x.id !== body.id) }
   if (action.startsWith('smm/')) return demoSmm(action, body)
+  if (action === 'themes' || action.startsWith('themes/')) return demoThemesOp(action, body)
   if (action === 'referral' || action === 'referral/set') {
     if (action === 'referral/set') demoRefConfig = { friend: (body.friend as string) || null, three: (body.three as string) || null }
     return { config: demoRefConfig, stats: { entered: 14, rewarded: 9, blocked: 2 } }
@@ -1461,9 +1531,11 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
   switch (action) {
     case 'me': {
       const access = demoStaff()
-        ? ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'money', 'servers', 'partner', 'events', ...(role === 'owner' ? ['server'] : []), 'telegram']
+        ? ['support', 'stats', 'sales', 'models', 'themes', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'money', 'servers', 'partner', 'events', ...(role === 'owner' ? ['server'] : []), 'telegram']
         : role === 'support'
           ? ['support', 'players', 'telegram']
+          : role === 'designer'
+          ? ['themes', 'telegram']
           : role === 'accountant'
             ? ['money', 'telegram']
             : role === 'smm'

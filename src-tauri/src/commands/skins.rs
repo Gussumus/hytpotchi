@@ -255,6 +255,31 @@ pub async fn events_list(http: State<'_, HttpClient>) -> CmdResult<serde_json::V
     crate::engine::skins::cosmetics::events(&http, &server).await.map_err(err)
 }
 
+/// Темы лаунчера в магазине (ROADMAP 20)
+#[command]
+pub async fn themes_list(http: State<'_, HttpClient>) -> CmdResult<serde_json::Value> {
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    crate::engine::skins::cosmetics::themes(&http, &server).await.map_err(err)
+}
+
+/// Скачать фон темы в свои фоны (если ещё нет) и вернуть его
+#[command]
+pub async fn theme_bg_install(
+    http: State<'_, HttpClient>,
+    id: String,
+    name: String,
+    mime: String,
+    parts: u32,
+) -> CmdResult<crate::commands::appearance::Background> {
+    use crate::commands::appearance::{add_theme_bg, has_theme_bg};
+    if let Some(bg) = has_theme_bg(&id).map_err(err)? {
+        return Ok(bg);
+    }
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    let bytes = crate::engine::skins::cosmetics::theme_bg(&http, &server, &id, parts).await.map_err(err)?;
+    add_theme_bg(&id, &name, &mime, &bytes).map_err(err)
+}
+
 /// Картинка партнёрского сервера: {type, data}
 #[command]
 pub async fn partner_server_image(http: State<'_, HttpClient>, id: String) -> CmdResult<serde_json::Value> {

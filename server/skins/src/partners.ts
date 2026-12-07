@@ -255,6 +255,17 @@ export async function handlePartners(request: Request, env: AdminEnv, path: stri
     if (!raw) return json({ error: 'Нет картинки' }, 404)
     return new Response(raw, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=3600' } })
   }
+  // Темы лаунчера (ROADMAP 20): витрина и фон кусками — через релей
+  if (path === '/cosmetics/themes/list.json' && request.method === 'GET') {
+    if (!env.FRIENDS) return json({ themes: [] })
+    return json(await hubAdmin(env, 'themes/published'), 200, 'public, max-age=60')
+  }
+  const bg = /^\/cosmetics\/themebg\/(theme_[a-f0-9]{10})-(\d{1,2})\.json$/.exec(path)
+  if (bg && request.method === 'GET') {
+    const data = await env.SKINS.get(`themebg:${bg[1]}:${bg[2]}`)
+    if (!data) return json({ error: 'Нет такого куска фона' }, 404)
+    return json({ data }, 200, 'public, max-age=86400')
+  }
   // События для «Главной» (ROADMAP 37) — тоже через релей
   if (path === '/cosmetics/events/list.json' && request.method === 'GET') {
     if (!env.FRIENDS) return json({ events: [] })

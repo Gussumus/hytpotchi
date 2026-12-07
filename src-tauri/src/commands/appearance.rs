@@ -103,6 +103,45 @@ pub fn add_file(src: &Path) -> Result<Background> {
     Ok(bg)
 }
 
+/// Фон купленной темы (ROADMAP 20): кладётся рядом со своими фонами под id `theme<hex>`.
+/// Уже скачанный не качается заново
+pub fn has_theme_bg(theme_id: &str) -> Result<Option<Background>> {
+    let id = theme_id.replace('_', "");
+    Ok(read_meta(&dir()?).into_iter().find(|b| b.id == id))
+}
+
+pub fn add_theme_bg(theme_id: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<Background> {
+    let id = theme_id.replace('_', "");
+    if !valid_id(&id) {
+        bail!("Неверная тема");
+    }
+    let ext = match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        "video/mp4" => "mp4",
+        "video/webm" => "webm",
+        _ => bail!("Неизвестный формат фона темы"),
+    };
+    let kind = kind_of(ext).unwrap_or("image");
+    let d = dir()?;
+    let file = format!("{id}.{ext}");
+    std::fs::write(d.join(&file), bytes).context("Не удалось сохранить фон темы")?;
+    let bg = Background {
+        id: id.clone(),
+        name: name.chars().take(60).collect(),
+        kind: kind.into(),
+        path: d.join(&file).to_string_lossy().into_owned(),
+        file,
+    };
+    let mut list = read_meta(&d);
+    list.retain(|b| b.id != id);
+    list.push(bg.clone());
+    write_meta(&d, &list)?;
+    Ok(bg)
+}
+
 #[command]
 pub async fn background_list() -> CmdResult<Vec<Background>> {
     dir().map(|d| read_meta(&d)).map_err(err)
