@@ -497,7 +497,18 @@ pub async fn partner_server_play(http: &HttpClient, server: &str, id: &str) {
         .send()
         .await;
     if let Err(e) = sent {
-        log::info!("«Играть» на сервере {id} не отправлено: {e}");
+        // Без VPN workers.dev закрыт — тот же запрос через сайт
+        let via = Url::parse(&format!("{SITE_PROXY}?p=/api/servers/play")).expect("адрес сайта");
+        let sent = http
+            .long
+            .post(via)
+            .json(&serde_json::json!({ "id": id }))
+            .timeout(Duration::from_secs(60))
+            .send()
+            .await;
+        if let Err(e2) = sent {
+            log::info!("«Играть» на сервере {id} не отправлено: {e}; через сайт: {e2}");
+        }
     }
 }
 
@@ -620,7 +631,9 @@ fn site_proxy_url(url: &Url) -> Option<Url> {
     }
     let path = url.path();
     let nick = path.strip_prefix("/api/cosmetics/").filter(|n| !n.is_empty() && !n.contains('/'));
-    let allowed = matches!(path, "/api/shop/buy" | "/api/shop/mine") || path.starts_with("/api/shop/payment/") || nick.is_some();
+    let allowed = matches!(path, "/api/shop/buy" | "/api/shop/mine" | "/api/events/going" | "/api/servers/play")
+        || path.starts_with("/api/shop/payment/")
+        || nick.is_some();
     if !allowed || url.query().is_some() {
         return None;
     }
