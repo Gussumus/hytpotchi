@@ -221,6 +221,11 @@ function notifySound() {
 let packJob: string | null = null
 const LOG_LIMIT = 3000
 
+/** Ответ сервера «вкладка не положена» (403 «Нет доступа», вход устарел); остальные ошибки — сбой связи */
+const NO_ADMIN = /нет доступа|войти|войдите|сеанс|не подключена|не аккаунт|заблокирован/i
+/** Отложенная повторная проверка админки после сбоя связи */
+let adminRetry: ReturnType<typeof setTimeout> | null = null
+
 export const useStore = create<State>((set, get) => ({
   screen: 'home',
   instanceTab: savedTab('hyt.instanceTab', ['mods', 'worlds', 'servers', 'screenshots', 'console'], 'mods'),
@@ -272,8 +277,18 @@ export const useStore = create<State>((set, get) => ({
           run: () => get().setScreen('admin'),
         })
       }
-    } catch {
-      set({ admin: null, screen: get().screen === 'admin' ? 'home' : get().screen })
+    } catch (e) {
+      // Вкладку убираем, только если сервер ответил «нет доступа» (роль сняли, токен не тот).
+      // Сбой связи (Cloudflare без VPN «замерзает», сервер перезапускается) — оставляем как было и
+      // переспрашиваем через 30 с: иначе один таймаут при запуске прятал админку до перезапуска.
+      if (NO_ADMIN.test((e as Error).message ?? '')) {
+        set({ admin: null, screen: get().screen === 'admin' ? 'home' : get().screen })
+      } else if (!adminRetry) {
+        adminRetry = setTimeout(() => {
+          adminRetry = null
+          void get().checkAdmin()
+        }, 30_000)
+      }
     }
   },
 
@@ -532,8 +547,12 @@ export const useStore = create<State>((set, get) => ({
     // Объявление — раз в 5 минут, праздник — раз в 30; новые сообщения админам — раз в минуту
     setInterval(() => void get().loadAnnouncement(), 5 * 60_000)
     setInterval(() => void get().loadHoliday(), 30 * 60_000)
+    // Админам — раз в минуту (новые обращения); остальным — раз в 10 минут, чтобы выданная роль
+    // (например, 3D-модельера) появилась без перезапуска лаунчера
+    let adminTicks = 0
     setInterval(() => {
-      if (get().admin) void get().checkAdmin()
+      adminTicks++
+      if (get().admin || adminTicks % 10 === 0) void get().checkAdmin()
     }, 60_000)
     api.systemInfo().then((system) => set({ system })).catch(() => {})
     api
