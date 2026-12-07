@@ -1929,3 +1929,47 @@ input[type='range']::-webkit-slider-thumb {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* «Главная» → «Скоро»: события (ROADMAP 37) */
+.event-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+.event-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+}
+.event-card.live {
+  border-color: color-mix(in srgb, #3ecf6e 55%, transparent);
+}
+.event-card h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.event-when {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.event-desc {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.event-prizes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.event-actions {
+  margin-top: auto;
+  padding-top: 6px;
+  gap: 8px;
+  align-items: center;
+}

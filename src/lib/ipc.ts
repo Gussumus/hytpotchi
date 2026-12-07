@@ -248,6 +248,8 @@ export const api = {
   cosmeticsCatalog: () => call<{ version: number; shop?: boolean; items: CosmeticDef[]; sales?: ActiveSale[] }>('cosmetics_catalog'),
   /** Партнёрские серверы для «Главной» (ROADMAP 16) */
   partnerServers: () => call<{ servers: PartnerServerCard[]; bot: string | null }>('partner_servers'),
+  /** События для «Главной» (ROADMAP 37) */
+  eventsList: () => call<{ events: GameEventCard[] }>('events_list'),
   partnerServerImage: (id: string) => call<{ type: string; data: string }>('partner_server_image', { id }),
   partnerServerPlay: (id: string) => call<void>('partner_server_play', { id }),
   cosmeticsMesh: async (path: string) => {
@@ -292,7 +294,7 @@ export const api = {
   achievementsSync: (accountId: string, ids: string[]) =>
     call<{ achievements: { id: string; icon: string; name: string; desc: string; at: number }[]; total: number }>('achievements_sync', { accountId, ids }),
   /** «Пригласи друга»: me | enter {code} | device {played} (метку компьютера добавляет лаунчер); код блогера: promo/me | promo/enter {code} */
-  referral: <T = ReferralView>(accountId: string, action: 'me' | 'enter' | 'device' | 'promo/me' | 'promo/enter' | 'rate/me' | 'rate/vote' | 'badges/me' | 'badges/main' | 'badges/of', body?: Record<string, unknown>) =>
+  referral: <T = ReferralView>(accountId: string, action: 'me' | 'enter' | 'device' | 'promo/me' | 'promo/enter' | 'rate/me' | 'rate/vote' | 'badges/me' | 'badges/main' | 'badges/of' | 'events/going', body?: Record<string, unknown>) =>
     call<T>('referral_call', { accountId, action, body: body ?? null }),
   holidayGift: (accountId: string) => call<{ gift: { item: string; name: string } | null; granted: boolean }>('holiday_gift', { accountId }),
   sharedSkinsGet: () => call<SharedSkins>('shared_skins_get'),
@@ -361,4 +363,21 @@ export interface PartnerServerCard {
   max: number | null
   /** Не отвечает (меньше суток) */
   down: boolean
+}
+
+/** Событие на «Главной» (events.ts → publicEvent) */
+export interface GameEventCard {
+  id: string
+  title: string
+  description: string
+  start: number
+  end: number
+  where:
+    | { kind: 'server'; serverId: string; name: string; address: string; version: string; loader: string }
+    | { kind: 'world'; host: string }
+    | { kind: 'any' }
+  prizes: string[]
+  author: string
+  going: number
+  winners: { nick: string; item: string }[]
 }

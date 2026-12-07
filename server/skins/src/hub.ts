@@ -55,6 +55,7 @@ import { EMPTY_MONITOR, type MonitorState } from './monitor.ts'
 import type { SalesConfig } from './sales.ts'
 import { ledgerRow } from './money.ts'
 import { ServerError, Servers, type PingResult } from './servers.ts'
+import { EventError, Events } from './events.ts'
 
 export interface StorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>
@@ -399,6 +400,8 @@ export class Hub {
   shots: Shots
   /** Партнёрские серверы (ROADMAP 16, 34, 38) */
   servers: Servers
+  /** События и объявления по расписанию (ROADMAP 37, 6) */
+  events: Events
 
   constructor(
     storage: StorageLike,
@@ -417,6 +420,7 @@ export class Hub {
     this.admin = new AdminStore(storage, now)
     this.inbox = new Inbox(storage, now)
     this.servers = new Servers(storage, now)
+    this.events = new Events(storage, now)
     this.referrals = new Referrals({
       storage,
       now,
@@ -748,12 +752,92 @@ export class Hub {
         return { config: await this.admin.setHolidayConfig(body.config as HolidayConfig) }
       case 'sales/set':
         return { config: await this.admin.setSalesConfig(body.config as SalesConfig) }
-      case 'announce':
-        return { announcement: await this.admin.announcement() }
+      // Объявления: очередь по расписанию (events.ts, ROADMAP 6); at — начало (по нему лаунчер помнит «скрыто»)
+      case 'announce': {
+        const a = await this.events.current()
+        return { announcement: a ? { text: a.text, by: a.by, at: a.start } : null }
+      }
       case 'announce/set': {
-        const announcement = await this.admin.setAnnouncement(String(body.text ?? ''), String(body.by ?? ''))
-        if (announcement) await this.inbox.addAll('announce', announcement.text)
-        return { announcement }
+        // Старая кнопка: заменить то, что идёт сейчас (пустой текст — убрать)
+        await this.events.endCurrent()
+        const text = String(body.text ?? '').trim()
+        if (!text) return { announcement: null }
+        const a = await this.events.addAnnouncement(text, String(body.by ?? ''))
+        await this.inbox.addAll('announce', a.text)
+        return { announcement: { text: a.text, by: a.by, at: a.start } }
+      }
+      case 'announce/queue':
+        return { queue: await this.events.queue() }
+      case 'announce/add': {
+        const a = await this.events.addAnnouncement(body.text, String(body.by ?? ''), body.start, body.end)
+        if (a.sent) await this.inbox.addAll('announce', a.text)
+        return { announcement: a, queue: await this.events.queue() }
+      }
+      case 'announce/remove':
+        await this.events.removeAnnouncement(String(body.id ?? ''))
+        return { queue: await this.events.queue() }
+      // Крон: начавшиеся объявления — в колокольчик; воркер делает автопост
+      case 'announce/due': {
+        const due = await this.events.dueAnnouncements()
+        for (const a of due) await this.inbox.addAll('announce', a.text)
+        return { due }
+      }
+      // События (ROADMAP 37): права проверяет воркер
+      case 'events/all':
+        return { events: await this.events.all(), prizes: await this.events.prizes(), trusted: await this.events.trusted() }
+      case 'events/upcoming':
+        return { events: await this.events.upcoming() }
+      case 'events/get':
+        return { event: await this.events.get(String(body.id ?? '')) }
+      case 'events/save':
+        return { event: await this.events.save((body.event ?? {}) as Record<string, unknown>, body.by as { nick: string; name: string; staff: boolean }, await this.events.prizes()) }
+      case 'events/submit':
+        return { event: await this.events.submit(String(body.id ?? ''), !!body.publish, String(body.by ?? '')) }
+      case 'events/reject':
+        return { event: await this.events.reject(String(body.id ?? ''), body.note) }
+      case 'events/remove':
+        await this.events.remove(String(body.id ?? ''))
+        return { ok: true }
+      case 'events/winners':
+        return { event: await this.events.setWinners(String(body.id ?? ''), body.winners, body.by as { nick: string; staff: boolean }) }
+      case 'events/prizes/set':
+        return { prizes: await this.events.setPrizes(Array.isArray(body.items) ? body.items.map(String) : []) }
+      case 'events/trust':
+        return { trusted: await this.events.setTrusted(String(body.nick ?? ''), !!body.trusted) }
+      case 'events/remind': {
+        const due = await this.events.dueReminders()
+        for (const e of due) {
+          for (const nick of e.going) {
+            const user = await this.userByNick(nick)
+            if (user) await this.inbox.add(user.id, 'announce', `⏰ Через час: «${e.title}». Вы отметили «Пойду».`)
+          }
+        }
+        return { due: due.map((e) => ({ id: e.id, title: e.title, start: e.start })) }
+      }
+      // Подарок всем (ROADMAP 25): список ников — все, заходившие за N дней
+      case 'gift/targets': {
+        const list = this.storage.list
+        if (!list) return { nicks: [] }
+        const accounts = (await list.call(this.storage, { prefix: 'acc:' })) as Map<string, User>
+        const days = Number(body.days) || 0
+        let nicks = [...accounts.values()].filter((u) => !u.ban).map((u) => u.nick)
+        if (days > 0) {
+          const seen = (await list.call(this.storage, { prefix: 'p:' })) as Map<string, Presence>
+          const cut = this.now() - days * 86_400_000
+          const active = new Set([...accounts.values()].filter((u) => (seen.get(`p:${u.id}`)?.lastSeen ?? 0) >= cut).map((u) => u.id))
+          nicks = [...accounts.values()].filter((u) => active.has(u.id) && !u.ban).map((u) => u.nick)
+        }
+        return { nicks }
+      }
+      case 'notify/many': {
+        let sent = 0
+        for (const nick of Array.isArray(body.nicks) ? body.nicks.slice(0, 200) : []) {
+          const user = await this.userByNick(cleanNick(nick))
+          if (!user) continue
+          await this.inbox.add(user.id, String(body.kind ?? 'gift') as NoticeKind, String(body.text ?? ''))
+          sent++
+        }
+        return { sent }
       }
       // Уведомление игроку от воркера (подарок из магазина и т. п.) — по нику
       case 'notify': {
@@ -1733,11 +1817,14 @@ export class Hub {
           return json(await this.ratings.mine(me.id, body.version))
         case '/api/rate/vote':
           return json(await this.ratings.vote(me, body.version, body.vote, body.text))
+        // «Пойду» на событие (ROADMAP 37)
+        case '/api/events/going':
+          return json(await this.events.going(String(body.id ?? ''), me.nick, !!body.going))
         default:
           throw new HttpError(404, 'Нет такого действия')
       }
     } catch (e) {
-      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError || e instanceof ServerError) return json({ error: e.message }, e.status)
+      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError || e instanceof ServerError || e instanceof EventError) return json({ error: e.message }, e.status)
       return json({ error: 'Внутренняя ошибка сервера' }, 500)
     }
   }

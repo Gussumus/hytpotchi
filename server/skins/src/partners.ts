@@ -11,6 +11,7 @@ import { hubAdmin, monitorState, notifyOwner, type AdminEnv } from './admin-rout
 import { telegram } from './monitor.ts'
 import { linkOf } from './tgadmin.ts'
 import { shopEnabled } from './shop.ts'
+import { autoShare } from './smm-auto.ts'
 import {
   cleanAddress,
   cleanDescription,
@@ -254,6 +255,11 @@ export async function handlePartners(request: Request, env: AdminEnv, path: stri
     if (!raw) return json({ error: 'Нет картинки' }, 404)
     return new Response(raw, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=3600' } })
   }
+  // События для «Главной» (ROADMAP 37) — тоже через релей
+  if (path === '/cosmetics/events/list.json' && request.method === 'GET') {
+    if (!env.FRIENDS) return json({ events: [] })
+    return json(await hubAdmin(env, 'events/upcoming'), 200, 'public, max-age=60')
+  }
   if (path === '/api/servers/play' && request.method === 'POST') {
     const body = (await request.json().catch(() => ({}))) as { id?: unknown }
     if (typeof body.id === 'string' && /^[a-z0-9]{12}$/.test(body.id) && env.FRIENDS) await hubAdmin(env, 'servers/play', { id: body.id })
@@ -294,6 +300,17 @@ export async function checkServers(env: AdminEnv, connect: Connect): Promise<{ c
     )
   }
   return { checked: list.length, events }
+}
+
+// ── События и объявления по расписанию (крон) ───────────────────────────────
+
+/** Начавшиеся объявления — автопост; за час до события — колокольчик «Пойду» и автопост */
+export async function eventsCron(env: AdminEnv) {
+  if (!env.FRIENDS) return
+  const { due } = await hubAdmin<{ due: { text: string }[] }>(env, 'announce/due')
+  for (const a of due) await autoShare(env, 'announce', null, `📢 ${a.text}`).catch((e) => console.error('Автопост объявления', e))
+  const r = await hubAdmin<{ due: { id: string; title: string; start: number }[] }>(env, 'events/remind')
+  for (const e of r.due) await autoShare(env, 'announce', `event-soon:${e.id}`, `⏰ Через час начинается «${e.title}». Заходите в лаунчер Hytpotchi!`).catch((x) => console.error('Автопост события', x))
 }
 
 // ── «Состояние Hytpotchi» ───────────────────────────────────────────────────

@@ -248,6 +248,13 @@ pub async fn partner_servers(http: State<'_, HttpClient>) -> CmdResult<serde_jso
     crate::engine::skins::cosmetics::partner_servers(&http, &server).await.map_err(err)
 }
 
+/// События для «Главной» (ROADMAP 37)
+#[command]
+pub async fn events_list(http: State<'_, HttpClient>) -> CmdResult<serde_json::Value> {
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    crate::engine::skins::cosmetics::events(&http, &server).await.map_err(err)
+}
+
 /// Картинка партнёрского сервера: {type, data}
 #[command]
 pub async fn partner_server_image(http: State<'_, HttpClient>, id: String) -> CmdResult<serde_json::Value> {
@@ -449,7 +456,7 @@ pub async fn referral_call(
     action: String,
     body: Option<serde_json::Value>,
 ) -> CmdResult<serde_json::Value> {
-    if !matches!(action.as_str(), "me" | "enter" | "device" | "promo/me" | "promo/enter" | "rate/me" | "rate/vote" | "badges/me" | "badges/main" | "badges/of") {
+    if !matches!(action.as_str(), "me" | "enter" | "device" | "promo/me" | "promo/enter" | "rate/me" | "rate/vote" | "badges/me" | "badges/main" | "badges/of" | "events/going") {
         return Err("Нет такого действия".into());
     }
     let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;

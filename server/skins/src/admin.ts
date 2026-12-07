@@ -488,22 +488,7 @@ export class AdminStore {
     return clean
   }
 
-  // ---------- Объявление ----------
-
-  async announcement(): Promise<Announcement | null> {
-    return (await this.storage.get<Announcement>('announce')) ?? null
-  }
-
-  async setAnnouncement(text: string, by: string): Promise<Announcement | null> {
-    const clean = text.replace(/\s+/g, ' ').trim().slice(0, MAX_ANNOUNCE)
-    if (!clean) {
-      await this.storage.delete('announce')
-      return null
-    }
-    const a = { text: clean, by, at: this.now() }
-    await this.storage.put('announce', a)
-    return a
-  }
+  // Объявления — очередь по расписанию в events.ts (ROADMAP 6)
 
   // ---------- Счётчики ----------
 

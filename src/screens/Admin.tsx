@@ -14,6 +14,7 @@ import { ShotsAdmin } from '../components/ShotsAdmin'
 import { ModerationAdmin } from '../components/ModerationAdmin'
 import { MoneyAdmin } from '../components/MoneyAdmin'
 import { PartnerAdmin, ServersAdmin } from '../components/ServersAdmin'
+import { AnnounceQueue, EventsAdmin, GiftAll } from '../components/EventsAdmin'
 import { RefundBox, STATUS, STATUS_CLS, type AdminPayment } from '../components/RefundBox'
 import { PromoAdmin, SmmAdmin } from '../components/SmmAdmin'
 // Конвертер моделей тяжёлый (glTF + упрощение сетки) — грузим, только когда открыли вкладку
@@ -69,6 +70,7 @@ type Tab =
   | 'moderation'
   | 'money'
   | 'servers'
+  | 'events'
   | 'partner'
 
 /** Разделы, сгруппированные по смыслу, — в боковом меню админки */
@@ -95,6 +97,7 @@ const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }
     tabs: [
       { id: 'smm', label: 'SMM', icon: <IconMegaphone size={15} /> },
       { id: 'promo', label: 'Блогеры', icon: <IconUsers size={15} /> },
+      { id: 'events', label: 'События', icon: <IconClock size={15} /> },
       { id: 'servers', label: 'Серверы', icon: <IconServer size={15} /> },
       { id: 'partner', label: 'Мой сервер', icon: <IconServer size={15} /> },
       { id: 'announce', label: 'Объявление', icon: <IconMegaphone size={15} /> },
@@ -248,9 +251,16 @@ export function Admin() {
         {tab === 'money' && <MoneyAdmin accountId={account.id} owner={admin.owner} />}
         {tab === 'moderation' && <ModerationAdmin accountId={account.id} me={admin.nick} />}
         {tab === 'players' && <PlayersPanel accountId={account.id} open={playerNick} readOnly={!staff} owner={admin.owner} />}
+        {tab === 'players' && staff && <GiftAll accountId={account.id} />}
         {tab === 'crashes' && <CrashesPanel accountId={account.id} />}
         {tab === 'admins' && <AdminsPanel accountId={account.id} owner={admin.owner} />}
-        {tab === 'announce' && <AnnouncePanel accountId={account.id} />}
+        {tab === 'announce' && (
+          <>
+            <AnnouncePanel accountId={account.id} />
+            <AnnounceQueue accountId={account.id} />
+          </>
+        )}
+        {tab === 'events' && <EventsAdmin accountId={account.id} me={admin.nick} staff={staff} owner={admin.owner} />}
         {tab === 'server' && <ServerAdmin accountId={account.id} />}
         {tab === 'journal' && <JournalAdmin accountId={account.id} />}
         {tab === 'telegram' && <TelegramAdmin accountId={account.id} owner={admin.owner} />}

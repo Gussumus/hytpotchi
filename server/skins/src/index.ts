@@ -46,7 +46,7 @@ import {
   saveMonitorState,
   shopNotify,
 } from './admin-routes.ts'
-import { checkServers, handlePartners } from './partners.ts'
+import { checkServers, eventsCron, handlePartners } from './partners.ts'
 import type { Connect } from './servers.ts'
 import { seasonKey, THEMES } from './holiday.ts'
 import { serveDownload } from './backup.ts'
@@ -309,6 +309,12 @@ const worker = {
     } catch (e) {
       console.error('Автопосты', e)
     }
+    // Объявления по расписанию и напоминания о событиях (ROADMAP 6, 37)
+    try {
+      await eventsCron(env)
+    } catch (e) {
+      console.error('События и объявления', e)
+    }
     // Партнёрские серверы: опросить, упавшие больше суток — скрыть (ROADMAP 34)
     try {
       const { connect } = await import('cloudflare:sockets')
@@ -385,7 +391,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
 
     // Партнёрские серверы: список и картинки для лаунчера (через релей), «Играть» (partners.ts)
-    if (path.startsWith('/cosmetics/servers/') || path.startsWith('/cosmetics/srvimg/') || path === '/api/servers/play') {
+    if (path.startsWith('/cosmetics/servers/') || path.startsWith('/cosmetics/srvimg/') || path === '/cosmetics/events/list.json' || path === '/api/servers/play') {
       const res = await handlePartners(request, env, path)
       if (res) return res
     }
@@ -405,7 +411,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     const adminRes = await handleAdmin(request, env, path)
     if (adminRes) return adminRes
 
-    if (path.startsWith('/api/friends/') || path.startsWith('/api/account/') || path.startsWith('/api/promo/') || path.startsWith('/api/rate/')) {
+    if (path.startsWith('/api/friends/') || path.startsWith('/api/account/') || path.startsWith('/api/promo/') || path.startsWith('/api/rate/') || path === '/api/events/going') {
       if (!env.FRIENDS) return error('Аккаунты на этом сервере не включены — обновите его (wrangler deploy)', 501)
       const res = await hubOf(env).fetch(request)
       // Новый владелец ника — старый скин с этим ником (от прежних офлайн-игроков) убираем

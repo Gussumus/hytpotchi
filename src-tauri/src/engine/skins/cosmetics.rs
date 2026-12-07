@@ -414,7 +414,7 @@ pub async fn achievements(http: &HttpClient, vault: &SecretsVault, server: &str,
 
 /// «Пригласи друга»: me | enter {code} | device {device, played}; код блогера: promo/me | promo/enter {code}; оценка: rate/me | rate/vote
 pub async fn referral(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, action: &str, body: Value) -> Result<Value> {
-    let path = if action.starts_with("promo/") || action.starts_with("rate/") || action.starts_with("badges/") { action.to_string() } else { format!("referral/{action}") };
+    let path = if action.starts_with("promo/") || action.starts_with("rate/") || action.starts_with("badges/") || action.starts_with("events/") { action.to_string() } else { format!("referral/{action}") };
     authed(http, vault, account, |c| c.post(format!("{server}/api/{path}")).json(&body)).await
 }
 
@@ -447,6 +447,11 @@ pub async fn partner_servers(http: &HttpClient, server: &str) -> Result<Value> {
         }
         Err(e) => cached_json(&cache).ok_or(e),
     }
+}
+
+/// События для «Главной» (ROADMAP 37): {events}. Через релей, как и серверы
+pub async fn events(http: &HttpClient, server: &str) -> Result<Value> {
+    get_cosmetic_json(http, server, "/cosmetics/events/list.json").await
 }
 
 /// Картинка партнёрского сервера: {type, data} (base64)

@@ -89,6 +89,7 @@ import { EMPTY_MONITOR, telegram, type MonitorEnv, type MonitorState } from './m
 import { botName, linkCode, linkOf, LINK_TTL, notifyTeam, setup as setupTelegram, unlink } from './tgadmin.ts'
 import { approveApp, health, notifyServerAdmins, putImage, rejectApp } from './partners.ts'
 import { ServerError } from './servers.ts'
+import type { GameEvent } from './events.ts'
 import { cleanFilter, filterRows, toCsv, totals, type LedgerRow } from './money.ts'
 import { cancelRefund, finishRefund, owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, startRefund, type ShopEnv } from './shop.ts'
 import { publishPost } from './smm-publish.ts'
@@ -357,6 +358,8 @@ const SERVERADMIN_OPS = [
 ]
 /** Партнёр-сервер (ROADMAP 38): только своя карточка */
 const PARTNER_OPS = ['partner', 'partner/save', 'partner/address', 'partner/image']
+/** Организатор (ROADMAP 37): свои события, призы из призового списка, объявления по расписанию */
+const ORGANIZER_OPS = ['events', 'events/save', 'events/submit', 'events/remove', 'events/winners', 'announce/queue', 'announce/add', 'announce/remove']
 /** Бухгалтер (ROADMAP 35): «Деньги», возвраты, выплаты блогерам. Цены, скидки и роли — нет */
 const ACCOUNTANT_OPS = [
   'money', 'money/csv', 'money/import',
@@ -384,7 +387,7 @@ export const ROLE_DEFS: RoleDef[] = [
   { key: 'moderator', list: 'moderators', name: 'Модератор', icon: '⚖️', tabs: ['moderation', 'telegram'], ops: [...TG_OPS, ...MODERATOR_OPS], grantBy: 'owner' },
   { key: 'support', list: 'support', name: 'Поддержка', icon: '💬', tabs: ['support', 'players', 'telegram'], ops: SUPPORT_OPS, grantBy: 'staff' },
   { key: 'serveradmin', list: 'serveradmins', name: 'Админ серверов', icon: '🖥️', tabs: ['servers', 'telegram'], ops: [...TG_OPS, ...SERVERADMIN_OPS], grantBy: 'owner' },
-  { key: 'organizer', list: 'organizers', name: 'Организатор', icon: '🎉', tabs: ['events', 'telegram'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'organizer', list: 'organizers', name: 'Организатор', icon: '🎉', tabs: ['events', 'telegram'], ops: [...TG_OPS, ...ORGANIZER_OPS], grantBy: 'owner' },
   { key: 'modeler', list: 'modelers', name: '3D-модельер', icon: '🧊', tabs: ['models'], ops: MODELER_OPS, grantBy: 'staff' },
   { key: 'designer', list: 'designers', name: 'Дизайнер тем', icon: '🎨', tabs: ['themes', 'telegram'], ops: [...TG_OPS], grantBy: 'owner' },
   { key: 'smm', list: 'smm', name: 'SMM', icon: '📣', tabs: ['smm'], ops: SMM_OPS, grantBy: 'staff' },
@@ -582,6 +585,9 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
 /** Действия админки, которые только смотрят, — в журнал не пишутся */
 const READ_OPS = new Set([
   'me',
+  'events',
+  'announce/queue',
+  'gift/targets',
   'servers',
   'servers/health',
   'partner',
@@ -896,6 +902,100 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
           if (e instanceof ShopError) return json({ error: e.message }, e.status)
           throw e
         }
+      }
+
+      // ---------- События и объявления по расписанию (ROADMAP 37, 6; events.ts) ----------
+      case 'events': {
+        const r = await hubAdmin<{ events: GameEvent[]; prizes: string[]; trusted: string[] }>(env, 'events/all')
+        const me = role.nick.toLowerCase()
+        // Организатор видит свои и опубликованные; админы — все
+        const events = role.staff ? r.events : r.events.filter((e) => e.author === me || e.status === 'published' || e.status === 'done')
+        return json({ events, prizes: r.prizes, trusted: role.staff ? r.trusted : undefined, iAmTrusted: r.trusted.includes(me) })
+      }
+      case 'events/save':
+        return json(await hubAdmin(env, 'events/save', { event: body.event, by: { nick: role.nick, name: role.nick, staff: role.staff } }))
+      case 'events/submit':
+      case 'events/publish': {
+        const { event } = await hubAdmin<{ event: GameEvent }>(env, 'events/get', { id: body.id })
+        if (event.author !== role.nick.toLowerCase() && !role.staff) return json({ error: 'Это событие другого организатора' }, 403)
+        if (op === 'events/publish' && !role.staff) return json({ error: 'Публикуют админы' }, 403)
+        const trusted = (await hubAdmin<{ trusted: string[] }>(env, 'events/all')).trusted.includes(role.nick.toLowerCase())
+        const publish = role.staff || trusted
+        const r = await hubAdmin<{ event: GameEvent }>(env, 'events/submit', { id: body.id, publish, by: role.nick })
+        if (publish) {
+          await autoShare(env, 'announce', `event:${r.event.id}`, `🎉 ${r.event.title}\n${new Date(r.event.start + 3 * 3_600_000).toISOString().slice(0, 16).replace('T', ' ')} МСК\n${r.event.description}`).catch((e) => console.error('Автопост события', e))
+          if (r.event.author !== role.nick.toLowerCase()) await hubAdmin(env, 'notify', { nick: r.event.author, kind: 'announce', text: `✅ Событие «${r.event.title}» опубликовано` }).catch(() => {})
+        } else {
+          await notifyTeam(env, new URL(request.url).origin, `🎉 Событие от ${role.nick} ждёт одобрения: «${r.event.title}». Решить — «Админ» → «События».`, 'staff')
+        }
+        return json(r)
+      }
+      case 'events/reject': {
+        const r = await hubAdmin<{ event: GameEvent }>(env, 'events/reject', { id: body.id, note: body.note })
+        await hubAdmin(env, 'notify', { nick: r.event.author, kind: 'announce', text: `↩️ Событие «${r.event.title}» вернули на доработку: ${r.event.note}` }).catch(() => {})
+        return json(r)
+      }
+      case 'events/remove': {
+        const { event } = await hubAdmin<{ event: GameEvent }>(env, 'events/get', { id: body.id })
+        if (!role.staff && (event.author !== role.nick.toLowerCase() || event.status === 'published' || event.status === 'done')) {
+          return json({ error: 'Опубликованное событие убирают админы' }, 403)
+        }
+        return json(await hubAdmin(env, 'events/remove', { id: body.id }))
+      }
+      // Победители: призы выдаются сразу (own:<ник>), победителю — уведомление, в журнале — кто кому что
+      case 'events/winners': {
+        const r = await hubAdmin<{ event: GameEvent }>(env, 'events/winners', { id: body.id, winners: body.winners, by: { nick: role.nick, staff: role.staff } })
+        for (const w of r.event.winners) {
+          const have = await owned(env, w.nick)
+          if (!have.includes(w.item)) await setOwned(env, w.nick, [...have, w.item])
+          const name = CATALOG.find((c) => c.id === w.item)?.name ?? w.item
+          await hubAdmin(env, 'notify', { nick: w.nick, kind: 'gift', text: `🏆 Приз за «${r.event.title}»: «${name}» — уже в «Косметике»` }).catch(() => {})
+        }
+        return json(r)
+      }
+      case 'events/prizes/set': {
+        const items = Array.isArray(body.items) ? body.items.map(String) : []
+        const bad = items.find((id) => !CATALOG.some((c) => c.id === id && !c.draft))
+        if (bad) return json({ error: `Нет такого предмета: ${bad}` }, 400)
+        return json(await hubAdmin(env, 'events/prizes/set', { items }))
+      }
+      case 'events/trust':
+        if (!role.owner) return json({ error: 'Доверенных организаторов отмечает владелец' }, 403)
+        return json(await hubAdmin(env, 'events/trust', { nick: body.nick, trusted: body.trusted }))
+      case 'announce/queue':
+        return json(await hubAdmin(env, 'announce/queue'))
+      case 'announce/add': {
+        const r = await hubAdmin<{ announcement: { text: string; sent: boolean }; queue: unknown }>(env, 'announce/add', { text: body.text, start: body.start, end: body.end, by: role.nick })
+        if (r.announcement.sent) await autoShare(env, 'announce', null, `📢 ${r.announcement.text}`).catch((e) => console.error('Автопост объявления', e))
+        return json(r)
+      }
+      case 'announce/remove':
+        return json(await hubAdmin(env, 'announce/remove', { id: body.id }))
+
+      // ---------- Подарок всем (ROADMAP 25) ----------
+      case 'gift/targets': {
+        const target = body.target
+        if (target === 'nicks') {
+          const nicks = [...new Set((Array.isArray(body.nicks) ? body.nicks : String(body.nicks ?? '').split(/[\s,;]+/)).map((n: unknown) => String(n).trim()).filter((n: string) => NAME_RE.test(n)))]
+          return json({ nicks })
+        }
+        return json(await hubAdmin(env, 'gift/targets', { days: target === 'active' ? Math.max(1, Math.min(365, Number(body.days) || 30)) : 0 }))
+      }
+      // Порция до 100 ников: выдать предмет и сообщить в колокольчик
+      case 'gift/run': {
+        const item = CATALOG.find((c) => c.id === body.item && !c.draft)
+        if (!item) return json({ error: 'Нет такого предмета' }, 400)
+        const nicks = (Array.isArray(body.nicks) ? body.nicks : []).map(String).filter((n: string) => NAME_RE.test(n)).slice(0, 100)
+        let granted = 0
+        for (const nick of nicks) {
+          const have = await owned(env, nick)
+          if (have.includes(item.id)) continue
+          await setOwned(env, nick, [...have, item.id])
+          granted++
+        }
+        const text = String(body.text ?? '').trim().slice(0, 200) || `🎁 Подарок от Hytpotchi: «${item.name}» — уже в «Косметике»`
+        const { sent } = await hubAdmin<{ sent: number }>(env, 'notify/many', { nicks, kind: 'gift', text })
+        return json({ granted, notified: sent, count: nicks.length })
       }
 
       // ---------- Партнёрские серверы (ROADMAP 16, 34, 38; partners.ts) ----------

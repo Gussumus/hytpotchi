@@ -11,6 +11,7 @@ import { PlayButton } from '../components/PlayButton'
 import { IconArrowRight, IconClock, IconFolder, IconPackage, IconPlay, IconPlus, IconUpload } from '../components/Icons'
 import { groupInstances } from '../components/Sidebar'
 import { PartnerServers } from '../components/PartnerServers'
+import { UpcomingEvents } from '../components/UpcomingEvents'
 
 function Continue({ inst }: { inst: Instance }) {
   const openInstance = useStore((s) => s.openInstance)
@@ -202,6 +203,8 @@ export function Home() {
       </div>
 
       {recent ? <Continue inst={recent} /> : <Welcome />}
+
+      <UpcomingEvents />
 
       {instances.length > 0 && (
         <>

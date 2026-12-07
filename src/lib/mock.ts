@@ -591,6 +591,8 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       return { type: 'image/svg+xml', data: demoPicture(`a1b2c3d4e5f6a7${String(args.id).slice(-2)}`).split(',')[1] } as T
     case 'partner_server_play':
       return null as T
+    case 'events_list':
+      return { events: demoEvents.filter((e) => e.status === 'published' && e.end > Date.now()).sort((a, b) => a.start - b.start).map((e) => ({ ...e, author: e.authorName, going: e.going.length })) } as T
     case 'cosmetics_catalog': {
       // Демо-акция: −20% на пару предметов
       const saleItems = ['crown', 'santa_hat', 'halo']
@@ -615,6 +617,14 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'referral_call': {
       await sleep(250)
       const body = (args.body ?? {}) as Record<string, unknown>
+      // «Пойду» на событие (ROADMAP 37)
+      if (args.action === 'events/going') {
+        const e = demoEvents.find((x) => x.id === body.id)
+        if (!e) throw new Error('Событие не найдено')
+        e.going = e.going.filter((g) => g !== 'hytpotchi')
+        if (body.going) e.going.push('hytpotchi')
+        return r({ going: e.going.length, me: !!body.going })
+      }
       // Значки у ника (ROADMAP 39)
       if (args.action === 'badges/main') {
         if (body.id && body.id !== 'none' && !demoBadgesOf('hytpotchi').badges.some((b) => b.id === body.id)) throw new Error('Такого значка у вас нет')
@@ -1145,6 +1155,73 @@ function demoServersOp(action: string, body: Record<string, unknown>): unknown {
   }
   throw new Error('Неизвестное действие')
 }
+/** Демо: события, объявления по расписанию, подарок всем (ROADMAP 37, 6, 25) */
+type DemoEvent = {
+  id: string; title: string; description: string; start: number; end: number; where: Record<string, string>; prizes: string[]
+  author: string; authorName: string; status: 'draft' | 'review' | 'published' | 'rejected' | 'done'; note?: string; going: string[]; winners: { nick: string; item: string }[]
+}
+const H = 3_600_000
+const demoEvents: DemoEvent[] = [
+  { id: 'ev0000000001', title: 'Строительный конкурс «Замки»', description: 'Стройте замок на КрафтЛэнде за 2 часа. Жюри выберет три лучших — призы из косметики.', start: Date.now() + 26 * H, end: Date.now() + 28 * H, where: { kind: 'server', serverId: 'aaaaaaaaaa01', name: 'КрафтЛэнд', address: 'play.craftland.ru', version: '1.20.1', loader: 'fabric' }, prizes: ['crown', 'halo'], author: 'helper', authorName: 'Helper', status: 'published', going: ['alex', 'steve', 'mia'], winners: [] },
+  { id: 'ev0000000002', title: 'Прятки', description: 'Классические прятки в мире организатора. Заходите через «Друзья».', start: Date.now() - 0.5 * H, end: Date.now() + 1.5 * H, where: { kind: 'world', host: 'Helper' }, prizes: ['halo'], author: 'hytpotchi', authorName: 'Hytpotchi', status: 'published', going: ['alex'], winners: [] },
+  { id: 'ev0000000003', title: 'Паркур-забег', description: 'Кто быстрее пройдёт трассу — получит приз.', start: Date.now() + 72 * H, end: Date.now() + 74 * H, where: { kind: 'any' }, prizes: [], author: 'helper', authorName: 'Helper', status: 'review', going: [], winners: [] },
+]
+let demoPrizes = ['crown', 'halo', 'santa_hat']
+let demoTrusted: string[] = []
+let demoQueue = [{ id: 'an0000000001', text: 'В пятницу в 18:00 — строительный конкурс!', by: 'Hytpotchi', start: Date.now() + 20 * H, end: Date.now() + 30 * H }]
+function demoEventsOp(action: string, body: Record<string, unknown>): unknown {
+  const find = () => {
+    const e = demoEvents.find((x) => x.id === body.id)
+    if (!e) throw new Error('Событие не найдено')
+    return e
+  }
+  switch (action) {
+    case 'events':
+      return { events: demoEvents, prizes: demoPrizes, trusted: demoTrusted, iAmTrusted: false }
+    case 'events/save': {
+      const ev = body.event as DemoEvent & { id?: string }
+      if (!ev.title || ev.title.length < 3) throw new Error('Название: от 3 до 60 символов')
+      if (!(ev.end > ev.start)) throw new Error('Конец должен быть позже начала')
+      const old = ev.id ? demoEvents.find((x) => x.id === ev.id) : undefined
+      if (old) return { event: Object.assign(old, ev) }
+      const e: DemoEvent = { ...ev, id: `ev${Date.now()}`.slice(0, 12), author: 'hytpotchi', authorName: 'Hytpotchi', status: 'draft', going: [], winners: [] }
+      demoEvents.unshift(e)
+      return { event: e }
+    }
+    case 'events/submit':
+    case 'events/publish':
+      return { event: Object.assign(find(), { status: 'published', note: undefined }) }
+    case 'events/reject':
+      return { event: Object.assign(find(), { status: 'rejected', note: body.note }) }
+    case 'events/remove':
+      demoEvents.splice(demoEvents.indexOf(find()), 1)
+      return { ok: true }
+    case 'events/winners':
+      return { event: Object.assign(find(), { status: 'done', winners: body.winners }) }
+    case 'events/prizes/set':
+      demoPrizes = (body.items as string[]) ?? []
+      return { prizes: demoPrizes }
+    case 'events/trust':
+      demoTrusted = demoTrusted.filter((n) => n !== String(body.nick).toLowerCase())
+      if (body.trusted) demoTrusted.push(String(body.nick).toLowerCase())
+      return { trusted: demoTrusted }
+    case 'announce/queue':
+      return { queue: demoQueue }
+    case 'announce/add': {
+      const a = { id: `an${Date.now()}`.slice(0, 12), text: String(body.text), by: 'Hytpotchi', start: Number(body.start) || Date.now(), end: body.end ? Number(body.end) : null as unknown as number }
+      demoQueue = [...demoQueue, a]
+      return { announcement: a, queue: demoQueue }
+    }
+    case 'announce/remove':
+      demoQueue = demoQueue.filter((a) => a.id !== body.id)
+      return { queue: demoQueue }
+    case 'gift/targets':
+      return { nicks: body.target === 'nicks' ? String(body.nicks).split(/[\s,;]+/).filter(Boolean) : ['Alex', 'Steve', 'Mia', 'Notch', 'Hytpotchi'] }
+    case 'gift/run':
+      return { granted: (body.nicks as string[]).length, notified: (body.nicks as string[]).length, count: (body.nicks as string[]).length }
+  }
+  throw new Error('Неизвестное действие')
+}
 const demoRole = () => (localStorage.getItem('hytpotchi-demo-role') ?? 'owner') as 'owner' | 'admin' | 'support' | 'modeler' | 'smm' | 'promoter' | 'accountant'
 const demoTeam: Record<string, string[]> = {
   admins: ['helper'], support: ['answerer'], modelers: ['blockmaster'], smm: ['smmqueen'], promoters: ['streamer'],
@@ -1384,7 +1461,7 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
   switch (action) {
     case 'me': {
       const access = demoStaff()
-        ? ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'money', 'servers', 'partner', ...(role === 'owner' ? ['server'] : []), 'telegram']
+        ? ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'money', 'servers', 'partner', 'events', ...(role === 'owner' ? ['server'] : []), 'telegram']
         : role === 'support'
           ? ['support', 'players', 'telegram']
           : role === 'accountant'
@@ -1605,6 +1682,21 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
       return { payment: p }
     }
     // «Деньги» (ROADMAP 35)
+    case 'events':
+    case 'events/save':
+    case 'events/submit':
+    case 'events/publish':
+    case 'events/reject':
+    case 'events/remove':
+    case 'events/winners':
+    case 'events/prizes/set':
+    case 'events/trust':
+    case 'announce/queue':
+    case 'announce/add':
+    case 'announce/remove':
+    case 'gift/targets':
+    case 'gift/run':
+      return demoEventsOp(action, body)
     case 'servers':
     case 'servers/approve':
     case 'servers/reject':
