@@ -17,9 +17,12 @@ const SKINS = {
   async delete(key) {
     store.delete(key)
   },
-  async list({ prefix = '', limit = 1000 } = {}) {
-    const keys = [...store.keys()].filter((k) => k.startsWith(prefix)).slice(0, limit).map((name) => ({ name }))
-    return { keys, list_complete: true }
+  async list({ prefix = '', limit = 1000, cursor } = {}) {
+    const all = [...store.keys()].filter((k) => k.startsWith(prefix)).sort()
+    const from = cursor ? Number(cursor) : 0
+    const keys = all.slice(from, from + limit).map((name) => ({ name }))
+    const done = from + limit >= all.length
+    return { keys, list_complete: done, cursor: done ? undefined : String(from + limit) }
   },
 }
 const { FriendsHub } = await import(new URL('../src/hub.ts', import.meta.url).href)
@@ -36,6 +39,9 @@ const hub = new FriendsHub(
       },
       async delete(k) {
         return hubStore.delete(k)
+      },
+      async list({ prefix = '' } = {}) {
+        return new Map([...hubStore].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v)]))
       },
     },
   },
@@ -420,6 +426,59 @@ assert.deepEqual((await (await call('GET', '/api/cosmetics/Steve')).json()).owne
   // В журнале — кто начал и кто подтвердил
   const journal = JSON.stringify(await (await hub.fetch(new Request('https://hub/internal/admin/journal', { method: 'POST', body: '{}' }))).json())
   assert.ok(journal.includes('payment/refund') && journal.includes('Купил по ошибке'))
+}
+
+// «Деньги» (ROADMAP 35): журнал оплат, фильтры, CSV для «Мой налог», права бухгалтера
+{
+  const boss = await register('MoneyBoss')
+  const acc = await register('Counter')
+  const stranger = await register('Stranger')
+  const menv = { ...env, ADMIN_NICKS: 'moneyboss' }
+  const admin = (op, body = {}, token = boss) => call('POST', `/api/admin/${op}`, { token, body, e: menv })
+  // Бухгалтера назначает только владелец; без роли — нельзя
+  assert.equal((await admin('money', {}, stranger)).status, 403)
+  assert.equal((await admin('admins', { add: 'Counter', role: 'accountant' })).status, 200)
+  const me = await (await admin('me', {}, acc)).json()
+  assert.deepEqual(me.access, ['money', 'telegram'])
+
+  // Оплаты из блоков выше уже в журнале; возвраты — со статусом refunded
+  let m = await (await admin('money', {}, acc)).json()
+  assert.ok(m.total >= 5, 'оплаченные счета попали в журнал')
+  assert.ok(m.rows.some((r) => r.status === 'refunded' && r.refund.reason === 'Купил по ошибке'))
+  assert.ok(m.rows.every((r) => ['succeeded', 'refunding', 'refunded'].includes(r.status)), 'неоплаченных нет')
+  assert.ok(m.totals.day.paid > 0 && m.totals.day.refunded > 0)
+  assert.equal(m.totals.day.net, m.totals.day.paid - m.totals.day.refunded)
+  // Фильтры: только возвраты, только подарки, по нику
+  m = await (await admin('money', { status: 'refunds' }, acc)).json()
+  assert.ok(m.rows.length >= 2 && m.rows.every((r) => r.status !== 'succeeded'))
+  m = await (await admin('money', { gift: 'gift' }, acc)).json()
+  assert.ok(m.rows.length > 0 && m.rows.every((r) => r.to))
+  m = await (await admin('money', { q: 'refundee' }, acc)).json()
+  assert.ok(m.rows.length >= 2 && m.rows.every((r) => r.nick === 'Refundee' || r.nick === 'refundee'))
+  m = await (await admin('money', { from: '2000-01-01', to: '2000-01-02' }, acc)).json()
+  assert.equal(m.rows.length, 0)
+
+  // CSV: продажи и возвраты — отдельными файлами, «;», BOM
+  const sales = (await (await admin('money/csv', { kind: 'sales' }, acc)).json()).csv
+  assert.ok(sales.startsWith(String.fromCharCode(0xfeff) + 'Дата оплаты (МСК);Товар;Сумма, ₽'))
+  assert.ok(sales.includes('Косметика Hytpotchi «'))
+  const refunds = (await (await admin('money/csv', { kind: 'refunds' }, acc)).json()).csv
+  assert.ok(refunds.includes('Купил по ошибке'))
+  assert.equal(refunds.trim().split(String.fromCharCode(13, 10)).length - 1, (await (await admin('money', { status: 'refunds' }, acc)).json()).rows.filter((r) => r.status === 'refunded').length)
+
+  // Подтянуть старые счета: повтор не плодит дубликатов
+  const before = (await (await admin('money', {}, acc)).json()).total
+  let cursor
+  do {
+    const x = await (await admin('money/import', cursor ? { cursor } : {}, acc)).json()
+    cursor = x.cursor
+  } while (cursor)
+  assert.equal((await (await admin('money', {}, acc)).json()).total, before)
+
+  // Бухгалтер может вернуть деньги (владелец узнаёт), но не трогает цены, акции и роли
+  assert.equal((await admin('sales', {}, acc)).status, 403)
+  assert.equal((await admin('admins', { add: 'Stranger' }, acc)).status, 403)
+  assert.equal((await admin('smm/blogger/set', { nick: 'x', percent: 5 }, acc)).status, 403)
 }
 
 globalThis.fetch = realFetch

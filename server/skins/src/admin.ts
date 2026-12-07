@@ -9,6 +9,7 @@
  *   ds:<ГГГГ-ММ-ДД>   — счётчики за день по Москве
  */
 import type { StorageLike } from './hub.ts'
+import type { LedgerRow } from './money.ts'
 import { EMPTY_SALES, HOLIDAYS, MAX_CUSTOM_SALES, type SalesConfig } from './sales.ts'
 import { EMPTY_HOLIDAY, type HolidayConfig } from './holiday.ts'
 
@@ -45,7 +46,8 @@ export type JoinPath ='direct' | 'punch' | 'relay' | 'cloudflare' | 'failed'
 export const JOIN_PATHS: JoinPath[] = ['direct', 'punch', 'relay', 'cloudflare', 'failed']
 
 export interface DayStats {
-  sales: { count: number; sum: number; items: Record<string, number> }
+  /** refunded — возвращено в этот день, рублей (ROADMAP 35): в итогах вычитается из sum */
+  sales: { count: number; sum: number; items: Record<string, number>; refunded?: number }
   crashes: { count: number; causes: Record<string, number> }
   joins: Record<JoinPath, number>
   registrations: number
@@ -520,6 +522,25 @@ export class AdminStore {
     })
   }
 
+  /** Возврат денег: вычесть из выручки дня (ROADMAP 35) */
+  async refund(sum: number) {
+    await this.bumpDay((d) => {
+      d.sales.refunded = (d.sales.refunded ?? 0) + sum
+    })
+  }
+
+  // ---------- «Деньги» (ROADMAP 35) ----------
+
+  async ledgerPut(row: LedgerRow) {
+    await this.storage.put(`led:${row.id}`, row)
+  }
+
+  /** Все оплаченные счета, новые первыми */
+  async ledger(): Promise<LedgerRow[]> {
+    const m = (await this.storage.list?.({ prefix: 'led:' })) ?? new Map()
+    return ([...m.values()] as LedgerRow[]).sort((a, b) => b.at.localeCompare(a.at))
+  }
+
   async join(path: JoinPath) {
     if (!JOIN_PATHS.includes(path)) return
     await this.bumpDay((d) => {
@@ -616,11 +637,13 @@ export function summarize(days: { day: string; stats: DayStats }[]) {
     const joins = { direct: 0, punch: 0, relay: 0, cloudflare: 0, failed: 0 } as Record<JoinPath, number>
     let count = 0
     let sum = 0
+    let refunded = 0
     let crashes = 0
     let registrations = 0
     for (const d of list) {
       count += d.sales.count
       sum += d.sales.sum
+      refunded += d.sales.refunded ?? 0
       for (const [k, v] of Object.entries(d.sales.items)) items[k] = (items[k] ?? 0) + v
       crashes += d.crashes.count
       for (const [k, v] of Object.entries(d.crashes.causes)) causes[k] = (causes[k] ?? 0) + v
@@ -632,12 +655,12 @@ export function summarize(days: { day: string; stats: DayStats }[]) {
         .sort((a, b) => b[1] - a[1])
         .slice(0, 10)
         .map(([name, n]) => ({ name, n }))
-    return { sales: { count, sum, top: top(items) }, crashes: { count: crashes, top: top(causes) }, joins, registrations }
+    return { sales: { count, sum: sum - refunded, refunded, top: top(items) }, crashes: { count: crashes, top: top(causes) }, joins, registrations }
   }
   return {
     day: total(last(1)),
     week: total(last(7)),
     month: total(last(30)),
-    chart: days.map((d) => ({ day: d.day, sales: d.stats.sales.sum, crashes: d.stats.crashes.count, registrations: d.stats.registrations })),
+    chart: days.map((d) => ({ day: d.day, sales: d.stats.sales.sum - (d.stats.sales.refunded ?? 0), crashes: d.stats.crashes.count, registrations: d.stats.registrations })),
   }
 }

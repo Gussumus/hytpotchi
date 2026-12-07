@@ -976,7 +976,74 @@ const demoMsMessages: typeof demoSupport = [
 const demoPayment: { id: string; item: string; sum: number; status: string; created: string; refund?: { reason: string; by: string; at: string; done?: string; how?: string; doneBy?: string } } = {
   id: 'b73840e4-f765', item: 'crown', sum: 79, status: 'succeeded', created: new Date().toISOString(),
 }
-const demoRole = () => (localStorage.getItem('hytpotchi-demo-role') ?? 'owner') as 'owner' | 'admin' | 'support' | 'modeler' | 'smm' | 'promoter'
+/** Демо-журнал «Денег»: счёт из карточки игрока + оплаты за последние недели */
+type DemoPay = typeof demoPayment & { nick?: string; to?: string; items?: string[]; invoice?: string }
+const demoLedger: DemoPay[] = [
+  Object.assign(demoPayment, { nick: 'Steve' }),
+  ...[
+    ['Alex', 'crown', 79, 0.2], ['Notch', 'cape_red', 149, 1.1], ['Mia', 'wings_angel', 249, 3], ['Alex', 'halo', 99, 9, 'Mia'],
+    ['Griefer228', 'crown', 79, 12], ['Steve', 'cape_red', 149, 33], ['Mia', 'halo', 99, 61],
+  ].map(([nick, item, sum, days, to], i) => ({
+    id: `c0ffee${i}0-demo-${i}`, nick: String(nick), item: String(item), items: [String(item)], sum: Number(sum), status: 'succeeded', invoice: `lava-${1000 + i}`,
+    created: new Date(Date.now() - Number(days) * 86_400_000).toISOString(), ...(to ? { to: String(to) } : {}),
+  })),
+]
+Object.assign(demoLedger[6], {
+  status: 'refunded',
+  refund: { reason: 'Купил не тот цвет', by: 'helper', at: new Date(Date.now() - 32 * 86_400_000).toISOString(), done: new Date(Date.now() - 32 * 86_400_000).toISOString(), how: 'manual', doneBy: 'helper' },
+})
+const demoPayById = (id: unknown) => {
+  const p = demoLedger.find((x) => x.id === id)
+  if (!p) throw new Error('Счёт не найден')
+  return p
+}
+function demoMoney(action: string, body: Record<string, unknown>): unknown {
+  const day = (iso: string | number) => new Date(new Date(iso).getTime() + 3 * 3_600_000).toISOString().slice(0, 10)
+  const rows = demoLedger
+    .filter((p) => ['succeeded', 'refunding', 'refunded'].includes(p.status))
+    .map((p) => ({ ...p, at: p.created, nick: p.nick ?? 'Steve', items: p.items ?? [p.item] }))
+    .sort((a, b) => b.at.localeCompare(a.at))
+  const q = String(body.q ?? '').toLowerCase()
+  const shown = rows.filter(
+    (r) =>
+      (!body.from || day(r.at) >= String(body.from)) &&
+      (!body.to || day(r.at) <= String(body.to)) &&
+      (body.status !== 'paid' || r.status === 'succeeded') &&
+      (body.status !== 'refunds' || r.status !== 'succeeded') &&
+      (body.gift !== 'gift' || r.to) &&
+      (body.gift !== 'self' || !r.to) &&
+      (!q || `${r.nick} ${r.to ?? ''} ${r.item} ${r.id}`.toLowerCase().includes(q)),
+  )
+  if (action === 'money/csv') {
+    const lines = shown.map((r) => [r.at.slice(0, 16).replace('T', ' '), r.item, r.sum, r.nick, r.to ?? '', r.status, r.id].join(';'))
+    const nl = String.fromCharCode(13, 10)
+    return { csv: String.fromCharCode(0xfeff) + 'Дата оплаты (МСК);Товар;Сумма, ₽;Покупатель;Получатель подарка;Статус;Номер счёта' + nl + lines.join(nl), count: shown.length }
+  }
+  const today = day(Date.now())
+  const period = (prefix: string) => {
+    const paid = rows.filter((r) => day(r.at).startsWith(prefix))
+    const back = rows.filter((r) => r.status === 'refunded' && r.refund?.done && day(r.refund.done).startsWith(prefix))
+    const sum = (l: typeof rows) => l.reduce((n, r) => n + r.sum, 0)
+    return { paid: sum(paid), count: paid.length, refunded: sum(back), refunds: back.length, net: sum(paid) - sum(back) }
+  }
+  return {
+    rows: shown,
+    more: 0,
+    total: rows.length,
+    totals: {
+      day: period(today),
+      month: period(today.slice(0, 7)),
+      year: period(today.slice(0, 4)),
+      filtered: {
+        paid: shown.reduce((n, r) => n + r.sum, 0),
+        count: shown.length,
+        refunded: shown.filter((r) => r.status === 'refunded').reduce((n, r) => n + r.sum, 0),
+        pending: shown.filter((r) => r.status === 'refunding').length,
+      },
+    },
+  }
+}
+const demoRole = () => (localStorage.getItem('hytpotchi-demo-role') ?? 'owner') as 'owner' | 'admin' | 'support' | 'modeler' | 'smm' | 'promoter' | 'accountant'
 const demoTeam: Record<string, string[]> = {
   admins: ['helper'], support: ['answerer'], modelers: ['blockmaster'], smm: ['smmqueen'], promoters: ['streamer'],
   moderators: ['answerer'], serveradmins: [], accountants: [], designers: [], organizers: [], partners: [],
@@ -1215,10 +1282,12 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
   switch (action) {
     case 'me': {
       const access = demoStaff()
-        ? ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', ...(role === 'owner' ? ['server'] : []), 'telegram']
+        ? ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'money', ...(role === 'owner' ? ['server'] : []), 'telegram']
         : role === 'support'
           ? ['support', 'players', 'telegram']
-          : role === 'smm'
+          : role === 'accountant'
+            ? ['money', 'telegram']
+            : role === 'smm'
             ? ['smm']
             : role === 'promoter'
               ? ['promo']
@@ -1417,16 +1486,28 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
         aliases: demoAliases.get(String(body.nick).toLowerCase()) ?? [],
         created: Date.now() - 30 * 86_400_000, lastSeen: Date.now() - 3600_000, online: false, friends: 3, owned: ['crown'], payments: [demoPayment] }
     // Возврат денег (ROADMAP 5)
-    case 'payment/refund':
+    case 'payment/refund': {
       if (String(body.reason ?? '').trim().length < 3) throw new Error('Напишите причину возврата (3–300 символов)')
-      Object.assign(demoPayment, { status: 'refunding', refund: { reason: String(body.reason), by: 'hytpotchi', at: new Date().toISOString() } })
-      return { payment: demoPayment }
-    case 'payment/refund/cancel':
-      Object.assign(demoPayment, { status: 'succeeded', refund: undefined })
-      return { payment: demoPayment }
-    case 'payment/refund/done':
-      Object.assign(demoPayment, { status: 'refunded', refund: { ...demoPayment.refund!, done: new Date().toISOString(), how: 'manual', doneBy: 'hytpotchi' } })
-      return { payment: demoPayment }
+      const p = demoPayById(body.id)
+      Object.assign(p, { status: 'refunding', refund: { reason: String(body.reason), by: 'hytpotchi', at: new Date().toISOString() } })
+      return { payment: p }
+    }
+    case 'payment/refund/cancel': {
+      const p = demoPayById(body.id)
+      Object.assign(p, { status: 'succeeded', refund: undefined })
+      return { payment: p }
+    }
+    case 'payment/refund/done': {
+      const p = demoPayById(body.id)
+      Object.assign(p, { status: 'refunded', refund: { ...p.refund!, done: new Date().toISOString(), how: 'manual', doneBy: 'hytpotchi' } })
+      return { payment: p }
+    }
+    // «Деньги» (ROADMAP 35)
+    case 'money':
+    case 'money/csv':
+      return demoMoney(action, body)
+    case 'money/import':
+      return { added: demoLedger.length, seen: demoLedger.length, cursor: null }
     case 'announce':
       return { announcement: body.text ? { text: body.text, at: Date.now() } : null, shared: body.text && demoAuto.announce ? 'failed' : null }
     case 'ratings':

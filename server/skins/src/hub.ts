@@ -53,6 +53,7 @@ import { AdminStore, MAX_MESSAGE, STAFF_LISTS, type JoinPath, type JournalEntry,
 import type { HolidayConfig } from './holiday.ts'
 import { EMPTY_MONITOR, type MonitorState } from './monitor.ts'
 import type { SalesConfig } from './sales.ts'
+import { ledgerRow } from './money.ts'
 
 export interface StorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>
@@ -765,7 +766,27 @@ export class Hub {
       // Возврат денег (shop.ts, ROADMAP 5): снять начисление блогеру
       case 'refund':
         if (typeof body.orderId === 'string') await this.smm.refund(body.orderId)
+        await this.admin.refund(Number(body.sum) || 0)
         return { ok: true }
+      // «Деньги» (ROADMAP 35): копия оплаченного счёта; import — пачка старых счетов из KV
+      case 'ledger': {
+        const row = typeof body.id === 'string' && body.record && typeof body.record === 'object' ? ledgerRow(body.id, body.record as Record<string, unknown>) : null
+        if (row) await this.admin.ledgerPut(row)
+        return { ok: !!row }
+      }
+      case 'ledger/import': {
+        let added = 0
+        for (const x of Array.isArray(body.rows) ? (body.rows as { id: unknown; record: unknown }[]) : []) {
+          const row = typeof x.id === 'string' && x.record && typeof x.record === 'object' ? ledgerRow(x.id, x.record as Record<string, unknown>) : null
+          if (row) {
+            await this.admin.ledgerPut(row)
+            added++
+          }
+        }
+        return { added }
+      }
+      case 'money':
+        return { rows: await this.admin.ledger() }
       // SMM (ROADMAP 31): права проверяет воркер (admin-routes.ts), здесь — только данные
       case 'smm/posts':
         return { posts: await this.smm.posts() }

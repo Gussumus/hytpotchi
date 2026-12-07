@@ -1601,3 +1601,42 @@
   cursor: pointer;
   user-select: none;
 }
+
+/* «Деньги» (ROADMAP 35) */
+.money-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.money-card {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.money-net {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 2px 0;
+}
+.money-filters {
+  display: grid;
+  grid-template-columns: 150px 150px 1fr;
+  gap: 8px;
+}
+.money-sep {
+  width: 1px;
+  align-self: stretch;
+  background: var(--border-strong);
+  margin: 0 4px;
+}
+.money-summary {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 6px;
+}
+.money-import {
+  margin-top: 12px;
+  gap: 8px;
+}

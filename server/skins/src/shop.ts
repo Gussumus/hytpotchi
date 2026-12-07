@@ -70,6 +70,8 @@ export interface Payment {
   invoice?: string
   status: 'pending' | 'succeeded' | 'canceled' | 'refunding' | 'refunded'
   created: string
+  /** Когда оплачен (ISO) — для «Денег» и чеков (ROADMAP 35) */
+  paid?: string
   /** Возврат денег: кто начал, почему; done — когда подтверждён (lava — статус от LAVA, manual — админ) */
   refund?: { reason: string; by: string; at: string; done?: string; how?: 'lava' | 'manual'; doneBy?: string }
   /** Подарок: кому (ник в нижнем регистре) */
@@ -352,6 +354,7 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
     // Значок «Спонсор» (badges.ts): сумма покупок — до записи счёта оплаченным, чтобы не посчитать дважды
     await addSpent(env, record.nick, record.sum)
     record.status = 'succeeded'
+    record.paid = new Date().toISOString()
     // nick и номер счёта — чтобы начислить блогеру, если покупатель пришёл по его коду (ROADMAP 31)
     await recordSale(env, items, record.sum, record.nick, id)
   } else {
@@ -359,7 +362,20 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
   }
   await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
   await env.SKINS.delete(`${PENDING_PREFIX}${id}`)
+  if (record.status === 'succeeded') await syncLedger(env, id, record)
   return record.status
+}
+
+/** Копия оплаченного счёта в журнал «Денег» хаба (ROADMAP 35). Ошибки не мешают оплате и возврату */
+async function syncLedger(env: ShopEnv, id: string, record: Payment) {
+  if (!env.FRIENDS) return
+  try {
+    await env.FRIENDS.get(env.FRIENDS.idFromName('hub')).fetch(
+      new Request('https://hub/internal/admin/ledger', { method: 'POST', body: JSON.stringify({ id, record }) }),
+    )
+  } catch (e) {
+    console.error('Журнал «Денег»', e)
+  }
 }
 
 /** rfd:<orderId> — идёт возврат; крон ждёт от LAVA статус refund. Сам исчезает через 60 дней */
@@ -382,6 +398,7 @@ export async function startRefund(env: ShopEnv, id: string, by: string, reason: 
   record.refund = { reason: why, by, at: new Date().toISOString() }
   await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
   await env.SKINS.put(`${REFUND_PREFIX}${id}`, '1', { expirationTtl: REFUND_TTL })
+  await syncLedger(env, id, record)
   return record
 }
 
@@ -394,6 +411,7 @@ export async function cancelRefund(env: ShopEnv, id: string): Promise<Payment> {
   delete record.refund
   await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
   await env.SKINS.delete(`${REFUND_PREFIX}${id}`)
+  await syncLedger(env, id, record)
   return record
 }
 
@@ -419,6 +437,7 @@ export async function finishRefund(env: ShopEnv, id: string, how: 'lava' | 'manu
   await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
   await env.SKINS.delete(`${REFUND_PREFIX}${id}`)
   await recordRefund(env, record.sum, id)
+  await syncLedger(env, id, record)
   const name = itemName(record)
   // Вид support: у старых лаунчеров нет своего вида для возвратов, а «Вам подарок» тут не к месту
   await notifyHub(env, record.nick, 'support', `Деньги за ${name} (${record.sum} ₽) возвращены${holder ? ', предмет убран' : ''}`)

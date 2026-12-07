@@ -87,6 +87,7 @@ import { activeHoliday, cleanHolidayConfig, EMPTY_HOLIDAY, type HolidayConfig } 
 import { downloadToken, listSnapshots, runBackup, type BackupEnv } from './backup.ts'
 import { EMPTY_MONITOR, telegram, type MonitorEnv, type MonitorState } from './monitor.ts'
 import { botName, linkCode, linkOf, LINK_TTL, notifyTeam, setup as setupTelegram, unlink } from './tgadmin.ts'
+import { cleanFilter, filterRows, toCsv, totals, type LedgerRow } from './money.ts'
 import { cancelRefund, finishRefund, owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, startRefund, type ShopEnv } from './shop.ts'
 import { publishPost } from './smm-publish.ts'
 import { autoShare } from './smm-auto.ts'
@@ -347,6 +348,12 @@ const MODERATOR_OPS = ['moderation/reports', 'moderation/shot', 'moderation/reso
 const MOD_BAN_HOURS = [1, 24, 168]
 /** Telegram-бот — у каждого сотрудника */
 const TG_OPS = ['telegram', 'telegram/code', 'telegram/unlink']
+/** Бухгалтер (ROADMAP 35): «Деньги», возвраты, выплаты блогерам. Цены, скидки и роли — нет */
+const ACCOUNTANT_OPS = [
+  'money', 'money/csv', 'money/import',
+  'payment/refund', 'payment/refund/done', 'payment/refund/cancel',
+  'smm/bloggers', 'smm/payout',
+]
 
 /**
  * Таблица ролей (ROADMAP 32): список в хабе, подпись, значок, разделы и действия. Новая роль — строка
@@ -364,15 +371,15 @@ export interface RoleDef {
 }
 export const ROLE_DEFS: RoleDef[] = [
   { key: 'admin', list: 'admins', name: 'Админ', icon: '🛡️', tabs: [], ops: [], grantBy: 'owner' },
-  { key: 'accountant', list: 'accountants', name: 'Бухгалтер', icon: '🧾', tabs: ['money'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'accountant', list: 'accountants', name: 'Бухгалтер', icon: '🧾', tabs: ['money', 'telegram'], ops: [...TG_OPS, ...ACCOUNTANT_OPS], grantBy: 'owner' },
   { key: 'moderator', list: 'moderators', name: 'Модератор', icon: '⚖️', tabs: ['moderation', 'telegram'], ops: [...TG_OPS, ...MODERATOR_OPS], grantBy: 'owner' },
   { key: 'support', list: 'support', name: 'Поддержка', icon: '💬', tabs: ['support', 'players', 'telegram'], ops: SUPPORT_OPS, grantBy: 'staff' },
-  { key: 'serveradmin', list: 'serveradmins', name: 'Админ серверов', icon: '🖥️', tabs: ['servers'], ops: [...TG_OPS], grantBy: 'owner' },
-  { key: 'organizer', list: 'organizers', name: 'Организатор', icon: '🎉', tabs: ['events'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'serveradmin', list: 'serveradmins', name: 'Админ серверов', icon: '🖥️', tabs: ['servers', 'telegram'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'organizer', list: 'organizers', name: 'Организатор', icon: '🎉', tabs: ['events', 'telegram'], ops: [...TG_OPS], grantBy: 'owner' },
   { key: 'modeler', list: 'modelers', name: '3D-модельер', icon: '🧊', tabs: ['models'], ops: MODELER_OPS, grantBy: 'staff' },
-  { key: 'designer', list: 'designers', name: 'Дизайнер тем', icon: '🎨', tabs: ['themes'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'designer', list: 'designers', name: 'Дизайнер тем', icon: '🎨', tabs: ['themes', 'telegram'], ops: [...TG_OPS], grantBy: 'owner' },
   { key: 'smm', list: 'smm', name: 'SMM', icon: '📣', tabs: ['smm'], ops: SMM_OPS, grantBy: 'staff' },
-  { key: 'partner', list: 'partners', name: 'Партнёр-сервер', icon: '🤝', tabs: ['partner'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'partner', list: 'partners', name: 'Партнёр-сервер', icon: '🤝', tabs: ['partner', 'telegram'], ops: [...TG_OPS], grantBy: 'owner' },
   { key: 'promoter', list: 'promoters', name: 'Блогер', icon: '🎥', tabs: ['promo'], ops: PROMOTER_OPS, grantBy: 'smm' },
 ]
 export const ROLE_LIST_NAMES: RoleList[] = ROLE_DEFS.map((d) => d.list)
@@ -566,6 +573,8 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
 /** Действия админки, которые только смотрят, — в журнал не пишутся */
 const READ_OPS = new Set([
   'me',
+  'money',
+  'money/csv',
   'shots',
   'shots/get',
   'ratings',
@@ -877,6 +886,26 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         }
       }
 
+      // ---------- «Деньги» (ROADMAP 35) ----------
+      case 'money':
+      case 'money/csv': {
+        const { rows } = await hubAdmin<{ rows: LedgerRow[] }>(env, 'money')
+        const shown = filterRows(rows, cleanFilter(body))
+        if (op === 'money/csv') return json({ csv: toCsv(shown, body.kind === 'refunds' ? 'refunds' : 'sales'), count: shown.length })
+        return json({ rows: shown.slice(0, 500), more: Math.max(0, shown.length - 500), totals: totals(rows, shown), total: rows.length })
+      }
+      // Подтянуть старые счета из KV пачками по 50 (до журнала «Денег» их не было)
+      case 'money/import': {
+        const page = await env.SKINS.list({ prefix: 'pay:', limit: 50, cursor: typeof body.cursor === 'string' ? body.cursor : undefined })
+        const batch: { id: string; record: unknown }[] = []
+        for (const k of page.keys) {
+          const raw = await env.SKINS.get(k.name)
+          if (raw) batch.push({ id: k.name.slice(4), record: JSON.parse(raw) })
+        }
+        const { added } = await hubAdmin<{ added: number }>(env, 'ledger/import', { rows: batch })
+        return json({ added, seen: page.keys.length, cursor: page.list_complete ? null : page.cursor })
+      }
+
       // ---------- Модерация (ROADMAP 33) ----------
       case 'moderation/reports': {
         const q = await hubAdmin<{ open: { ownerNick: string }[]; closed: unknown[] }>(env, 'reports')
@@ -1077,8 +1106,8 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         return json(await hubAdmin(env, 'smm/me', { nick: role.nick }))
       case 'smm/blogger/set':
       case 'smm/payout':
-        // Деньги блогеров — только владелец
-        if (!role.owner) return json({ error: 'Только для владельца' }, 403)
+        // Деньги блогеров — владелец; отметить выплату может и бухгалтер (ROADMAP 35)
+        if (!role.owner && !(op === 'smm/payout' && role.roles.includes('accountant'))) return json({ error: 'Только для владельца' }, 403)
         return json(await hubAdmin(env, op, { ...body, by: role.nick }))
 
       case 'referral':

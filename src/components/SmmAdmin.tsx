@@ -489,7 +489,8 @@ function ChannelsPanel({ accountId, owner }: { accountId: string; owner: boolean
 
 // ---------- Блогеры ----------
 
-function BloggersPanel({ accountId, owner }: { accountId: string; owner: boolean }) {
+/** payOnly — бухгалтер (ROADMAP 35): видит начисления и отмечает выплаты, но не меняет процент и состав */
+export function BloggersPanel({ accountId, owner, payOnly = false }: { accountId: string; owner: boolean; payOnly?: boolean }) {
   const toast = useStore((s) => s.toast)
   const { data, error, busy, load } = useCall<{ bloggers: BloggerView[] }>(accountId, 'smm/bloggers')
   const [nick, setNick] = useState('')
@@ -521,7 +522,7 @@ function BloggersPanel({ accountId, owner }: { accountId: string; owner: boolean
         title="Блогеры"
         hint="Блогер продвигает Hytpotchi на своём канале. Его зрители вводят код в «Аккаунтах» (первые 30 дней после регистрации) — с их покупок блогеру начисляется процент. Деньги платите вы сами, а здесь отмечаете выплату."
       >
-        {owner && owedAll > 0 && <span className="tag strong">к выплате {money(owedAll)}</span>}
+        {(owner || payOnly) && owedAll > 0 && <span className="tag strong">к выплате {money(owedAll)}</span>}
         <RefreshButton busy={busy} onClick={() => void load()} />
       </PanelHead>
       {!data ? (
@@ -535,6 +536,7 @@ function BloggersPanel({ accountId, owner }: { accountId: string; owner: boolean
               key={b.nick}
               b={b}
               owner={owner}
+              payOnly={payOnly}
               open={open === b.nick}
               saving={saving}
               onToggle={() => setOpen(open === b.nick ? null : b.nick)}
@@ -543,14 +545,14 @@ function BloggersPanel({ accountId, owner }: { accountId: string; owner: boolean
           ))}
         </div>
       )}
-      <NickSearch
+      {!payOnly && <NickSearch
         value={nick}
         onChange={setNick}
         onSubmit={() => void run('admins', { add: nick.trim(), role: 'promoter' }, `${nick.trim()} теперь блогер`).then((ok) => ok && setNick(''))}
         busy={saving}
         label="Добавить блогера"
         placeholder="Ник игрока"
-      />
+      />}
     </section>
   )
 }
@@ -558,6 +560,7 @@ function BloggersPanel({ accountId, owner }: { accountId: string; owner: boolean
 function BloggerRow({
   b,
   owner,
+  payOnly,
   open,
   saving,
   onToggle,
@@ -565,6 +568,7 @@ function BloggerRow({
 }: {
   b: BloggerView
   owner: boolean
+  payOnly: boolean
   open: boolean
   saving: boolean
   onToggle: () => void
@@ -590,7 +594,7 @@ function BloggerRow({
       </button>
       {!b.active && <span className="tag">роль снята</span>}
       {b.owed > 0 && <span className="tag strong">должны {money(b.owed)}</span>}
-      {b.active && (
+      {b.active && !payOnly && (
         <div className="admin-item-actions">
           <ConfirmButton question={`Убрать ${b.nick} из блогеров? Код перестанет работать, статистика останется.`} yes="Убрать" disabled={saving} onConfirm={() => void run('admins', { remove: b.nick.toLowerCase(), role: 'promoter' }, `${b.nick} больше не блогер`)}>
             <IconX size={14} /> Убрать
@@ -600,9 +604,9 @@ function BloggerRow({
       {open && (
         <div className="smm-blogger-details">
           <BloggerStats b={b} />
-          {owner && (
+          {(owner || payOnly) && (
             <div className="smm-blogger-owner">
-              <div className="smm-channel-form">
+              {owner && <div className="smm-channel-form">
                 <label className="field">
                   <span>Процент с покупок</span>
                   <input type="number" min={0} max={50} step={0.5} value={percent} onChange={(e) => setPercent(e.target.value)} />
@@ -618,7 +622,7 @@ function BloggerRow({
                 >
                   Сохранить
                 </button>
-              </div>
+              </div>}
               {b.owed > 0 && (
                 <div className="smm-channel-form">
                   <label className="field">
