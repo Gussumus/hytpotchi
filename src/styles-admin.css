@@ -1247,6 +1247,18 @@
   color: #ff9a9a;
 }
 
+/* Команда (ROADMAP 32): галочки ролей — строкой под ником */
+.admin-team-row {
+  flex-wrap: wrap;
+}
+.admin-team-roles {
+  flex: 1 0 100%;
+  gap: 6px;
+}
+.admin-team-roles .chip {
+  font-size: 12px;
+}
+
 /* Возврат денег по счёту (ROADMAP 5): блок — отдельной строкой под счётом */
 .admin-pay {
   flex-wrap: wrap;

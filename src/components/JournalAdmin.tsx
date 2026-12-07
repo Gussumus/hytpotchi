@@ -52,7 +52,21 @@ const OPS: Record<string, string> = {
 }
 
 const SOURCES: Record<string, string> = { launcher: 'лаунчер', telegram: 'Telegram' }
-const ROLE_NAMES: Record<string, string> = { owner: 'владелец', admin: 'админ', support: 'поддержка', modeler: 'модельер' }
+const ROLE_NAMES: Record<string, string> = {
+  owner: 'владелец',
+  admin: 'админ',
+  support: 'поддержка',
+  modeler: 'модельер',
+  smm: 'SMM',
+  promoter: 'блогер',
+  moderator: 'модератор',
+  serveradmin: 'админ серверов',
+  accountant: 'бухгалтер',
+  designer: 'дизайнер',
+  organizer: 'организатор',
+  partner: 'партнёр',
+  server: 'сервер',
+}
 
 const when = (ms: number) =>
   new Date(ms).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -68,6 +82,9 @@ export function JournalAdmin({ accountId }: { accountId: string }) {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [query, setQuery] = useState('')
+  // Фильтры (ROADMAP 32): по человеку и по роли
+  const [who, setWho] = useState('')
+  const [roleFilter, setRoleFilter] = useState('')
 
   async function load(more = false) {
     setBusy(true)
@@ -91,18 +108,23 @@ export function JournalAdmin({ accountId }: { accountId: string }) {
   // Поиск по нику админа, игроку или действию
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!entries || !q) return entries
-    return entries.filter((e) =>
-      [e.by, e.target ?? '', OPS[e.op] ?? e.op, e.op, e.details].some((s) => s.toLowerCase().includes(q)),
+    if (!entries) return entries
+    return entries.filter(
+      (e) =>
+        (!who || e.by === who) &&
+        (!roleFilter || e.role === roleFilter) &&
+        (!q || [e.by, e.target ?? '', OPS[e.op] ?? e.op, e.op, e.details].some((s) => s.toLowerCase().includes(q))),
     )
-  }, [entries, query])
+  }, [entries, query, who, roleFilter])
+  const people = useMemo(() => [...new Set((entries ?? []).map((e) => e.by))].sort(), [entries])
+  const roles = useMemo(() => [...new Set((entries ?? []).map((e) => e.role))], [entries])
 
   return (
     <section className="settings-block">
       <PanelHead
         icon={<IconClock size={18} />}
         title="Журнал действий"
-        hint="Что делали админы, «Поддержка» и модельеры: кто, когда, над кем, как было и получилось ли. Видите только вы. Записи нельзя изменить или удалить; хранятся последние 1000."
+        hint="Что делала команда: кто, когда, над кем, как было и получилось ли. Видят владелец и админы. Записи нельзя изменить или удалить; хранятся последние 1000."
       >
         <RefreshButton busy={busy} onClick={() => void load()} />
       </PanelHead>
@@ -121,6 +143,22 @@ export function JournalAdmin({ accountId }: { accountId: string }) {
                 spellCheck={false}
               />
             </div>
+            <select className="admin-role-select" value={who} onChange={(e) => setWho(e.target.value)} aria-label="Кто">
+              <option value="">Все люди</option>
+              {people.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+            <select className="admin-role-select" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} aria-label="Роль">
+              <option value="">Все роли</option>
+              {roles.map((r) => (
+                <option key={r} value={r}>
+                  {ROLE_NAMES[r] ?? r}
+                </option>
+              ))}
+            </select>
           </div>
           {shown.length === 0 ? (
             <Empty icon={<IconClock size={20} />} title={query ? 'Ничего не нашлось' : 'Пока пусто'} text={query ? undefined : 'Здесь появятся действия команды в админке.'} />

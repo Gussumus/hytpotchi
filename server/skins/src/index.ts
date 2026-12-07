@@ -39,6 +39,7 @@ import {
   currentHoliday,
   currentSales,
   handleAdmin,
+  isTeamNick,
   journaled,
   monitorState,
   saveAliases,
@@ -589,8 +590,8 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (!nick) return error('Войдите в аккаунт Hytpotchi', 401)
       const body = (await request.json().catch(() => ({}))) as { id?: unknown; nicks?: unknown }
       try {
-        if (path === '/api/badges/me') return json({ ...(await badgesOf(env, nick)), all: BADGES })
-        if (path === '/api/badges/main') return json({ ...(await setMain(env, nick, body.id)), all: BADGES })
+        if (path === '/api/badges/me') return json({ ...(await badgesOf(env, nick)) })
+        if (path === '/api/badges/main') return json({ ...(await setMain(env, nick, body.id)) })
         if (path === '/api/badges/of') {
           const nicks = Array.isArray(body.nicks) ? body.nicks.filter((n): n is string => typeof n === 'string' && NAME_RE.test(n)).slice(0, MAX_BATCH) : []
           return json({ players: await mainBadges(env, nicks) })
@@ -684,6 +685,8 @@ async function route(request: Request, env: Env): Promise<Response> {
         if (!NAME_RE.test(nick)) return error('Ник: 3–16 символов, латиница, цифры и _', 400)
         const unknown = [...grant, ...revoke].filter((id) => isDraft(id) || !CATALOG.some((c) => c.id === id))
         if (unknown.length) return error(`Нет такого предмета: ${unknown.join(', ')}`, 400)
+        // Сотрудникам выдаёт и забирает только владелец (ROADMAP 32)
+        if ((grant.length || revoke.length) && !role.owner && (await isTeamNick(env, nick))) return error('Сотруднику предметы выдаёт только владелец', 403)
         let list = await owned(env, nick)
         if (grant.length || revoke.length) {
           list = [...new Set([...list, ...grant])].filter((id) => !revoke.includes(id))

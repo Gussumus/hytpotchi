@@ -119,9 +119,26 @@ assert.equal((await call('/api/badges/main', { id: null }, ann)).body.main.id, '
 const of = (await call('/api/badges/of', { nicks: ['Ann', 'ben', 'Boss', 'Nobody', 'bad nick!'] }, ben)).body.players
 assert.equal(of.ann.id, 'plus')
 assert.equal(of.ben.id, 'sponsor')
-assert.equal(of.boss.id, 'founder', 'зарегистрирован сейчас, до конца 2026')
+assert.equal(of.boss.id, 'role_owner', 'у владельца главный — значок роли')
+assert.equal(of.ben.id, 'sponsor', 'у обычного игрока значка роли нет')
 assert.equal(of.nobody, null, 'нет такого игрока')
 assert.ok(!('bad nick!' in of))
+
+// Значки ролей (ROADMAP 32): владелец и роли из «Команды»; можно не светить роль
+{
+  const bossToken = boss
+  let mine = (await call('/api/badges/me', {}, bossToken)).body
+  assert.deepEqual(mine.badges.map((b) => b.id).slice(0, 1), ['role_owner'])
+  assert.ok(mine.badges.some((b) => b.id === 'founder'))
+  assert.equal(mine.all[0].id, 'role_owner', 'свои значки ролей — в списке «Значки»')
+  mine = (await call('/api/badges/main', { id: 'founder' }, bossToken)).body
+  assert.equal(mine.main.id, 'founder', 'роль можно не делать главной')
+  mine = (await call('/api/badges/main', { id: 'none' }, bossToken)).body
+  assert.equal(mine.main, null, 'можно не показывать значок вовсе')
+  assert.equal(mine.hidden, true)
+  assert.equal((await call('/api/badges/of', { nicks: ['Boss'] }, ben)).body.players.boss, null)
+  await call('/api/badges/main', { id: null }, bossToken)
+}
 
 // Владелец выдаёт и снимает вручную; админам и игрокам нельзя
 const admin = (op, body, token) => call(`/api/admin/${op}`, body, token)

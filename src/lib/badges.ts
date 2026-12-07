@@ -16,6 +16,8 @@ export interface MyBadges {
   badges: Badge[]
   main: Badge | null
   all: Badge[]
+  /** Игрок решил не показывать значок у ника */
+  hidden?: boolean
 }
 
 /** Карточка игрока в админке: ещё ручные правки владельца */

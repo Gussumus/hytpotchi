@@ -89,6 +89,22 @@ export function MyBadgesBlock() {
         </div>
       )}
       {data && data.badges.length === 0 && <p className="muted small">Пока значков нет — они появятся сами, когда условие выполнится.</p>}
+      {data && data.badges.length > 0 && (
+        <div className="row badges-hide">
+          {data.hidden ? (
+            <>
+              <span className="muted small">Значок у ника не показывается.</span>
+              <button className="btn ghost sm" disabled={busy} onClick={() => void pick(null)}>
+                Показывать снова
+              </button>
+            </>
+          ) : (
+            <button className="btn ghost sm" disabled={busy} onClick={() => void pick('none')}>
+              Не показывать значок у ника
+            </button>
+          )}
+        </div>
+      )}
     </section>
   )
 }

@@ -113,6 +113,12 @@ const ROLES: Record<AdminRole, { label: string; icon: ReactNode; strong?: boolea
   modeler: { label: '3D-модельер', icon: <IconPackage size={13} /> },
   smm: { label: 'SMM', icon: <IconMegaphone size={13} /> },
   promoter: { label: 'блогер', icon: <IconUsers size={13} /> },
+  moderator: { label: 'модератор', icon: <span aria-hidden="true">⚖️</span> },
+  serveradmin: { label: 'админ серверов', icon: <span aria-hidden="true">🖥️</span> },
+  accountant: { label: 'бухгалтер', icon: <span aria-hidden="true">🧾</span> },
+  designer: { label: 'дизайнер тем', icon: <span aria-hidden="true">🎨</span> },
+  organizer: { label: 'организатор', icon: <span aria-hidden="true">🎉</span> },
+  partner: { label: 'партнёр-сервер', icon: <span aria-hidden="true">🤝</span> },
 }
 
 /**
@@ -1826,35 +1832,56 @@ function CrashesPanel({ accountId }: { accountId: string }) {
 
 // ---------- Админы ----------
 
-type TeamRole = 'admin' | 'support' | 'modeler' | 'smm' | 'promoter'
+type TeamRole = Exclude<AdminRole, 'owner'>
 
-interface Team {
-  owners: string[]
-  admins: string[]
-  /** Старый сервер присылает только админов */
-  support?: string[]
-  modelers?: string[]
-  smm?: string[]
-  promoters?: string[]
+/** Описание роли с сервера (ROADMAP 32); grantBy — кто может выдавать: только владелец, ещё админы, ещё SMM */
+interface TeamDef {
+  key: TeamRole
+  list: string
+  name: string
+  icon: string
+  grantBy: 'owner' | 'staff' | 'smm'
 }
 
-const TEAM: { role: TeamRole; key: 'admins' | 'support' | 'modelers' | 'smm' | 'promoters'; label: string; icon: ReactNode; about: string }[] = [
-  { role: 'admin', key: 'admins', label: 'админ', icon: <IconShield size={13} />, about: 'всё, кроме назначения админов' },
-  { role: 'support', key: 'support', label: 'поддержка', icon: <IconMessage size={13} />, about: 'отвечает игрокам, смотрит карточку игрока' },
-  { role: 'modeler', key: 'modelers', label: '3D-модельер', icon: <IconPackage size={13} />, about: 'загружает свои модели и отправляет на рассмотрение' },
-  { role: 'smm', key: 'smm', label: 'SMM', icon: <IconMegaphone size={13} />, about: 'пишет посты в каналы (публикуете вы), добавляет блогеров' },
-  { role: 'promoter', key: 'promoters', label: 'блогер', icon: <IconUsers size={13} />, about: 'свой код для зрителей, процент с их покупок' },
+type Team = { owners: string[]; defs?: TeamDef[]; meta?: Record<string, Record<string, { by: string; at: number }>> } & Record<string, string[] | undefined>
+
+/** Старый сервер не присылает defs — только пять старых ролей */
+const OLD_DEFS: TeamDef[] = [
+  { key: 'admin', list: 'admins', name: 'Админ', icon: '🛡️', grantBy: 'owner' },
+  { key: 'support', list: 'support', name: 'Поддержка', icon: '💬', grantBy: 'staff' },
+  { key: 'modeler', list: 'modelers', name: '3D-модельер', icon: '🧊', grantBy: 'staff' },
+  { key: 'smm', list: 'smm', name: 'SMM', icon: '📣', grantBy: 'staff' },
+  { key: 'promoter', list: 'promoters', name: 'Блогер', icon: '🎥', grantBy: 'smm' },
 ]
 
-/** Команда: владельцы, админы, «Поддержка» и 3D-модельеры */
+/** Что может роль — подсказка у галочки */
+const ROLE_ABOUT: Record<TeamRole, string> = {
+  admin: 'всё, кроме назначения админов и новых ролей',
+  support: 'отвечает игрокам, смотрит карточку игрока, блокирует',
+  modeler: 'загружает свои 3D-модели и отправляет на рассмотрение',
+  smm: 'пишет посты в каналы (публикуете вы), добавляет блогеров',
+  promoter: 'свой код для зрителей, процент с их покупок',
+  moderator: 'разбирает жалобы на скриншоты, временные блокировки',
+  serveradmin: 'список серверов, заявки партнёров, состояние Hytpotchi',
+  accountant: 'платежи, выгрузка для «Мой налог», возвраты, выплаты',
+  designer: 'делает темы лаунчера и отправляет на рассмотрение',
+  organizer: 'события на «Главной», объявления по расписанию, призы',
+  partner: 'карточка и статистика своего сервера',
+}
+
+/**
+ * Команда (ROADMAP 32): у каждого человека — галочки ролей, кто и когда выдал. Ролей может быть
+ * несколько. Владельцы заданы на сервере (секрет ADMIN_NICKS).
+ */
 function AdminsPanel({ accountId, owner }: { accountId: string; owner: boolean }) {
   const toast = useStore((s) => s.toast)
   const { data, setData, busy, error, load } = useAdmin<Team>(accountId, 'admins')
   const [nick, setNick] = useState('')
-  // Админов назначает только владелец — остальным по умолчанию «Поддержка»
+  // Админов и новые роли назначает только владелец — остальным по умолчанию «Поддержка»
   const [role, setRole] = useState<TeamRole>(owner ? 'admin' : 'support')
   const [saving, setSaving] = useState(false)
-  const roles = TEAM.filter((t) => owner || t.role !== 'admin')
+  const defs = data?.defs ?? OLD_DEFS
+  const canGrant = (d: TeamDef) => owner || d.grantBy !== 'owner'
 
   async function change(body: Record<string, unknown>, done: string) {
     setSaving(true)
@@ -1869,68 +1896,74 @@ function AdminsPanel({ accountId, owner }: { accountId: string; owner: boolean }
     }
   }
 
-  const label = (r: TeamRole) => TEAM.find((t) => t.role === r)!.label
+  // Все люди команды: владельцы первыми, дальше — по нику
+  const people = data
+    ? [...new Set([...data.owners, ...defs.flatMap((d) => data[d.list] ?? []).sort()])]
+    : []
+  const nameOf = (r: TeamRole) => defs.find((d) => d.key === r)?.name.toLowerCase() ?? r
 
   return (
     <section className="settings-block">
       <PanelHead
         icon={<IconShield size={18} />}
         title="Команда"
-        hint="Админ видит всю вкладку. «Поддержка» отвечает игрокам и смотрит карточку игрока. 3D-модельер загружает свои модели как черновики и отправляет их вам на рассмотрение. SMM пишет посты в каналы Hytpotchi — публикуете вы. Блогер получает свой код для зрителей и процент с их покупок (настройка — «SMM» → «Блогеры»). Админов назначают только владельцы (их ники заданы на сервере, секрет ADMIN_NICKS), остальные роли — владельцы и админы."
+        hint="У человека может быть несколько ролей — отметьте галочками. Админ видит всю вкладку. Админов и новые роли (модератор, бухгалтер, админ серверов, дизайнер, организатор, партнёр) назначают только владельцы; поддержку, модельеров и SMM — ещё и админы; блогеров — ещё и SMM. Сотрудников блокирует, им выдаёт предметы и возвращает деньги только владелец. Владельцы заданы на сервере (секрет ADMIN_NICKS)."
       />
       {!data && <Pending busy={busy} error={error} onRetry={() => void load()} />}
       {data && (
         <div className="admin-list">
-          {data.owners.map((n) => (
-            <div key={n} className="admin-item">
-              <Avatar nick={n} />
-              <strong className="admin-item-main">{n}</strong>
-              <span className="tag strong">
-                <IconCrown size={13} /> владелец
-              </span>
-            </div>
-          ))}
-          {TEAM.flatMap((t) =>
-            (data[t.key] ?? []).map((n) => (
-              <div key={`${t.role}:${n}`} className="admin-item">
+          {people.map((n) => {
+            const isOwner = data.owners.includes(n)
+            return (
+              <div key={n} className="admin-item admin-team-row">
                 <Avatar nick={n} />
                 <div className="admin-item-main">
                   <strong>{n}</strong>
-                  <div className="muted small">{t.about}</div>
+                  {isOwner && (
+                    <span className="tag strong">
+                      <IconCrown size={13} /> владелец
+                    </span>
+                  )}
                 </div>
-                <span className="tag">
-                  {t.icon} {t.label}
-                </span>
-                {(owner || t.role !== 'admin') && (
-                  <div className="admin-item-actions">
-                    <ConfirmButton
-                      question={`Снять с ${n} роль «${t.label}»?`}
-                      yes="Снять"
-                      disabled={saving}
-                      onConfirm={() => void change({ remove: n, role: t.role }, `${n} больше не ${t.label}`)}
-                    >
-                      <IconX size={14} /> Снять
-                    </ConfirmButton>
-                  </div>
-                )}
+                <div className="chips admin-team-roles">
+                  {defs.map((d) => {
+                    const on = (data[d.list] ?? []).includes(n)
+                    const meta = data.meta?.[d.list]?.[n]
+                    const title = `${d.name}: ${ROLE_ABOUT[d.key] ?? ''}${meta ? ` · выдал ${meta.by || 'владелец'} ${date(meta.at)}` : ''}`
+                    return (
+                      <button
+                        key={d.key}
+                        className={`chip ${on ? 'on' : ''}`}
+                        title={title}
+                        aria-pressed={on}
+                        disabled={saving || !canGrant(d)}
+                        onClick={() =>
+                          void change(on ? { remove: n, role: d.key } : { add: n, role: d.key }, on ? `${n} больше не ${d.name.toLowerCase()}` : `${n} теперь ${d.name.toLowerCase()}`)
+                        }
+                      >
+                        <span aria-hidden="true">{on ? '☑' : '☐'}</span> {d.icon} {d.name}
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
-            )),
-          )}
-          {TEAM.every((t) => !(data[t.key] ?? []).length) && <p className="muted small admin-list-note">Кроме владельцев, в команде пока никого.</p>}
+            )
+          })}
+          {people.length === data.owners.length && <p className="muted small admin-list-note">Кроме владельцев, в команде пока никого.</p>}
         </div>
       )}
       <NickSearch
         value={nick}
         onChange={setNick}
-        onSubmit={() => void change({ add: nick.trim(), role }, `${nick.trim()} теперь ${label(role)}`)}
+        onSubmit={() => void change({ add: nick.trim(), role }, `${nick.trim()} теперь ${nameOf(role)}`)}
         busy={saving}
         label="Назначить"
         placeholder="Ник игрока"
       >
         <select className="admin-role-select" value={role} onChange={(e) => setRole(e.target.value as TeamRole)} aria-label="Роль">
-          {roles.map((t) => (
-            <option key={t.role} value={t.role}>
-              {t.label}
+          {defs.filter(canGrant).map((d) => (
+            <option key={d.key} value={d.key}>
+              {d.icon} {d.name}
             </option>
           ))}
         </select>

@@ -380,6 +380,40 @@ kbd {
 .b-veteran2 {
   --b: #ff8a65;
 }
+/* Значки ролей команды (ROADMAP 32) */
+.b-role_owner {
+  --b: #ffd54f;
+}
+.b-role_admin {
+  --b: #ef5350;
+}
+.b-role_support,
+.b-role_moderator {
+  --b: #26a69a;
+}
+.b-role_modeler,
+.b-role_designer {
+  --b: #ab47bc;
+}
+.b-role_smm,
+.b-role_promoter {
+  --b: #ec407a;
+}
+.b-role_serveradmin,
+.b-role_partner {
+  --b: #42a5f5;
+}
+.b-role_accountant {
+  --b: #66bb6a;
+}
+.b-role_organizer {
+  --b: #ffa726;
+}
+.badges-hide {
+  margin-top: 8px;
+  gap: 8px;
+  align-items: center;
+}
 .badge-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));

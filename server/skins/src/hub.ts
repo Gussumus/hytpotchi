@@ -598,7 +598,7 @@ export class Hub {
       case 'roles/set': {
         const role = STAFF_LISTS.find((r) => r === body.role) as StaffList | undefined
         if (!role) throw new HttpError(400, 'Нет такой роли')
-        const list = await this.admin.setRoleList(role, Array.isArray(body.list) ? body.list : [])
+        const list = await this.admin.setRoleList(role, Array.isArray(body.list) ? body.list : [], String(body.by ?? ''))
         if (role === 'promoters') await this.smm.syncBloggers(list, String(body.by ?? ''))
         return await this.admin.roles()
       }

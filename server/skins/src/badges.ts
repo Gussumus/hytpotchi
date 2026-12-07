@@ -13,7 +13,7 @@
  * KV: badge:<ник> → {grant, revoke, main, spent}. spent — сумма оплаченных покупок; при первом
  * обращении собирается из истории покупок, дальше растёт при каждой оплате (shop.ts → addSpent).
  */
-import { hubAdmin, type AdminEnv } from './admin-routes.ts'
+import { hubAdmin, owners, ROLE_DEFS, roleKeysOf, type AdminEnv, type Roles } from './admin-routes.ts'
 import { paymentRecord, paymentsOf, type ShopEnv } from './shop.ts'
 
 export const BADGES = [
@@ -25,7 +25,40 @@ export const BADGES = [
 ] as const
 
 export type BadgeId = (typeof BADGES)[number]['id']
-export type Badge = (typeof BADGES)[number]
+/** Значок: обычный (BADGES) или значок роли команды (role_<роль>) */
+export type Badge = { id: string; icon: string; name: string; desc: string }
+
+/**
+ * Значки ролей (решено с владельцем 2026-12-08): у каждой роли свой. Есть, пока есть роль; стоят
+ * впереди обычных и по умолчанию главные, но игрок может выбрать другой главный или не показывать никакой.
+ */
+export const OWNER_BADGE: Badge = { id: 'role_owner', icon: '👑', name: 'Владелец', desc: 'Владелец Hytpotchi' }
+/** Все значки ролей. Функцией, а не константой: admin-routes.ts и этот файл импортируют друг друга */
+export function roleBadges(): Badge[] {
+  return [
+    OWNER_BADGE,
+    ...ROLE_DEFS.map((d) => ({ id: `role_${d.key}`, icon: d.icon, name: d.name, desc: d.key === 'promoter' ? 'Партнёр-блогер Hytpotchi' : `Команда Hytpotchi: ${d.name.toLowerCase()}` })),
+  ]
+}
+
+/** Значки ролей ника (порядок — по важности роли) */
+export function roleBadgesOf(env: AdminEnv, roles: Partial<Roles> | null, nick: string): Badge[] {
+  const out: Badge[] = []
+  if (owners(env).includes(nick.toLowerCase())) out.push(OWNER_BADGE)
+  const all = roleBadges()
+  for (const key of roleKeysOf(roles, nick)) out.push(all.find((b) => b.id === `role_${key}`)!)
+  return out
+}
+
+/** Списки ролей из хаба; нет хаба — пусто (значки ролей не покажем) */
+async function rolesNow(env: AdminEnv): Promise<Roles | null> {
+  if (!env.FRIENDS) return null
+  try {
+    return await hubAdmin<Roles>(env, 'roles')
+  } catch {
+    return null
+  }
+}
 
 /** 1 января 2027, 00:00 по Москве: кто зарегистрировался раньше — Основатель */
 export const FOUNDER_UNTIL = Date.UTC(2026, 11, 31, 21)
@@ -42,7 +75,7 @@ interface Stored {
   grant?: string[]
   /** Снято владельцем вручную (даже если положено автоматически) */
   revoke?: string[]
-  /** Главный значок, который выбрал игрок */
+  /** Главный значок, который выбрал игрок; 'none' — не показывать никакой */
   main?: string | null
   /** Сумма оплаченных покупок, ₽ */
   spent?: number
@@ -117,12 +150,12 @@ export interface PlayerBadges {
   main: Badge | null
 }
 
-function view(auto: BadgeId[], s: Stored): PlayerBadges {
+function view(auto: BadgeId[], s: Stored, roles: Badge[] = []): PlayerBadges {
   const have = new Set<string>(auto)
   for (const id of s.grant ?? []) have.add(id)
   for (const id of s.revoke ?? []) have.delete(id)
-  const badges = BADGES.filter((b) => have.has(b.id))
-  const main = badges.find((b) => b.id === s.main) ?? badges[0] ?? null
+  const badges: Badge[] = [...roles, ...BADGES.filter((b) => have.has(b.id))]
+  const main = s.main === 'none' ? null : (badges.find((b) => b.id === s.main) ?? badges[0] ?? null)
   return { badges, main }
 }
 
@@ -135,10 +168,14 @@ async function createdOf(env: AdminEnv, nicks: string[]): Promise<Record<string,
 /** Значки одного игрока (свои — в «Аккаунтах», чужие — в карточке игрока в админке) */
 export async function badgesOf(env: AdminEnv, nick: string, now = Date.now()) {
   const lower = nick.toLowerCase()
-  const [created, s, plus] = await Promise.all([createdOf(env, [nick]), stored(env, nick), plusUntil(env, nick)])
+  const [created, s, plus, roles] = await Promise.all([createdOf(env, [nick]), stored(env, nick), plusUntil(env, nick), rolesNow(env)])
   const spent = await spentOf(env, nick, s)
+  const mine = roleBadgesOf(env, roles, nick)
   return {
-    ...view(autoBadges({ created: created[lower], spent, plusUntil: plus }, now), s),
+    ...view(autoBadges({ created: created[lower], spent, plusUntil: plus }, now), s, mine),
+    /** Все значки, которые можно получить, — первыми свои значки ролей */
+    all: [...mine, ...BADGES] as Badge[],
+    hidden: s.main === 'none',
     /** Ручные правки владельца — для карточки игрока */
     grant: s.grant ?? [],
     revoke: s.revoke ?? [],
@@ -148,7 +185,7 @@ export async function badgesOf(env: AdminEnv, nick: string, now = Date.now()) {
 /** Главные значки многих игроков: список друзей, обращения в поддержке. Ник → значок или null */
 export async function mainBadges(env: AdminEnv, nicks: string[], now = Date.now()): Promise<Record<string, Badge | null>> {
   const unique = [...new Set(nicks.map((n) => n.toLowerCase()))].slice(0, MAX_BATCH)
-  const created = await createdOf(env, unique)
+  const [created, roles] = await Promise.all([createdOf(env, unique), rolesNow(env)])
   const out: Record<string, Badge | null> = {}
   await Promise.all(
     unique.map(async (nick) => {
@@ -158,7 +195,7 @@ export async function mainBadges(env: AdminEnv, nicks: string[], now = Date.now(
       }
       const [s, plus] = await Promise.all([stored(env, nick), plusUntil(env, nick)])
       const spent = await spentOf(env, nick, s)
-      out[nick] = view(autoBadges({ created: created[nick], spent, plusUntil: plus }, now), s).main
+      out[nick] = view(autoBadges({ created: created[nick], spent, plusUntil: plus }, now), s, roleBadgesOf(env, roles, nick)).main
     }),
   )
   return out
@@ -177,6 +214,8 @@ export async function setMain(env: AdminEnv, nick: string, id: unknown, now = Da
   const s = await stored(env, nick)
   if (id === null || id === undefined || id === '') {
     s.main = null
+  } else if (id === 'none') {
+    s.main = 'none'
   } else {
     const mine = await badgesOf(env, nick, now)
     if (typeof id !== 'string' || !mine.badges.some((b) => b.id === id)) throw new BadgeError(400, 'Такого значка у вас нет')

@@ -33,7 +33,19 @@ export type Modal =
   | null
 
 /** Роль во вкладке «Админ»: владелец и админ — всё, «Поддержка» — обращения и игроки, модельер — свои 3D-модели */
-export type AdminRole = 'owner' | 'admin' | 'support' | 'modeler' | 'smm' | 'promoter'
+export type AdminRole =
+  | 'owner'
+  | 'admin'
+  | 'support'
+  | 'modeler'
+  | 'smm'
+  | 'promoter'
+  | 'moderator'
+  | 'serveradmin'
+  | 'accountant'
+  | 'designer'
+  | 'organizer'
+  | 'partner'
 export const ALL_ADMIN_TABS = ['support', 'stats', 'sales', 'models', 'players', 'crashes', 'admins', 'announce']
 
 export interface AdminAccess {

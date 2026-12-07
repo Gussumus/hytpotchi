@@ -23,8 +23,23 @@ export const CRASH_PER_HOUR = 10
 
 /** Списки ролей в хабе: админы, «Поддержка» (только обращения и карточка игрока), 3D-модельеры */
 /** Роли команды; smm — SMM-специалисты, promoters — блогеры (ROADMAP 31) */
-export type StaffList = 'admins' | 'support' | 'modelers' | 'smm' | 'promoters'
-export const STAFF_LISTS: StaffList[] = ['admins', 'support', 'modelers', 'smm', 'promoters']
+export type StaffList =
+  | 'admins'
+  | 'support'
+  | 'modelers'
+  | 'smm'
+  | 'promoters'
+  | 'moderators'
+  | 'serveradmins'
+  | 'accountants'
+  | 'designers'
+  | 'organizers'
+  | 'partners'
+export const STAFF_LISTS: StaffList[] = [
+  'admins', 'support', 'modelers', 'smm', 'promoters', 'moderators', 'serveradmins', 'accountants', 'designers', 'organizers', 'partners',
+]
+/** Кто и когда выдал роль (ROADMAP 32) */
+export type StaffMeta = Partial<Record<StaffList, Record<string, { by: string; at: number }>>>
 
 export type JoinPath ='direct' | 'punch' | 'relay' | 'cloudflare' | 'failed'
 export const JOIN_PATHS: JoinPath[] = ['direct', 'punch', 'relay', 'cloudflare', 'failed']
@@ -258,22 +273,30 @@ export class AdminStore {
     return (await this.storage.get<string[]>(`role:${role}`)) ?? []
   }
 
-  async setRoleList(role: StaffList, list: string[]): Promise<string[]> {
-    if (role === 'admins') return this.setAdmins(list)
-    const clean = cleanNickList(list)
-    await this.storage.put(`role:${role}`, clean)
+  /** by — кто меняет: у новых ников в списке запоминаем, кто и когда выдал роль */
+  async setRoleList(role: StaffList, list: string[], by = ''): Promise<string[]> {
+    const before = await this.roleList(role)
+    let clean: string[]
+    if (role === 'admins') {
+      clean = await this.setAdmins(list)
+    } else {
+      clean = cleanNickList(list)
+      await this.storage.put(`role:${role}`, clean)
+    }
+    const meta = (await this.storage.get<StaffMeta>('role:meta')) ?? {}
+    const m = { ...(meta[role] ?? {}) }
+    for (const n of clean) if (!before.includes(n)) m[n] = { by, at: this.now() }
+    for (const n of Object.keys(m)) if (!clean.includes(n)) delete m[n]
+    meta[role] = m
+    await this.storage.put('role:meta', meta)
     return clean
   }
 
-  /** Все списки ролей разом */
-  async roles(): Promise<Record<StaffList, string[]>> {
-    return {
-      admins: await this.admins(),
-      support: await this.roleList('support'),
-      modelers: await this.roleList('modelers'),
-      smm: await this.roleList('smm'),
-      promoters: await this.roleList('promoters'),
-    }
+  /** Все списки ролей разом и кто их выдал */
+  async roles(): Promise<Record<StaffList, string[]> & { meta: StaffMeta }> {
+    const out = {} as Record<StaffList, string[]>
+    for (const r of STAFF_LISTS) out[r] = await this.roleList(r)
+    return { ...out, meta: (await this.storage.get<StaffMeta>('role:meta')) ?? {} }
   }
 
   // ---------- Поддержка: переписка игрока с админами ----------

@@ -610,10 +610,10 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       const body = (args.body ?? {}) as Record<string, unknown>
       // Значки у ника (ROADMAP 39)
       if (args.action === 'badges/main') {
-        if (body.id && !demoBadgesOf('hytpotchi').badges.some((b) => b.id === body.id)) throw new Error('Такого значка у вас нет')
+        if (body.id && body.id !== 'none' && !demoBadgesOf('hytpotchi').badges.some((b) => b.id === body.id)) throw new Error('Такого значка у вас нет')
         demoMainBadge = (body.id as string | null) ?? null
       }
-      if (args.action === 'badges/me' || args.action === 'badges/main') return r({ ...demoBadgesOf('hytpotchi'), all: DEMO_BADGES })
+      if (args.action === 'badges/me' || args.action === 'badges/main') return r({ ...demoBadgesOf('hytpotchi'), all: [DEMO_OWNER_BADGE, ...DEMO_BADGES], hidden: demoMainBadge === 'none' })
       if (args.action === 'badges/of') {
         const players: Record<string, unknown> = {}
         for (const n of (body.nicks as string[]) ?? []) players[n.toLowerCase()] = demoBadgesOf(n).main
@@ -977,7 +977,25 @@ const demoPayment: { id: string; item: string; sum: number; status: string; crea
   id: 'b73840e4-f765', item: 'crown', sum: 79, status: 'succeeded', created: new Date().toISOString(),
 }
 const demoRole = () => (localStorage.getItem('hytpotchi-demo-role') ?? 'owner') as 'owner' | 'admin' | 'support' | 'modeler' | 'smm' | 'promoter'
-const demoTeam = { admins: ['helper'], support: ['answerer'], modelers: ['blockmaster'], smm: ['smmqueen'], promoters: ['streamer'] }
+const demoTeam: Record<string, string[]> = {
+  admins: ['helper'], support: ['answerer'], modelers: ['blockmaster'], smm: ['smmqueen'], promoters: ['streamer'],
+  moderators: ['answerer'], serveradmins: [], accountants: [], designers: [], organizers: [], partners: [],
+}
+/** Роли команды (ROADMAP 32) — как присылает сервер */
+const DEMO_ROLE_DEFS = [
+  { key: 'admin', list: 'admins', name: 'Админ', icon: '🛡️', grantBy: 'owner' },
+  { key: 'accountant', list: 'accountants', name: 'Бухгалтер', icon: '🧾', grantBy: 'owner' },
+  { key: 'moderator', list: 'moderators', name: 'Модератор', icon: '⚖️', grantBy: 'owner' },
+  { key: 'support', list: 'support', name: 'Поддержка', icon: '💬', grantBy: 'staff' },
+  { key: 'serveradmin', list: 'serveradmins', name: 'Админ серверов', icon: '🖥️', grantBy: 'owner' },
+  { key: 'organizer', list: 'organizers', name: 'Организатор', icon: '🎉', grantBy: 'owner' },
+  { key: 'modeler', list: 'modelers', name: '3D-модельер', icon: '🧊', grantBy: 'staff' },
+  { key: 'designer', list: 'designers', name: 'Дизайнер тем', icon: '🎨', grantBy: 'owner' },
+  { key: 'smm', list: 'smm', name: 'SMM', icon: '📣', grantBy: 'staff' },
+  { key: 'partner', list: 'partners', name: 'Партнёр-сервер', icon: '🤝', grantBy: 'owner' },
+  { key: 'promoter', list: 'promoters', name: 'Блогер', icon: '🎥', grantBy: 'smm' },
+]
+const demoRoleMeta: Record<string, Record<string, { by: string; at: number }>> = { admins: { helper: { by: 'hytpotchi', at: Date.now() - 20 * 86_400_000 } } }
 // SMM и блогеры (ROADMAP 31)
 let demoPromoBy: string | null = null
 type DemoPost = { id: string; author: string; text: string; link: string; channels: string[]; status: string; note?: string; created: number; updated: number; publishedAt?: number; results?: Record<string, { ok: boolean; error?: string; url?: string }> }
@@ -1093,6 +1111,7 @@ function demoHoliday() {
 }
 
 // ---------- Значки у ника (ROADMAP 39) ----------
+const DEMO_OWNER_BADGE = { id: 'role_owner', icon: '👑', name: 'Владелец', desc: 'Владелец Hytpotchi' }
 const DEMO_BADGES = [
   { id: 'plus', icon: '⭐', name: 'Plus', desc: 'Подписчик Hytpotchi Plus' },
   { id: 'sponsor', icon: '💎', name: 'Спонсор', desc: 'Поддержал Hytpotchi покупками на 1000 ₽ и больше' },
@@ -1118,8 +1137,9 @@ function demoBadgesOf(nick: string) {
   const m = demoBadgeManual.get(lower) ?? { grant: [], revoke: [] }
   const ids = new Set([...(demoBadgeIds.get(lower) ?? []), ...m.grant])
   for (const id of m.revoke) ids.delete(id)
-  const badges = DEMO_BADGES.filter((b) => ids.has(b.id))
-  const main = (lower === 'hytpotchi' ? badges.find((b) => b.id === demoMainBadge) : null) ?? badges[0] ?? null
+  const roles = lower === 'hytpotchi' ? [DEMO_OWNER_BADGE] : DEMO_ROLE_DEFS.filter((d) => demoTeam[d.list]?.includes(lower)).map((d) => ({ id: `role_${d.key}`, icon: d.icon, name: d.name, desc: `Команда Hytpotchi: ${d.name.toLowerCase()}` }))
+  const badges = [...roles, ...DEMO_BADGES.filter((b) => ids.has(b.id))]
+  const main = lower === 'hytpotchi' && demoMainBadge === 'none' ? null : ((lower === 'hytpotchi' ? badges.find((b) => b.id === demoMainBadge) : null) ?? badges[0] ?? null)
   return { badges, main, grant: m.grant, revoke: m.revoke }
 }
 
@@ -1342,10 +1362,13 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
       }
     }
     case 'admins': {
-      const key = body.role === 'support' ? 'support' : body.role === 'modeler' ? 'modelers' : body.role === 'smm' ? 'smm' : body.role === 'promoter' ? 'promoters' : 'admins'
-      if (typeof body.add === 'string' && body.add) demoTeam[key] = [...demoTeam[key], body.add.toLowerCase()]
+      const key = DEMO_ROLE_DEFS.find((d) => d.key === (body.role ?? 'admin'))?.list ?? 'admins'
+      if (typeof body.add === 'string' && body.add) {
+        demoTeam[key] = [...new Set([...demoTeam[key], body.add.toLowerCase()])]
+        demoRoleMeta[key] = { ...demoRoleMeta[key], [body.add.toLowerCase()]: { by: 'hytpotchi', at: Date.now() } }
+      }
       if (typeof body.remove === 'string') demoTeam[key] = demoTeam[key].filter((n) => n !== body.remove)
-      return { owners: ['hytpotchi'], ...demoTeam }
+      return { owners: ['hytpotchi'], ...demoTeam, meta: demoRoleMeta, defs: DEMO_ROLE_DEFS }
     }
     case 'player/link-microsoft': {
       const nick = String(body.nick).toLowerCase()

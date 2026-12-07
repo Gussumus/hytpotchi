@@ -256,20 +256,48 @@ export const owners = (env: AdminEnv) =>
     .map((n) => n.trim().toLowerCase())
     .filter(Boolean)
 
-export interface Roles {
-  admins: string[]
-  support: string[]
-  modelers: string[]
-  smm: string[]
-  promoters: string[]
-}
+/** Списки ников по ролям в хабе (admin.ts) */
+export type RoleList =
+  | 'admins'
+  | 'support'
+  | 'modelers'
+  | 'smm'
+  | 'promoters'
+  | 'moderators'
+  | 'serveradmins'
+  | 'accountants'
+  | 'designers'
+  | 'organizers'
+  | 'partners'
 
-export type RoleName = 'owner' | 'admin' | 'support' | 'modeler' | 'smm' | 'promoter'
+/** Кто и когда выдал роль: meta[список][ник] */
+export type RoleMeta = Partial<Record<RoleList, Record<string, { by: string; at: number }>>>
 
-/** Кто во вкладке «Админ»: staff — владелец или админ (всё), support и modeler — свои разделы */
+export type Roles = { [K in RoleList]: string[] } & { meta?: RoleMeta }
+
+/** Роли команды, кроме владельца (владельцы — секрет ADMIN_NICKS) */
+export type RoleKey =
+  | 'admin'
+  | 'support'
+  | 'modeler'
+  | 'smm'
+  | 'promoter'
+  | 'moderator'
+  | 'serveradmin'
+  | 'accountant'
+  | 'designer'
+  | 'organizer'
+  | 'partner'
+
+export type RoleName = 'owner' | RoleKey
+
+/** Кто во вкладке «Админ»: staff — владелец или админ (всё), остальные — разделы своих ролей */
 export interface StaffRole {
   nick: string
+  /** Главная роль (для журнала и подписи) */
   role: RoleName
+  /** Все роли человека, кроме владельца (ROADMAP 32: их может быть несколько) */
+  roles: RoleKey[]
   owner: boolean
   staff: boolean
   support: boolean
@@ -280,8 +308,11 @@ export interface StaffRole {
   promoter: boolean
 }
 
-/** Разделы вкладки «Админ» */
-const ALL_TABS = ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce']
+/** Разделы вкладки «Админ» (у владельца и админов — все) */
+const ALL_TABS = [
+  'support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal',
+  'moderation', 'servers', 'money', 'themes', 'events',
+]
 /** Действия «Поддержки»: обращения, карточка игрока (смотреть, блокировать) и отчёт о вылете из обращения */
 const SUPPORT_OPS = [
   'telegram',
@@ -310,8 +341,45 @@ const MODELER_OPS = ['models', 'models/save', 'models/delete', 'models/submit', 
 const SMM_OPS = ['smm/posts', 'smm/save', 'smm/submit', 'smm/delete', 'smm/bloggers', 'admins']
 /** Действия блогера: своя статистика */
 const PROMOTER_OPS = ['smm/me']
+/** Telegram-бот — у каждого сотрудника */
+const TG_OPS = ['telegram', 'telegram/code', 'telegram/unlink']
 
-const ROLE_LISTS = { admin: 'admins', support: 'support', modeler: 'modelers', smm: 'smm', promoter: 'promoters' } as const
+/**
+ * Таблица ролей (ROADMAP 32): список в хабе, подпись, значок, разделы и действия. Новая роль — строка
+ * здесь, а не правки по всему коду. Порядок — по важности: первая роль человека — главная.
+ * owner — может ли роль выдавать кто-то кроме владельца: 'staff' — владелец и админы, 'smm' — ещё и SMM.
+ */
+export interface RoleDef {
+  key: RoleKey
+  list: RoleList
+  name: string
+  icon: string
+  tabs: string[]
+  ops: string[]
+  grantBy: 'owner' | 'staff' | 'smm'
+}
+export const ROLE_DEFS: RoleDef[] = [
+  { key: 'admin', list: 'admins', name: 'Админ', icon: '🛡️', tabs: [], ops: [], grantBy: 'owner' },
+  { key: 'accountant', list: 'accountants', name: 'Бухгалтер', icon: '🧾', tabs: ['money'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'moderator', list: 'moderators', name: 'Модератор', icon: '⚖️', tabs: ['moderation'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'support', list: 'support', name: 'Поддержка', icon: '💬', tabs: ['support', 'players', 'telegram'], ops: SUPPORT_OPS, grantBy: 'staff' },
+  { key: 'serveradmin', list: 'serveradmins', name: 'Админ серверов', icon: '🖥️', tabs: ['servers'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'organizer', list: 'organizers', name: 'Организатор', icon: '🎉', tabs: ['events'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'modeler', list: 'modelers', name: '3D-модельер', icon: '🧊', tabs: ['models'], ops: MODELER_OPS, grantBy: 'staff' },
+  { key: 'designer', list: 'designers', name: 'Дизайнер тем', icon: '🎨', tabs: ['themes'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'smm', list: 'smm', name: 'SMM', icon: '📣', tabs: ['smm'], ops: SMM_OPS, grantBy: 'staff' },
+  { key: 'partner', list: 'partners', name: 'Партнёр-сервер', icon: '🤝', tabs: ['partner'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'promoter', list: 'promoters', name: 'Блогер', icon: '🎥', tabs: ['promo'], ops: PROMOTER_OPS, grantBy: 'smm' },
+]
+export const ROLE_LIST_NAMES: RoleList[] = ROLE_DEFS.map((d) => d.list)
+export const roleDef = (key: unknown) => ROLE_DEFS.find((d) => d.key === key)
+
+/** Добавить действия роли (задачи 33–38 добавляют свои при подключении) */
+export function addRoleOps(key: RoleKey, ops: string[], tabs: string[] = []) {
+  const d = roleDef(key)!
+  for (const op of ops) if (!d.ops.includes(op)) d.ops.push(op)
+  for (const t of tabs) if (!d.tabs.includes(t)) d.tabs.push(t)
+}
 
 /** Роль владельца токена: owner — из ADMIN_NICKS, остальные — из списков в хабе. null — никто */
 export async function adminRole(request: Request, env: AdminEnv): Promise<StaffRole | null> {
@@ -327,43 +395,58 @@ export async function adminRole(request: Request, env: AdminEnv): Promise<StaffR
   return roleOfNick(env, user.nick)
 }
 
+/** Роли ника по спискам (без владельца) */
+export function roleKeysOf(roles: Partial<Roles> | null | undefined, nick: string): RoleKey[] {
+  const lower = nick.toLowerCase()
+  return ROLE_DEFS.filter((d) => roles?.[d.list]?.includes(lower)).map((d) => d.key)
+}
+
 /** Роль по нику аккаунта (для входа через Telegram — там нет токена лаунчера). null — не в команде */
-export async function roleOfNick(env: AdminEnv, displayNick: string): Promise<StaffRole | null> {
+export async function roleOfNick(env: AdminEnv, displayNick: string, cached?: Roles): Promise<StaffRole | null> {
   const nick = displayNick.toLowerCase()
   const owner = owners(env).includes(nick)
-  const roles = owner ? null : await hubAdmin<Roles>(env, 'roles')
-  const admin = owner || !!roles?.admins.includes(nick)
-  const support = admin || !!roles?.support.includes(nick)
-  const modeler = admin || !!roles?.modelers.includes(nick)
-  const smm = admin || !!roles?.smm?.includes(nick)
-  const promoter = !!roles?.promoters?.includes(nick)
-  if (!support && !modeler && !smm && !promoter) return null
-  const role: RoleName = owner ? 'owner' : admin ? 'admin' : support ? 'support' : modeler ? 'modeler' : smm ? 'smm' : 'promoter'
-  return { nick: displayNick, role, owner, staff: admin, support, modeler, smm, promoter }
+  const roles = cached ?? (await hubAdmin<Roles>(env, 'roles'))
+  const keys = roleKeysOf(roles, nick)
+  if (!owner && keys.length === 0) return null
+  const admin = owner || keys.includes('admin')
+  const role: RoleName = owner ? 'owner' : keys[0]
+  return {
+    nick: displayNick,
+    role,
+    roles: keys,
+    owner,
+    staff: admin,
+    support: admin || keys.includes('support'),
+    modeler: admin || keys.includes('modeler'),
+    smm: admin || keys.includes('smm'),
+    promoter: keys.includes('promoter'),
+  }
 }
 
 /** Какие разделы вкладки «Админ» видны */
 function accessOf(role: StaffRole): string[] {
   // «Сервер» (копии данных, оповещения) — только владельцу: в копии все аккаунты
-  if (role.owner) return [...ALL_TABS, 'server', 'journal', 'telegram']
-  if (role.staff) return [...ALL_TABS, 'telegram']
-  return [
-    ...new Set([
-      ...(role.support ? ['support', 'players', 'telegram'] : []),
-      ...(role.modeler ? ['models'] : []),
-      ...(role.smm ? ['smm'] : []),
-      ...(role.promoter ? ['promo'] : []),
-    ]),
-  ]
+  if (role.owner) return [...ALL_TABS, 'server', 'telegram']
+  if (role.staff) return [...ALL_TABS, 'telegram', ...(role.promoter ? ['promo'] : [])]
+  return [...new Set(role.roles.flatMap((k) => roleDef(k)!.tabs))]
 }
 
 export function mayRun(role: StaffRole, op: string, body: Record<string, unknown>) {
   if (op === 'me' || role.staff) return true
-  // «Поддержка» открывает отчёт о вылете из обращения, но не весь список вылетов
-  if (role.support && SUPPORT_OPS.includes(op)) return op !== 'crashes' || typeof body.id === 'string'
-  if (role.modeler && MODELER_OPS.includes(op)) return true
-  if (role.smm && SMM_OPS.includes(op)) return true
-  return role.promoter && PROMOTER_OPS.includes(op)
+  for (const key of role.roles) {
+    const d = roleDef(key)!
+    if (!d.ops.includes(op)) continue
+    // «Поддержка» открывает отчёт о вылете из обращения, но не весь список вылетов
+    if (op === 'crashes' && key === 'support' && typeof body.id !== 'string') continue
+    return true
+  }
+  return false
+}
+
+/** Сотрудник ли ник (любая роль или владелец): их трогает только владелец (ROADMAP 32) */
+export async function isTeamNick(env: AdminEnv, nick: string): Promise<boolean> {
+  if (owners(env).includes(nick.toLowerCase())) return true
+  return roleKeysOf(await hubAdmin<Roles>(env, 'roles'), nick).length > 0
 }
 
 /** Ответ на запросы админки и служебные запросы лаунчера; null — путь не наш */
@@ -605,8 +688,8 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
   {
     switch (op) {
       case 'journal': {
-        // Журнал видит только владелец: там действия всех админов
-        if (!role.owner) return json({ error: 'Только для владельца' }, 403)
+        // Журнал видят владелец и админы (ROADMAP 32)
+        if (!role.staff) return json({ error: 'Только для владельца и админов' }, 403)
         return json(await hubAdmin(env, 'journal', { limit: body.limit, before: body.before }))
       }
       case 'me': {
@@ -639,17 +722,17 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         let roles = await hubAdmin<Roles>(env, 'roles')
         const add = typeof body.add === 'string' ? body.add.trim() : ''
         const remove = typeof body.remove === 'string' ? body.remove.trim().toLowerCase() : ''
-        const which = body.role === undefined ? 'admin' : body.role
-        if (which !== 'admin' && which !== 'support' && which !== 'modeler' && which !== 'smm' && which !== 'promoter') return json({ error: 'Нет такой роли' }, 400)
+        const def = roleDef(body.role === undefined ? 'admin' : body.role)
+        if (!def) return json({ error: 'Нет такой роли' }, 400)
         // SMM-специалист (не админ) видит и меняет только блогеров
-        if (!role.staff) {
-          if (which !== 'promoter') return json({ error: 'Вы можете добавлять только блогеров' }, 403)
-        }
+        if (!role.staff && def.key !== 'promoter') return json({ error: 'Вы можете добавлять только блогеров' }, 403)
         if (add || remove) {
-          // Админов назначают владельцы; остальные роли — владельцы и админы; блогеров — ещё и SMM
-          if (which === 'admin' && !role.owner) return json({ error: 'Добавлять и убирать админов могут только владельцы' }, 403)
-          const key = ROLE_LISTS[which]
-          let list = roles[key]
+          // Админов и новые роли (32–38) назначают владельцы; поддержку, модельеров, SMM — ещё и админы;
+          // блогеров — ещё и SMM
+          if (def.grantBy === 'owner' && !role.owner) {
+            return json({ error: def.key === 'admin' ? 'Добавлять и убирать админов могут только владельцы' : `Роль «${def.name}» выдаёт только владелец` }, 403)
+          }
+          let list = roles[def.list] ?? []
           if (add) {
             if (!NAME_RE.test(add)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
             const info = await hubAdmin<{ registered: boolean }>(env, 'player', { nick: add })
@@ -657,10 +740,16 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
             list = [...list, add.toLowerCase()]
           }
           if (remove) list = list.filter((n) => n !== remove)
-          roles = await hubAdmin<Roles>(env, 'roles/set', { role: key, list, by: role.nick })
+          roles = await hubAdmin<Roles>(env, 'roles/set', { role: def.list, list, by: role.nick })
         }
         if (!role.staff) return json({ promoters: roles.promoters ?? [] })
-        return json({ owners: owners(env), admins: roles.admins, support: roles.support, modelers: roles.modelers, smm: roles.smm ?? [], promoters: roles.promoters ?? [] })
+        const lists = Object.fromEntries(ROLE_LIST_NAMES.map((l) => [l, roles[l] ?? []]))
+        return json({
+          owners: owners(env),
+          ...lists,
+          meta: roles.meta ?? {},
+          defs: ROLE_DEFS.map((d) => ({ key: d.key, list: d.list, name: d.name, icon: d.icon, grantBy: d.grantBy })),
+        })
       }
 
       case 'ratings':
@@ -733,6 +822,8 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         if (!NAME_RE.test(nick)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
         if (owners(env).includes(nick.toLowerCase())) return json({ error: 'Владельца заблокировать нельзя' }, 400)
         if (nick.toLowerCase() === role.nick.toLowerCase()) return json({ error: 'Себя заблокировать нельзя' }, 400)
+        // Сотрудников блокирует только владелец (ROADMAP 32)
+        if (!role.owner && (await isTeamNick(env, nick))) return json({ error: 'Сотрудника блокирует только владелец' }, 403)
         const until = body.until === null || body.until === undefined ? null : Number(body.until)
         const info = await hubAdmin<{ nick: string; ban: { until: number | null } | null }>(env, 'player/ban', {
           nick,
