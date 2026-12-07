@@ -59,6 +59,12 @@ export interface AdminAccess {
   review: number
   /** Посты SMM, ждущие одобрения (у админов, ROADMAP 31) */
   smmReview: number
+  /** Открытые жалобы на скриншоты (модераторам и админам, ROADMAP 33) */
+  reports: number
+  /** Ник в админке (свой) */
+  nick: string
+  /** Все роли (ROADMAP 32) */
+  roles: AdminRole[]
 }
 
 export interface Toast {
@@ -275,12 +281,37 @@ export const useStore = create<State>((set, get) => ({
       return
     }
     try {
-      const r = await api.adminCall<{ admin?: boolean; owner?: boolean; role?: AdminRole; access?: string[]; unread?: number; review?: number; smmReview?: number }>(acc.id, 'me')
+      const r = await api.adminCall<{
+        admin?: boolean
+        owner?: boolean
+        role?: AdminRole
+        roles?: AdminRole[]
+        access?: string[]
+        unread?: number
+        review?: number
+        smmReview?: number
+        reports?: number
+        nick?: string
+      }>(acc.id, 'me')
       const before = get().admin?.unread
       const unread = r.unread ?? 0
       // Старый сервер без ролей — админ со всеми разделами
       const role: AdminRole = r.role ?? (r.owner ? 'owner' : 'admin')
-      set({ admin: r.admin ? { owner: !!r.owner, role, access: r.access ?? ALL_ADMIN_TABS, unread, review: r.review ?? 0, smmReview: r.smmReview ?? 0 } : null })
+      set({
+        admin: r.admin
+          ? {
+              owner: !!r.owner,
+              role,
+              roles: r.roles ?? [],
+              access: r.access ?? ALL_ADMIN_TABS,
+              unread,
+              review: r.review ?? 0,
+              smmReview: r.smmReview ?? 0,
+              reports: r.reports ?? 0,
+              nick: r.nick ?? acc.username,
+            }
+          : null,
+      })
       // Новое обращение (не при первом запуске — тогда только счётчик). На вкладке «Админ» его и так видно.
       if (r.admin && before !== undefined && unread > before && get().screen !== 'admin') {
         notifySound()

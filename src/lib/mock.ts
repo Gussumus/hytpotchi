@@ -1146,6 +1146,7 @@ function demoBadgesOf(nick: string) {
 function demoAdmin(action: string, body: Record<string, unknown>): unknown {
   if (action === 'shots') return { userId: 'u-demo', shots: demoFriendShots() }
   if (action === 'shots/get') return { data: demoPicture(String(body.id)).split(',')[1] }
+  if (action.startsWith('moderation/')) return demoModeration(action, body)
   if (action === 'shots/delete') return { shots: demoFriendShots().filter((x) => x.id !== body.id) }
   if (action.startsWith('smm/')) return demoSmm(action, body)
   if (action === 'referral' || action === 'referral/set') {
@@ -1214,7 +1215,7 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
   switch (action) {
     case 'me': {
       const access = demoStaff()
-        ? ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', ...(role === 'owner' ? ['server', 'journal'] : []), 'telegram']
+        ? ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', ...(role === 'owner' ? ['server'] : []), 'telegram']
         : role === 'support'
           ? ['support', 'players', 'telegram']
           : role === 'smm'
@@ -1225,6 +1226,7 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
       return {
         admin: true, owner: role === 'owner', role, access, nick: 'Hytpotchi',
         unread: role === 'support' || demoStaff() ? 1 : 0,
+        reports: demoStaff() ? demoReports.filter((r) => r.status === 'open').length : 0,
         review: demoStaff() ? demoModels.filter((m) => m.status === 'review').length : 0,
         smmReview: demoStaff() ? demoPosts.filter((p) => p.status === 'review').length : 0,
       }
@@ -1565,6 +1567,56 @@ function mockPlayLog() {
 // Скриншоты в профиле (демо)
 let demoShots: { id: string; at: number; w: number; h: number; parts: number; thumbParts: number; img: string }[] = []
 const DEMO_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGNk+M/AwMDAxMDAwMDAAAAQZgEBQ8w6pQAAAABJRU5ErkJggg=='
+/** Демо: жалобы на скриншоты (ROADMAP 33) */
+const demoReports: { id: string; owner: string; ownerNick: string; shot: string; byNick: string; reason: string; at: number; status: 'open' | 'ok' | 'removed' | 'removed_ban'; closedBy?: string; closedAt?: number }[] = [
+  { id: 'r1', owner: 'u-grief', ownerNick: 'Griefer228', shot: 'a1b2c3d4e5f6a7b0', byNick: 'Alex', reason: 'Оскорбления на табличке', at: Date.now() - 36e5 },
+  { id: 'r2', owner: 'u-grief', ownerNick: 'Griefer228', shot: 'a1b2c3d4e5f6a7b1', byNick: 'Steve', reason: 'Чужая постройка выдана за свою', at: Date.now() - 72e5 },
+  { id: 'r3', owner: 'u-grief', ownerNick: 'Griefer228', shot: 'a1b2c3d4e5f6a7b2', byNick: 'Notch', reason: '', at: Date.now() - 9e6 },
+  { id: 'r4', owner: 'u-mia', ownerNick: 'Mia', shot: 'a1b2c3d4e5f6a7c3', byNick: 'Alex', reason: 'Спам', at: Date.now() - 2e6 },
+].map((r) => ({ ...r, status: 'open' as const }))
+const demoModBans: { nick: string; until: number; reason: string; at: number }[] = []
+function demoModQueue() {
+  const open = demoReports.filter((r) => r.status === 'open')
+  const count = (o: string, all: boolean) => demoReports.filter((r) => r.owner === o && (all || r.status === 'open')).length
+  return {
+    open: open
+      .map((r) => ({ ...r, openOnOwner: count(r.owner, false), totalOnOwner: count(r.owner, true), parts: 1, thumbParts: 1 }))
+      .sort((a, b) => Number(b.openOnOwner >= 3) - Number(a.openOnOwner >= 3) || b.at - a.at),
+    closed: demoReports.filter((r) => r.status !== 'open').slice(0, 30),
+    myBans: demoModBans.filter((b) => b.until > Date.now()),
+  }
+}
+function demoModeration(action: string, body: Record<string, unknown>): unknown {
+  switch (action) {
+    case 'moderation/reports':
+      return demoModQueue()
+    case 'moderation/shot': {
+      const r = demoReports.find((x) => x.id === body.id)
+      if (!r) throw new Error('Жалоба не найдена')
+      return { data: demoPicture(r.shot).split(',')[1] }
+    }
+    case 'moderation/resolve': {
+      const r = demoReports.find((x) => x.id === body.id)
+      if (!r) throw new Error('Жалоба не найдена')
+      const status = body.action === 'ok' ? 'ok' : body.action === 'remove' ? 'removed' : 'removed_ban'
+      for (const x of demoReports) if (x.shot === r.shot && x.status === 'open') Object.assign(x, { status, closedBy: 'Hytpotchi', closedAt: Date.now() })
+      return demoModQueue()
+    }
+    case 'moderation/ban': {
+      const nick = String(body.nick ?? '').trim()
+      if (!nick) throw new Error('Укажите ник')
+      if (String(body.reason ?? '').trim().length < 3) throw new Error('Напишите причину')
+      demoModBans.unshift({ nick, until: Date.now() + Number(body.hours) * 36e5, reason: String(body.reason), at: Date.now() })
+      return { ok: true }
+    }
+    case 'moderation/unban': {
+      const i = demoModBans.findIndex((b) => b.nick === body.nick)
+      if (i >= 0) demoModBans.splice(i, 1)
+      return { ok: true }
+    }
+  }
+  throw new Error('Неизвестное действие')
+}
 function demoFriendShots() {
   return [0, 1, 2].map((i) => ({ id: `a1b2c3d4e5f6a7b${i}`, at: Date.now() - i * 864e5, w: 1280, h: 720, parts: 1, thumbParts: 1 }))
 }

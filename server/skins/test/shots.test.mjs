@@ -101,28 +101,61 @@ async function upload(user, parts = 2) {
   await rejects(shots.begin(A, { parts: 1, thumbParts: 1, w: 100, h: 100 }), 409, 'лимит')
 }
 
-// Жалоба: только друг, в поддержку уходит ник и id
+// Жалоба (ROADMAP 33): только друг, в очередь модерации с ником, скриншотом и причиной
 {
   const id = (await shots.list('a'))[0].id
   await rejects(shots.report(C, { owner: 'a', id }), 403, 'жалоба не от друга')
   await rejects(shots.report(A, { owner: 'a', id }), 400, 'на себя')
   assert.deepEqual(await shots.report(B, { owner: 'a', id, reason: 'плохая картинка' }), { ok: true })
-  assert.equal(reports.length, 1)
-  assert.match(reports[0].text, /Alice/)
-  assert.match(reports[0].text, new RegExp(id))
-  assert.match(reports[0].text, /плохая картинка/)
+  assert.deepEqual(await shots.report(B, { owner: 'a', id, reason: 'ещё раз' }), { ok: true }, 'повтор — без второй записи')
+  assert.equal(reports.length, 0, 'в поддержку больше не уходит')
+  let q = await shots.queue()
+  assert.equal(q.open.length, 1)
+  assert.deepEqual([q.open[0].ownerNick, q.open[0].byNick, q.open[0].shot, q.open[0].reason, q.open[0].totalOnOwner], ['Alice', 'Bob', id, 'плохая картинка', 1])
+  // Модератор видит картинку из жалобы
+  assert.equal((await shots.reportShot({ id: q.open[0].id, kind: 'f', n: 0 })).data, part)
+  // «Всё в порядке» — жалоба закрыта, скриншот на месте
+  q = await shots.resolve({ id: q.open[0].id, action: 'ok' }, 'Mod')
+  assert.deepEqual([q.open.length, q.closed[0].status, q.closed[0].closedBy], [0, 'ok', 'Mod'])
+  assert.ok((await shots.list('a')).some((s) => s.id === id))
+  await rejects(shots.resolve({ id: q.closed[0].id, action: 'remove' }, 'Mod'), 409, 'разобранную второй раз не разобрать')
+  // 3 жалобы на игрока — наверх очереди
+  const [, s2, s3, s4] = await shots.list('a')
+  friends.add('c|a').add('a|c')
+  await shots.report(C, { owner: 'a', id: s2.id })
+  await shots.report(B, { owner: 'a', id: s3.id })
+  await shots.report(C, { owner: 'a', id: s4.id })
+  q = await shots.queue()
+  assert.equal(q.open[0].openOnOwner, 3)
+  // «Убрать и запретить загрузку на 7 дней»
+  const target = q.open.find((r) => r.shot === s2.id)
+  q = await shots.resolve({ id: target.id, action: 'remove_ban' }, 'Mod')
+  assert.ok(!(await shots.list('a')).some((s) => s.id === s2.id))
+  assert.match(notices.at(-1).text, /7 дней/)
+  await rejects(shots.begin(A, { parts: 1, thumbParts: 1, w: 100, h: 100 }), 403, 'загрузка запрещена')
+  clock += 7 * 86_400_000 + 1
+  await shots.remove(A, { id: s3.id })
+  assert.ok((await shots.begin(A, { parts: 1, thumbParts: 1, w: 100, h: 100 })).id, 'через 7 дней снова можно')
+  await storage.delete('shotup:a')
+  // Жалоба на уже убранный скриншот: «Убрать» просто закрывает её
+  const gone = (await shots.queue()).open.find((r) => r.shot === s3.id)
+  q = await shots.resolve({ id: gone.id, action: 'remove' }, 'Mod')
+  assert.ok(!q.open.some((r) => r.shot === s3.id))
+  friends.delete('c|a')
+  friends.delete('a|c')
 }
 
 // Убрать свой; админ убирает любой — куски стираются, игроку уведомление
 {
+  const before = (await shots.list('a')).length
   const [one, two] = await shots.list('a')
   const left = (await shots.remove(A, { id: one.id })).shots
-  assert.equal(left.length, MAX_SHOTS - 1)
+  assert.equal(left.length, before - 1)
   assert.equal(await storage.get(`shotp:${one.id}:f0`), undefined)
   await rejects(shots.remove(B, { id: two.id }), 404, 'чужой не убрать')
   assert.equal((await shots.adminGet({ userId: 'a', id: two.id, kind: 'f', n: 0 })).data, part)
   const r = await shots.adminDelete({ userId: 'a', id: two.id })
-  assert.equal(r.shots.length, MAX_SHOTS - 2)
+  assert.equal(r.shots.length, before - 2)
   assert.equal(await storage.get(`shotp:${two.id}:t0`), undefined)
   assert.equal(notices.at(-1).id, 'a')
   await rejects(shots.adminDelete({ userId: 'a', id: two.id }), 404, 'уже убран')

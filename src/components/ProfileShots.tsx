@@ -59,7 +59,7 @@ export function ProfileShots({ owner, nick, onClose }: { owner?: { id: string };
     if (!open || !owner) return
     try {
       await api.profileShotReport(owner.id, open.id, reason.trim())
-      toast('success', 'Жалоба отправлена в поддержку — спасибо')
+      toast('success', 'Жалоба отправлена модераторам — спасибо')
       setReporting(false)
       setReason('')
     } catch (e) {
@@ -101,7 +101,7 @@ export function ProfileShots({ owner, nick, onClose }: { owner?: { id: string };
                   </button>
                 </div>
               ) : (
-                <button className="btn ghost sm" onClick={() => setReporting(true)} title="Жалоба уйдёт в поддержку">
+                <button className="btn ghost sm" onClick={() => setReporting(true)} title="Жалоба уйдёт модераторам">
                   <IconFlag size={13} /> Пожаловаться
                 </button>
               )

@@ -11,9 +11,13 @@
  *   POST /api/friends/shots/list   {id?}                       [🔑] → {shots}     свои или друга
  *   POST /api/friends/shots/get    {owner, id, kind, n}        [🔑] → {data}      кусок картинки (себе и друзьям)
  *   POST /api/friends/shots/remove {id}                        [🔑] → {shots}     убрать свой
- *   POST /api/friends/shots/report {owner, id, reason}         [🔑] → {ok}        жалоба → обращение в поддержку
+ *   POST /api/friends/shots/report {owner, id, reason}         [🔑] → {ok}        жалоба → очередь модерации
  * Админке: shots {nick} → {userId, shots}, shots/get {userId, id, kind, n} → {data},
  *          shots/delete {userId, id} → {shots} (игроку — уведомление).
+ *
+ * Модерация (ROADMAP 33): reports — очередь жалоб, reports/resolve {id, action: ok|remove|remove_ban},
+ *          reports/shot {id, kind, n} — картинка из жалобы. shotban:<userId> — запрет загрузки до (мс),
+ *          repn:<userId> — сколько жалоб на игрока всего.
  *
  * Хранилище: shots:<userId> — готовые [ShotMeta] (до MAX_SHOTS), shotup:<userId> — незаконченная загрузка,
  * shotp:<shotId>:<f|t><n> — куски (base64).
@@ -28,6 +32,29 @@ export const MAX_THUMB_PARTS = 2
 /** Незаконченную загрузку держим час */
 const UPLOAD_TTL = 3600_000
 const MAX_REASON = 300
+
+/** Жалобы в очереди: последние MAX_REPORTS (открытые и разобранные) */
+export const MAX_REPORTS = 300
+/** Сколько открытых жалоб поднимают игрока наверх очереди */
+export const HOT_REPORTS = 3
+/** «Убрать и запретить загрузку» — на 7 дней */
+export const SHOT_BAN_MS = 7 * 86_400_000
+
+export interface Report {
+  id: string
+  /** Чей скриншот */
+  owner: string
+  ownerNick: string
+  shot: string
+  /** Кто пожаловался */
+  by: string
+  byNick: string
+  reason: string
+  at: number
+  status: 'open' | 'ok' | 'removed' | 'removed_ban'
+  closedBy?: string
+  closedAt?: number
+}
 
 export interface ShotMeta {
   id: string
@@ -114,6 +141,10 @@ export class Shots {
   }
 
   async begin(me: { id: string }, body: Record<string, unknown>) {
+    const banned = await this.d.storage.get<number>(`shotban:${me.id}`)
+    if (banned && banned > this.d.now()) {
+      throw new ShotError(403, `Загружать скриншоты нельзя до ${new Date(banned).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} (по МСК) — решение модератора`)
+    }
     if ((await this.list(me.id)).length >= MAX_SHOTS) throw new ShotError(409, `В профиле уже ${MAX_SHOTS} скриншотов — уберите какой-нибудь`)
     const old = await this.d.storage.get<Upload>(`shotup:${me.id}`)
     if (old) await this.dropParts(old)
@@ -201,18 +232,100 @@ export class Shots {
     return { shots: await this.drop(me.id, shotId(body.id)) }
   }
 
-  /** Жалоба друга: обращение в поддержку со ссылкой на скриншот */
+  /** Жалоба друга: в очередь модерации (ROADMAP 33) */
   async report(me: { id: string; nick: string }, body: Record<string, unknown>) {
     const owner = String(body.owner ?? '')
     const id = shotId(body.id)
     if (owner === me.id) throw new ShotError(400, 'Это ваш скриншот')
     if (!(await this.d.isFriend(me.id, owner))) throw new ShotError(403, 'Скриншоты видны только друзьям')
     if (!(await this.list(owner)).some((s) => s.id === id)) throw new ShotError(404, 'Скриншот уже убран')
-    const nick = (await this.d.nickOf(owner)) ?? '?'
-    const reason = String(body.reason ?? '').trim().slice(0, MAX_REASON)
-    const text = `Жалоба на скриншот в профиле игрока ${nick} (скриншот ${id}).${reason ? `\nПричина: ${reason}` : ''}\nУдалить — «Админ» → «Игроки» → ${nick} → «Скриншоты».`
-    if (!(await this.d.report(me, text))) throw new ShotError(429, 'Слишком много сообщений в поддержку — подождите немного')
+    const list = await this.reports()
+    if (list.some((r) => r.status === 'open' && r.shot === id && r.by === me.id)) return { ok: true }
+    // Не больше 10 жалоб в час от одного игрока
+    const hourAgo = this.d.now() - 3600_000
+    if (list.filter((r) => r.by === me.id && r.at > hourAgo).length >= 10) throw new ShotError(429, 'Слишком много жалоб — подождите немного')
+    const report: Report = {
+      id: newId(),
+      owner,
+      ownerNick: (await this.d.nickOf(owner)) ?? '?',
+      shot: id,
+      by: me.id,
+      byNick: me.nick,
+      reason: String(body.reason ?? '').trim().slice(0, MAX_REASON),
+      at: this.d.now(),
+      status: 'open',
+    }
+    await this.d.storage.put('reports', [report, ...list].slice(0, MAX_REPORTS))
+    await this.d.storage.put(`repn:${owner}`, ((await this.d.storage.get<number>(`repn:${owner}`)) ?? 0) + 1)
     return { ok: true }
+  }
+
+  // ---------- Модерация (ROADMAP 33) ----------
+
+  async reports(): Promise<Report[]> {
+    return (await this.d.storage.get<Report[]>('reports')) ?? []
+  }
+
+  /** Очередь: открытые жалобы (на кого 3+ — наверху), сколько жалоб на игрока всего; и 30 последних разобранных */
+  async queue() {
+    const list = await this.reports()
+    const open = list.filter((r) => r.status === 'open')
+    const perOwner = new Map<string, number>()
+    for (const r of open) perOwner.set(r.owner, (perOwner.get(r.owner) ?? 0) + 1)
+    const total: Record<string, number> = {}
+    for (const owner of perOwner.keys()) total[owner] = (await this.d.storage.get<number>(`repn:${owner}`)) ?? 0
+    const hot = (r: Report) => ((perOwner.get(r.owner) ?? 0) >= HOT_REPORTS ? 1 : 0)
+    open.sort((a, b) => hot(b) - hot(a) || a.at - b.at)
+    // Размер картинки — чтобы собрать её из кусков; null — скриншот уже убран
+    const metas = new Map<string, ShotMeta>()
+    for (const owner of perOwner.keys()) for (const m of await this.list(owner)) metas.set(m.id, m)
+    return {
+      open: open.map((r) => {
+        const m = metas.get(r.shot)
+        return { ...r, openOnOwner: perOwner.get(r.owner) ?? 0, totalOnOwner: total[r.owner] ?? 0, parts: m?.parts ?? null, thumbParts: m?.thumbParts ?? null }
+      }),
+      closed: list.filter((r) => r.status !== 'open').slice(0, 30),
+    }
+  }
+
+  async reportById(id: unknown): Promise<Report> {
+    const r = (await this.reports()).find((x) => x.id === id)
+    if (!r) throw new ShotError(404, 'Жалоба не найдена')
+    return r
+  }
+
+  /** Картинка из жалобы — модератор видит только то, на что пожаловались */
+  async reportShot(body: Record<string, unknown>) {
+    const r = await this.reportById(body.id)
+    return this.read(r.owner, { ...body, id: r.shot })
+  }
+
+  /**
+   * Решение по жалобе. ok — всё в порядке; remove — убрать скриншот (игроку уведомление);
+   * remove_ban — ещё и запретить загрузку на 7 дней. Все открытые жалобы на этот скриншот закрываются.
+   */
+  async resolve(body: Record<string, unknown>, by: string) {
+    const action = body.action
+    if (action !== 'ok' && action !== 'remove' && action !== 'remove_ban') throw new ShotError(400, 'action: ok, remove или remove_ban')
+    const r = await this.reportById(body.id)
+    if (r.status !== 'open') throw new ShotError(409, 'Эту жалобу уже разобрали')
+    const status: Report['status'] = action === 'ok' ? 'ok' : action === 'remove' ? 'removed' : 'removed_ban'
+    if (action !== 'ok') {
+      const exists = (await this.list(r.owner)).some((s) => s.id === r.shot)
+      if (exists) await this.drop(r.owner, r.shot)
+      if (action === 'remove_ban') await this.d.storage.put(`shotban:${r.owner}`, this.d.now() + SHOT_BAN_MS)
+      await this.d.notify(
+        r.owner,
+        action === 'remove'
+          ? 'Модератор убрал один из скриншотов из вашего профиля по жалобе.'
+          : 'Модератор убрал скриншот из вашего профиля по жалобе. Загружать скриншоты нельзя 7 дней.',
+      )
+    }
+    const list = (await this.reports()).map((x) =>
+      x.status === 'open' && x.owner === r.owner && x.shot === r.shot ? { ...x, status, closedBy: by, closedAt: this.d.now() } : x,
+    )
+    await this.d.storage.put('reports', list)
+    return this.queue()
   }
 
   // ---------- Админка ----------

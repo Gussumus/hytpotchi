@@ -877,6 +877,15 @@ export class Hub {
         return await this.shots.adminGet(body)
       case 'shots/delete':
         return await this.shots.adminDelete(body)
+      // Модерация жалоб на скриншоты (ROADMAP 33); права проверяет воркер
+      case 'reports':
+        return await this.shots.queue()
+      case 'reports/get':
+        return await this.shots.reportById(body.id)
+      case 'reports/shot':
+        return await this.shots.reportShot(body)
+      case 'reports/resolve':
+        return await this.shots.resolve(body, String(body.by ?? ''))
       default:
         throw new HttpError(404, 'Нет такого действия')
     }

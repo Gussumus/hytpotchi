@@ -130,7 +130,7 @@ globalThis.fetch = async (input, init = {}) => {
 
 // Доступ: не-админу — 403, владельцу — owner
 assert.equal((await call('POST', '/api/admin/me', { token: player, body: {} })).status, 403)
-assert.deepEqual((await call('POST', '/api/admin/me', { token: boss, body: {} })).body, { admin: true, owner: true, role: 'owner', access: ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'servers', 'money', 'themes', 'events', 'server', 'telegram'], nick: 'Boss', unread: 0, review: 0, smmReview: 0 })
+assert.deepEqual((await call('POST', '/api/admin/me', { token: boss, body: {} })).body, { admin: true, owner: true, role: 'owner', access: ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'servers', 'money', 'themes', 'events', 'server', 'telegram'], roles: [], nick: 'Boss', unread: 0, review: 0, smmReview: 0, reports: 0 })
 
 // Админы: добавляет владелец; добавленный — админ, но не владелец и не может добавлять других
 assert.equal((await call('POST', '/api/admin/admins', { token: boss, body: { add: 'NoSuchUser' } })).status, 404)
@@ -836,6 +836,69 @@ assert.equal(page2.body.entries[0].id, r.body.entries[1].id - 1)
 const { brief } = await import(new URL('../src/admin-routes.ts', import.meta.url).href)
 assert.ok(brief({ text: 'я'.repeat(1000), files: { a: 'QUJD'.repeat(9999) } }).length <= 401)
 assert.ok(!brief({ files: { a: 'QUJD' }, password: 'p' }).includes('QUJD'))
+
+// ---------- Модератор (ROADMAP 33): жалобы на скриншоты, временные блокировки ----------
+{
+  // Helper выше сняли с админов — вернём
+  await call('POST', '/api/admin/admins', { token: boss, body: { add: 'Helper', role: 'admin' } })
+  const mod = await register('Moddy')
+  const victim = await register('Victim')
+  await register('Snitch')
+  assert.equal((await call('POST', '/api/admin/admins', { token: helper, body: { add: 'Moddy', role: 'moderator' } })).status, 403, 'новые роли выдаёт только владелец')
+  assert.equal((await call('POST', '/api/admin/admins', { token: boss, body: { add: 'Moddy', role: 'moderator' } })).status, 200)
+  const me = (await call('POST', '/api/admin/me', { token: mod, body: {} })).body
+  assert.deepEqual([me.role, me.access], ['moderator', ['moderation', 'telegram']])
+  assert.equal((await call('POST', '/api/admin/stats', { token: mod, body: {} })).status, 403, 'чужие разделы закрыты')
+  assert.equal((await call('POST', '/api/admin/player/ban', { token: mod, body: { nick: 'Victim', reason: 'тест' } })).status, 403, 'бессрочно — нет')
+
+  // Скриншот у Victim и у самого модератора, жалобы от Snitch
+  const shots = hub.hub.shots
+  shots.d.isFriend = async () => true
+  const uid = async (n) => (await hub.hub.userByNick(n)).id
+  const upload = async (userId) => {
+    const { id } = await shots.begin({ id: userId }, { parts: 1, thumbParts: 1, w: 100, h: 100 })
+    await shots.part({ id: userId }, { id, kind: 'f', n: 0, data: 'QUJD' })
+    await shots.part({ id: userId }, { id, kind: 't', n: 0, data: 'QUJD' })
+    await shots.finish({ id: userId }, { id })
+    return id
+  }
+  const snitch = { id: await uid('Snitch'), nick: 'Snitch' }
+  const vShot = await upload(await uid('Victim'))
+  const mShot = await upload(await uid('Moddy'))
+  await shots.report(snitch, { owner: await uid('Victim'), id: vShot, reason: 'неприлично' })
+  await shots.report(snitch, { owner: await uid('Moddy'), id: mShot, reason: 'спам' })
+
+  let q = (await call('POST', '/api/admin/moderation/reports', { token: mod, body: {} })).body
+  assert.equal(q.open.length, 2)
+  assert.equal((await call('POST', '/api/admin/me', { token: mod, body: {} })).body.reports, 2)
+  const onMe = q.open.find((r) => r.ownerNick === 'Moddy')
+  const onVictim = q.open.find((r) => r.ownerNick === 'Victim')
+  assert.equal((await call('POST', '/api/admin/moderation/resolve', { token: mod, body: { id: onMe.id, action: 'ok' } })).status, 403, 'жалобу на свой скриншот не разбирает')
+  assert.equal((await call('POST', '/api/admin/moderation/shot', { token: mod, body: { id: onVictim.id, kind: 't', n: 0 } })).body.data, 'QUJD')
+  assert.equal((await call('POST', '/api/admin/moderation/resolve', { token: mod, body: { id: onMe.id, action: 'remove' } })).status, 403)
+  // Скриншот сотрудника убирает только владелец; «всё в порядке» — можно
+  assert.equal((await call('POST', '/api/admin/moderation/resolve', { token: helper, body: { id: onMe.id, action: 'remove' } })).status, 403)
+  assert.equal((await call('POST', '/api/admin/moderation/resolve', { token: boss, body: { id: onMe.id, action: 'ok' } })).status, 200)
+  q = (await call('POST', '/api/admin/moderation/resolve', { token: mod, body: { id: onVictim.id, action: 'remove_ban' } })).body
+  assert.equal(q.open.length, 0)
+  assert.equal(q.closed.find((r) => r.id === onVictim.id).closedBy, 'Moddy')
+
+  // Временная блокировка: только 1 ч / 1 д / 7 д, с причиной; снять — свою
+  assert.equal((await call('POST', '/api/admin/moderation/ban', { token: mod, body: { nick: 'Victim', reason: 'флуд', hours: 5 } })).status, 400)
+  assert.equal((await call('POST', '/api/admin/moderation/ban', { token: mod, body: { nick: 'Helper', reason: 'флуд', hours: 1 } })).status, 403, 'сотрудника — нет')
+  let r = await call('POST', '/api/admin/moderation/ban', { token: mod, body: { nick: 'Victim', reason: 'флуд в чате', hours: 24 } })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.ok(r.body.ban.until > Date.now() + 23 * 3600_000 && r.body.ban.until < Date.now() + 25 * 3600_000)
+  assert.equal((await call('POST', '/api/admin/moderation/reports', { token: mod, body: {} })).body.myBans[0].nick, 'Victim')
+  assert.equal((await call('POST', '/api/account/me', { token: victim, body: {} })).status, 403, 'заблокирован')
+  await call('POST', '/api/admin/player/ban', { token: helper, body: { nick: 'Snitch', reason: 'админская', until: null } })
+  assert.equal((await call('POST', '/api/admin/moderation/unban', { token: mod, body: { nick: 'Snitch' } })).status, 403, 'чужую блокировку не снять')
+  assert.equal((await call('POST', '/api/admin/moderation/unban', { token: mod, body: { nick: 'Victim' } })).status, 200)
+  assert.equal((await call('POST', '/api/admin/moderation/reports', { token: mod, body: {} })).body.myBans.length, 0)
+  const jr = (await call('POST', '/api/admin/journal', { token: boss, body: {} })).body.entries
+  assert.ok(jr.some((e) => e.op === 'moderation/ban' && e.by === 'Moddy' && e.role === 'moderator'), 'в журнале')
+  assert.ok(!jr.some((e) => e.op === 'moderation/reports'), 'просмотр не пишется')
+}
 
 globalThis.fetch = realFetch
 console.log('admin: все проверки пройдены')

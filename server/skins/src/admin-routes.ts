@@ -341,6 +341,10 @@ const MODELER_OPS = ['models', 'models/save', 'models/delete', 'models/submit', 
 const SMM_OPS = ['smm/posts', 'smm/save', 'smm/submit', 'smm/delete', 'smm/bloggers', 'admins']
 /** Действия блогера: своя статистика */
 const PROMOTER_OPS = ['smm/me']
+/** Действия модератора (ROADMAP 33): жалобы на скриншоты, временные блокировки */
+const MODERATOR_OPS = ['moderation/reports', 'moderation/shot', 'moderation/resolve', 'moderation/ban', 'moderation/unban']
+/** Сроки временной блокировки модератора: 1 час, 1 день, 7 дней */
+const MOD_BAN_HOURS = [1, 24, 168]
 /** Telegram-бот — у каждого сотрудника */
 const TG_OPS = ['telegram', 'telegram/code', 'telegram/unlink']
 
@@ -361,7 +365,7 @@ export interface RoleDef {
 export const ROLE_DEFS: RoleDef[] = [
   { key: 'admin', list: 'admins', name: 'Админ', icon: '🛡️', tabs: [], ops: [], grantBy: 'owner' },
   { key: 'accountant', list: 'accountants', name: 'Бухгалтер', icon: '🧾', tabs: ['money'], ops: [...TG_OPS], grantBy: 'owner' },
-  { key: 'moderator', list: 'moderators', name: 'Модератор', icon: '⚖️', tabs: ['moderation'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'moderator', list: 'moderators', name: 'Модератор', icon: '⚖️', tabs: ['moderation', 'telegram'], ops: [...TG_OPS, ...MODERATOR_OPS], grantBy: 'owner' },
   { key: 'support', list: 'support', name: 'Поддержка', icon: '💬', tabs: ['support', 'players', 'telegram'], ops: SUPPORT_OPS, grantBy: 'staff' },
   { key: 'serveradmin', list: 'serveradmins', name: 'Админ серверов', icon: '🖥️', tabs: ['servers'], ops: [...TG_OPS], grantBy: 'owner' },
   { key: 'organizer', list: 'organizers', name: 'Организатор', icon: '🎉', tabs: ['events'], ops: [...TG_OPS], grantBy: 'owner' },
@@ -580,6 +584,8 @@ const READ_OPS = new Set([
   'models/states',
   'journal',
   'telegram',
+  'moderation/reports',
+  'moderation/shot',
   'smm/posts',
   'smm/channels',
   'smm/bloggers',
@@ -701,7 +707,9 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         const review = role.staff ? (await listModels(env)).items.filter((m) => m.status === 'review').length : 0
         // Посты SMM, ждущие одобрения (ROADMAP 31)
         const smmReview = role.staff ? (await hubAdmin<{ posts: Post[] }>(env, 'smm/posts')).posts.filter((p) => p.status === 'review').length : 0
-        return json({ admin: true, owner: role.owner, role: role.role, access: accessOf(role), nick: role.nick, unread, review, smmReview })
+        // Открытые жалобы на скриншоты — модераторам и админам (ROADMAP 33)
+        const reports = role.staff || role.roles.includes('moderator') ? (await hubAdmin<{ open: unknown[] }>(env, 'reports')).open.length : 0
+        return json({ admin: true, owner: role.owner, role: role.role, roles: role.roles, access: accessOf(role), nick: role.nick, unread, review, smmReview, reports })
       }
 
       case 'support':
@@ -867,6 +875,55 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
           if (e instanceof ShopError) return json({ error: e.message }, e.status)
           throw e
         }
+      }
+
+      // ---------- Модерация (ROADMAP 33) ----------
+      case 'moderation/reports': {
+        const q = await hubAdmin<{ open: { ownerNick: string }[]; closed: unknown[] }>(env, 'reports')
+        const bans = JSON.parse((await env.SKINS.get(`modbans:${role.nick.toLowerCase()}`)) ?? '[]') as { nick: string; until: number }[]
+        return json({ ...q, myBans: bans.filter((b) => b.until > Date.now()) })
+      }
+      case 'moderation/shot':
+      case 'moderation/resolve': {
+        const r = await hubAdmin<{ ownerNick: string }>(env, 'reports/get', { id: body.id })
+        // Жалобу на собственный скриншот модератор не разбирает
+        if (r.ownerNick.toLowerCase() === role.nick.toLowerCase()) return json({ error: 'Это жалоба на ваш скриншот — её разберёт другой модератор или админ' }, 403)
+        if (op === 'moderation/shot') return json(await hubAdmin(env, 'reports/shot', { id: body.id, kind: body.kind, n: body.n }))
+        // Скриншоты сотрудников убирает только владелец
+        if (body.action !== 'ok' && !role.owner && (await isTeamNick(env, r.ownerNick))) return json({ error: 'Скриншот сотрудника убирает только владелец' }, 403)
+        return json(await hubAdmin(env, 'reports/resolve', { id: body.id, action: body.action, by: role.nick }))
+      }
+      // Временная блокировка: 1 ч, 1 д или 7 д, с причиной. Бессрочная — только админы и поддержка
+      case 'moderation/ban': {
+        const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
+        if (!NAME_RE.test(nick)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
+        const hours = Number(body.hours)
+        if (!MOD_BAN_HOURS.includes(hours)) return json({ error: 'Срок: 1 час, 1 день или 7 дней' }, 400)
+        if (nick.toLowerCase() === role.nick.toLowerCase()) return json({ error: 'Себя заблокировать нельзя' }, 400)
+        if (!role.owner && (await isTeamNick(env, nick))) return json({ error: 'Сотрудника блокирует только владелец' }, 403)
+        const until = Date.now() + hours * 3600_000
+        const info = await hubAdmin<{ nick: string; ban: { until: number | null } | null }>(env, 'player/ban', {
+          nick, reason: body.reason, until, by: role.nick, byOwner: role.owner,
+        })
+        await env.SKINS.put(`ban:${info.nick.toLowerCase()}`, JSON.stringify({ until }), { expirationTtl: Math.max(60, hours * 3600) })
+        const key = `modbans:${role.nick.toLowerCase()}`
+        const mine = (JSON.parse((await env.SKINS.get(key)) ?? '[]') as { nick: string; until: number; reason: string; at: number }[]).filter((b) => b.until > Date.now() && b.nick !== info.nick)
+        await env.SKINS.put(key, JSON.stringify([{ nick: info.nick, until, reason: String(body.reason ?? '').slice(0, 300), at: Date.now() }, ...mine].slice(0, 50)))
+        return json(info)
+      }
+      // Снять свою блокировку раньше срока (чужую — нет)
+      case 'moderation/unban': {
+        const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
+        if (!NAME_RE.test(nick)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
+        const p = await hubAdmin<{ nick: string; ban?: { by?: string } | null }>(env, 'player', { nick })
+        if (!p.ban) return json({ error: 'Игрок не заблокирован' }, 409)
+        if (!role.staff && (p.ban.by ?? '').toLowerCase() !== role.nick.toLowerCase()) return json({ error: 'Снять можно только свою блокировку' }, 403)
+        const info = await hubAdmin<{ nick: string }>(env, 'player/unban', { nick })
+        await env.SKINS.delete(`ban:${info.nick.toLowerCase()}`)
+        const key = `modbans:${role.nick.toLowerCase()}`
+        const mine = JSON.parse((await env.SKINS.get(key)) ?? '[]') as { nick: string }[]
+        await env.SKINS.put(key, JSON.stringify(mine.filter((b) => b.nick.toLowerCase() !== info.nick.toLowerCase())))
+        return json(info)
       }
 
       case 'payment/recheck': {

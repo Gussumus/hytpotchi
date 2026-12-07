@@ -11,6 +11,7 @@ import { JournalAdmin } from '../components/JournalAdmin'
 import { TelegramAdmin } from '../components/TelegramAdmin'
 import { RatingsAdmin } from '../components/RatingsAdmin'
 import { ShotsAdmin } from '../components/ShotsAdmin'
+import { ModerationAdmin } from '../components/ModerationAdmin'
 import { PromoAdmin, SmmAdmin } from '../components/SmmAdmin'
 // Конвертер моделей тяжёлый (glTF + упрощение сетки) — грузим, только когда открыли вкладку
 const ModelsAdmin = lazy(() => import('../components/ModelsAdmin').then((m) => ({ default: m.ModelsAdmin })))
@@ -61,6 +62,7 @@ type Tab =
   | 'server'
   | 'journal'
   | 'telegram'
+  | 'moderation'
 
 /** Разделы, сгруппированные по смыслу, — в боковом меню админки */
 const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }[] }[] = [
@@ -69,6 +71,7 @@ const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }
     tabs: [
       { id: 'support', label: 'Поддержка', icon: <IconMessage size={15} /> },
       { id: 'players', label: 'Игроки', icon: <IconUsers size={15} /> },
+      { id: 'moderation', label: 'Модерация', icon: <IconShield size={15} /> },
       { id: 'crashes', label: 'Вылеты', icon: <IconBug size={15} /> },
     ],
   },
@@ -141,7 +144,8 @@ export function Admin() {
     rememberTab('hyt.adminTab', t)
   }
   /** Сколько ждёт разбора в разделе — число в меню */
-  const pending = (t: Tab) => (t === 'support' ? admin?.unread : t === 'smm' ? admin?.smmReview : t === 'models' ? admin?.review : 0) ?? 0
+  const pending = (t: Tab) =>
+    (t === 'support' ? admin?.unread : t === 'smm' ? admin?.smmReview : t === 'models' ? admin?.review : t === 'moderation' ? admin?.reports : 0) ?? 0
   const staff = admin?.role === 'owner' || admin?.role === 'admin'
   // Ник, который надо открыть во вкладке «Игроки» (переход из поддержки)
   const [playerNick, setPlayerNick] = useState<{ nick: string } | null>(null)
@@ -229,6 +233,7 @@ export function Admin() {
         )}
         {tab === 'smm' && <SmmAdmin accountId={account.id} staff={staff} owner={admin.owner} />}
         {tab === 'promo' && <PromoAdmin accountId={account.id} />}
+        {tab === 'moderation' && <ModerationAdmin accountId={account.id} me={admin.nick} />}
         {tab === 'players' && <PlayersPanel accountId={account.id} open={playerNick} readOnly={!staff} owner={admin.owner} />}
         {tab === 'crashes' && <CrashesPanel accountId={account.id} />}
         {tab === 'admins' && <AdminsPanel accountId={account.id} owner={admin.owner} />}
@@ -261,6 +266,7 @@ function Overview({
       { tab: 'support', count: admin.unread, title: 'Обращения', hint: 'новых сообщений от игроков', icon: <IconInbox size={18} /> },
       { tab: 'smm', count: admin.smmReview, title: 'Посты SMM', hint: 'ждут одобрения', icon: <IconMegaphone size={18} /> },
       { tab: 'models', count: admin.review, title: '3D-модели', hint: 'ждут рассмотрения', icon: <IconPackage size={18} /> },
+      { tab: 'moderation', count: admin.reports, title: 'Жалобы', hint: 'на скриншоты ждут решения', icon: <IconShield size={18} /> },
     ] as { tab: Tab; count: number; title: string; hint: string; icon: ReactNode }[]
   ).filter((q) => allowed.includes(q.tab))
   const todo = queues.reduce((n, q) => n + q.count, 0)
