@@ -830,6 +830,16 @@ export class Hub {
         return await this.ratings.summary()
       case 'player':
         return await this.playerInfo(cleanNick(body.nick))
+      case 'players/created': {
+        // Дата регистрации многих ников сразу — для значков (badges.ts): ник → created
+        const nicks = Array.isArray(body.nicks) ? body.nicks.filter((n: unknown): n is string => typeof n === 'string').slice(0, 200) : []
+        const created: Record<string, number> = {}
+        for (const n of nicks) {
+          const user = await this.userByNick(cleanNick(n))
+          if (user) created[n.toLowerCase()] = user.created ?? 0
+        }
+        return { created }
+      }
       case 'player/achievements': {
         // Факты для значков (achievements.ts): без лишнего — достижения смотрит кто угодно
         const user = await this.userByNick(cleanNick(body.nick))

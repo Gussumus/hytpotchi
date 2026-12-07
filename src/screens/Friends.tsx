@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useStore } from '../store'
+import { activeAccount, useStore } from '../store'
+import { useMainBadges, type Badge } from '../lib/badges'
+import { BadgeMark } from '../components/Badges'
 import { api } from '../lib/ipc'
 import { hashString, ACCENTS, loaderName } from '../lib/format'
 import type { Friend, FriendHost, FriendsState, FriendStatus, LocalHost } from '../lib/types'
@@ -57,6 +59,8 @@ function Initial({ name, size = 40, status }: { name: string; size?: number; sta
 }
 
 export function Friends() {
+  // Главные значки друзей (ROADMAP 39): Основатель, Ветеран, Спонсор, Plus
+  const badgeAccount = useStore(activeAccount)
   const state = useStore((s) => s.friends)
   const setFriends = useStore((s) => s.setFriends)
   const setScreen = useStore((s) => s.setScreen)
@@ -92,6 +96,7 @@ export function Friends() {
   const online = useMemo(() => snap?.friends.filter((f) => f.online) ?? [], [snap])
   const offline = useMemo(() => snap?.friends.filter((f) => !f.online) ?? [], [snap])
   const myHost: LocalHost | null = state?.hosted[0] ?? null
+  const badges = useMainBadges(badgeAccount?.id, snap?.friends.map((f) => f.nick) ?? [])
   const nickOk = /^[A-Za-z0-9_]{3,16}$/.test(nick.trim())
 
   // ---------- Состояния без друзей ----------
@@ -292,6 +297,7 @@ export function Friends() {
               <FriendRow
                 key={f.id}
                 f={f}
+                badge={badges[f.nick.toLowerCase()]}
                 index={i}
                 canInvite={!!myHost}
                 busy={busy}
@@ -314,6 +320,7 @@ export function Friends() {
                 <FriendRow
                   key={f.id}
                   f={f}
+                  badge={badges[f.nick.toLowerCase()]}
                   index={i}
                   canInvite={false}
                   busy={busy}
@@ -508,6 +515,7 @@ function Head({ right }: { right?: React.ReactNode }) {
 
 function FriendRow({
   f,
+  badge,
   index,
   canInvite,
   busy,
@@ -519,6 +527,8 @@ function FriendRow({
   onShots,
 }: {
   f: Friend
+  /** Главный значок у ника (ROADMAP 39) */
+  badge?: Badge
   index: number
   canInvite: boolean
   busy: string | null
@@ -541,7 +551,10 @@ function FriendRow({
     <div className={`friend-row ${f.online ? 'online' : ''} ${f.host ? 'hosting' : ''}`} style={{ animationDelay: `${Math.min(index, 10) * 30}ms` }}>
       <Initial name={f.nick} status={f.status} />
       <div className="friend-text">
-        <strong>{f.nick}</strong>
+        <strong className="friend-nick">
+          {f.nick}
+          <BadgeMark badge={badge} />
+        </strong>
         <span className="muted small">{doing}</span>
       </div>
       <div className="friend-actions">

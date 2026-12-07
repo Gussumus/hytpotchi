@@ -90,6 +90,7 @@ import { botName, linkCode, linkOf, LINK_TTL, notifyTeam, setup as setupTelegram
 import { owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, type ShopEnv } from './shop.ts'
 import { publishPost } from './smm-publish.ts'
 import { autoShare } from './smm-auto.ts'
+import { BadgeError, badgesOf, setManual } from './badges.ts'
 import type { Channel, ChannelConfig, Post } from './smm.ts'
 
 interface DONamespace {
@@ -204,7 +205,7 @@ export function shopNotify(env: AdminEnv) {
 }
 
 /** Данные игрока в KV, привязанные к нику: скин, плащ, право на ник, косметика, покупки */
-const NICK_KEYS = ['profile', 'claim', 'cape', 'cos', 'own', 'pays', 'ban', 'gnew'] as const
+const NICK_KEYS = ['profile', 'claim', 'cape', 'cos', 'own', 'pays', 'ban', 'gnew', 'badge', 'plus'] as const
 
 /** Переименование аккаунта: переносим данные со старого ника на новый (новый ник пустой) */
 export async function moveNickData(env: AdminEnv, from: string, to: string) {
@@ -683,7 +684,20 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
           const r = await paymentRecord(env, id)
           if (r) payments.push({ id, ...r })
         }
-        return json({ ...info, owned: await owned(env, nick), payments })
+        return json({ ...info, owned: await owned(env, nick), payments, badges: await badgesOf(env, nick) })
+      }
+
+      // Значки игрока (ROADMAP 39): выдать, снять или вернуть как положено — только владелец
+      case 'player/badges': {
+        if (!role.owner) return json({ error: 'Значки выдаёт только владелец' }, 403)
+        const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
+        if (!NAME_RE.test(nick)) return json({ error: 'Ник: 3–16 символов, латиница, цифры и _' }, 400)
+        try {
+          return json({ badges: await setManual(env, nick, body.id, body.mode) })
+        } catch (e) {
+          if (e instanceof BadgeError) return json({ error: e.message }, e.status)
+          throw e
+        }
       }
 
       // Ник лицензии занят аккаунтом Hytpotchi. Аккаунт его → привязать лицензию; чужой → переименовать.

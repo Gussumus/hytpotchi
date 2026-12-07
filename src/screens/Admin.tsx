@@ -16,6 +16,8 @@ import { PromoAdmin, SmmAdmin } from '../components/SmmAdmin'
 const ModelsAdmin = lazy(() => import('../components/ModelsAdmin').then((m) => ({ default: m.ModelsAdmin })))
 import { Thread, type SupportThread } from '../components/Support'
 import { PageHead } from '../components/PageHead'
+import { BadgeMark, PlayerBadgesAdmin } from '../components/Badges'
+import { useMainBadges, type PlayerBadges } from '../lib/badges'
 import { Avatar, ConfirmButton, Empty, Failed, Loading, NickSearch, PanelHead, RefreshButton } from '../components/AdminUi'
 import {
   IconAlert,
@@ -221,7 +223,7 @@ export function Admin() {
         )}
         {tab === 'smm' && <SmmAdmin accountId={account.id} staff={staff} owner={admin.owner} />}
         {tab === 'promo' && <PromoAdmin accountId={account.id} />}
-        {tab === 'players' && <PlayersPanel accountId={account.id} open={playerNick} readOnly={!staff} />}
+        {tab === 'players' && <PlayersPanel accountId={account.id} open={playerNick} readOnly={!staff} owner={admin.owner} />}
         {tab === 'crashes' && <CrashesPanel accountId={account.id} />}
         {tab === 'admins' && <AdminsPanel accountId={account.id} owner={admin.owner} />}
         {tab === 'announce' && <AnnouncePanel accountId={account.id} />}
@@ -528,6 +530,8 @@ function SupportPanel({ accountId, staff, onOpenPlayer }: { accountId: string; s
   const count = { open: threads.filter((t) => t.status !== 'escalated').length, escalated: threads.filter((t) => t.status === 'escalated').length }
   const isArchive = inbox === 'resolved' || inbox === 'closed'
   const rows = isArchive ? (archive ?? []) : live
+  // Главные значки у ников в списке обращений (ROADMAP 39)
+  const badges = useMainBadges(accountId, rows.map((t) => t.nick))
 
   const crashView = crash && (
     <div className="admin-thread-crash">
@@ -585,7 +589,10 @@ function SupportPanel({ accountId, staff, onOpenPlayer }: { accountId: string; s
                     <Avatar nick={t.nick} />
                     <span className="admin-inbox-text">
                       <span className="admin-inbox-top">
-                        <strong>{t.nick}</strong>
+                        <strong className="friend-nick">
+                          {t.nick}
+                          <BadgeMark badge={badges[t.nick.toLowerCase()]} />
+                        </strong>
                         <span className="muted small">{date(t.at)}</span>
                       </span>
                       <span className="muted small admin-ellipsis">
@@ -604,7 +611,10 @@ function SupportPanel({ accountId, staff, onOpenPlayer }: { accountId: string; s
                     <Avatar nick={t.nick} />
                     <span className="admin-inbox-text">
                       <span className="admin-inbox-top">
-                        <strong>{t.nick}</strong>
+                        <strong className="friend-nick">
+                          {t.nick}
+                          <BadgeMark badge={badges[t.nick.toLowerCase()]} />
+                        </strong>
                         {isMsThread(t.userId) && (
                           <span className="admin-ms-mark" title="Лицензия без аккаунта">
                             MS
@@ -1204,6 +1214,8 @@ interface PlayerView {
   ban?: PlayerBan | null
   owned: string[]
   payments: { id: string; item: string; sum: number; status: string; created: string }[]
+  /** Значки у ника (ROADMAP 39) */
+  badges?: PlayerBadges
 }
 
 const STATUS: Record<string, string> = { pending: 'ждёт оплаты', succeeded: 'оплачен', canceled: 'отменён' }
@@ -1312,7 +1324,7 @@ function BanBox({ accountId, nick, ban, readOnly, onDone }: { accountId: string;
 }
 
 /** readOnly — роль «Поддержка»: смотреть карточку и блокировать, но больше ничего не менять */
-function PlayersPanel({ accountId, open, readOnly }: { accountId: string; open: { nick: string } | null; readOnly: boolean }) {
+function PlayersPanel({ accountId, open, readOnly, owner }: { accountId: string; open: { nick: string } | null; readOnly: boolean; owner: boolean }) {
   const toast = useStore((s) => s.toast)
   const catalog = useCatalog()
   const [query, setQuery] = useState(open?.nick ?? '')
@@ -1366,7 +1378,10 @@ function PlayersPanel({ accountId, open, readOnly }: { accountId: string; open: 
             <div className="admin-profile">
               <Avatar nick={player.nick ?? '?'} />
               <div>
-                <strong>{player.nick}</strong>
+                <strong className="friend-nick">
+                  {player.nick}
+                  <BadgeMark badge={player.badges?.main} />
+                </strong>
                 <div className="muted small">{player.online ? 'в сети' : player.lastSeen ? `был ${date(player.lastSeen)}` : 'не заходил'}</div>
               </div>
               {player.online && <span className="tag strong">в сети</span>}
@@ -1395,6 +1410,7 @@ function PlayersPanel({ accountId, open, readOnly }: { accountId: string; open: 
               <Tile label="Платных вещей" value={String(player.owned.length)} />
               <Tile label="Счетов" value={String(player.payments.length)} />
             </div>
+            {player.nick && <PlayerBadgesAdmin key={`b-${player.nick}`} accountId={accountId} nick={player.nick} initial={player.badges} owner={owner} />}
             {player.nick && <ShotsAdmin key={player.nick} accountId={accountId} nick={player.nick} readOnly={readOnly} />}
             <div>
               <div className="admin-subhead">Счета</div>

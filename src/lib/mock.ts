@@ -608,6 +608,17 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'referral_call': {
       await sleep(250)
       const body = (args.body ?? {}) as Record<string, unknown>
+      // Значки у ника (ROADMAP 39)
+      if (args.action === 'badges/main') {
+        if (body.id && !demoBadgesOf('hytpotchi').badges.some((b) => b.id === body.id)) throw new Error('Такого значка у вас нет')
+        demoMainBadge = (body.id as string | null) ?? null
+      }
+      if (args.action === 'badges/me' || args.action === 'badges/main') return r({ ...demoBadgesOf('hytpotchi'), all: DEMO_BADGES })
+      if (args.action === 'badges/of') {
+        const players: Record<string, unknown> = {}
+        for (const n of (body.nicks as string[]) ?? []) players[n.toLowerCase()] = demoBadgesOf(n).main
+        return r({ players })
+      }
       // Код блогера (ROADMAP 31)
       if (args.action === 'promo/enter') {
         const code = String(body.code ?? '').toUpperCase().replace(/[\s-]/g, '')
@@ -1077,6 +1088,37 @@ function demoHoliday() {
   }
 }
 
+// ---------- Значки у ника (ROADMAP 39) ----------
+const DEMO_BADGES = [
+  { id: 'plus', icon: '⭐', name: 'Plus', desc: 'Подписчик Hytpotchi Plus' },
+  { id: 'sponsor', icon: '💎', name: 'Спонсор', desc: 'Поддержал Hytpotchi покупками на 1000 ₽ и больше' },
+  { id: 'founder', icon: '🏛️', name: 'Основатель', desc: 'Пришёл в Hytpotchi в первый год — до 31 декабря 2026' },
+  { id: 'veteran2', icon: '🏅', name: 'Ветеран II', desc: 'Два года с Hytpotchi' },
+  { id: 'veteran', icon: '🎖️', name: 'Ветеран', desc: 'Год с Hytpotchi' },
+]
+/** Демо: у кого какие значки (ник → id) и ручные правки владельца */
+const demoBadgeIds = new Map<string, string[]>([
+  ['hytpotchi', ['sponsor', 'founder']],
+  ['alex', ['founder']],
+  ['masha', ['plus', 'founder']],
+  ['steve', ['sponsor', 'founder']],
+  ['notch', ['founder']],
+  ['liza', ['plus', 'founder']],
+  ['maks_q', ['sponsor']],
+  ['timur', ['founder']],
+])
+const demoBadgeManual = new Map<string, { grant: string[]; revoke: string[] }>()
+let demoMainBadge: string | null = null
+function demoBadgesOf(nick: string) {
+  const lower = nick.toLowerCase()
+  const m = demoBadgeManual.get(lower) ?? { grant: [], revoke: [] }
+  const ids = new Set([...(demoBadgeIds.get(lower) ?? []), ...m.grant])
+  for (const id of m.revoke) ids.delete(id)
+  const badges = DEMO_BADGES.filter((b) => ids.has(b.id))
+  const main = (lower === 'hytpotchi' ? badges.find((b) => b.id === demoMainBadge) : null) ?? badges[0] ?? null
+  return { badges, main, grant: m.grant, revoke: m.revoke }
+}
+
 function demoAdmin(action: string, body: Record<string, unknown>): unknown {
   if (action === 'shots') return { userId: 'u-demo', shots: demoFriendShots() }
   if (action === 'shots/get') return { data: demoPicture(String(body.id)).split(',')[1] }
@@ -1323,9 +1365,21 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
     case 'player/unban':
       demoBans.delete(String(body.nick).toLowerCase())
       return demoAdminBase('player', { nick: body.nick })
+    case 'player/badges': {
+      const lower = String(body.nick).toLowerCase()
+      const id = String(body.id)
+      const m = demoBadgeManual.get(lower) ?? { grant: [], revoke: [] }
+      m.grant = m.grant.filter((x) => x !== id)
+      m.revoke = m.revoke.filter((x) => x !== id)
+      if (body.mode === 'grant') m.grant.push(id)
+      if (body.mode === 'revoke') m.revoke.push(id)
+      demoBadgeManual.set(lower, m)
+      return { badges: demoBadgesOf(lower) }
+    }
     case 'player':
       if (!demoTaken.has(String(body.nick).toLowerCase())) return { registered: false, owned: [], payments: [] }
       return {
+        badges: demoBadgesOf(String(body.nick)),
         ban: demoBans.get(String(body.nick).toLowerCase()) ?? null,
         registered: true,
         nick: String(body.nick),

@@ -339,3 +339,115 @@ kbd {
 .admin-shot.open .shot { aspect-ratio: auto; }
 .admin-shot.open .shot img { object-fit: contain; max-height: 60vh; }
 .admin-shot-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+
+/* ================= Значки у ника (ROADMAP 39) ================= */
+.friend-nick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.badge-mark {
+  --b: #8a8f98;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+  background: color-mix(in srgb, var(--b) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--b) 45%, transparent);
+  white-space: nowrap;
+  flex: none;
+}
+.badge-mark b {
+  font-weight: 700;
+}
+.b-plus {
+  --b: #f5c542;
+}
+.b-sponsor {
+  --b: #4fc3f7;
+}
+.b-founder {
+  --b: #b388ff;
+}
+.b-veteran,
+.b-veteran2 {
+  --b: #ff8a65;
+}
+.badge-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+}
+.badge-card {
+  --b: #8a8f98;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: calc(12px * var(--round));
+  border: 1px dashed var(--border);
+  opacity: 0.55;
+}
+.badge-card.on {
+  opacity: 1;
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--b) 45%, transparent);
+  background: color-mix(in srgb, var(--b) 10%, transparent);
+}
+.badge-card.main {
+  box-shadow: 0 0 0 1px var(--b);
+}
+.badge-card-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 50%;
+  font-size: 20px;
+  background: color-mix(in srgb, var(--b) 20%, transparent);
+}
+.badge-card:not(.on) .badge-card-icon {
+  filter: grayscale(1);
+}
+.badge-card-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.badge-card-text small {
+  color: var(--muted);
+}
+.player-badges {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.player-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.player-badges-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border-radius: calc(10px * var(--round));
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+.player-badge-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

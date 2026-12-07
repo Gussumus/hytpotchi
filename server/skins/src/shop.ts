@@ -32,6 +32,7 @@
  * возвращаются вручную в LAVA. Получатель узнаёт о подарке: gnew:<ник> — новые подарки (GET /api/shop/gifts).
  */
 import { CATALOG } from './cosmetics.ts'
+import { addSpent } from './badges.ts'
 import { BUNDLE_PREFIX, bundleFor, salePrice, type ActiveSale } from './sales.ts'
 
 /** Durable Object хаба — для статистики продаж (необязателен) */
@@ -330,6 +331,8 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
     } else {
       await grant(env, record.nick, items)
     }
+    // Значок «Спонсор» (badges.ts): сумма покупок — до записи счёта оплаченным, чтобы не посчитать дважды
+    await addSpent(env, record.nick, record.sum)
     record.status = 'succeeded'
     // nick и номер счёта — чтобы начислить блогеру, если покупатель пришёл по его коду (ROADMAP 31)
     await recordSale(env, items, record.sum, record.nick, id)

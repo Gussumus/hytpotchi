@@ -49,6 +49,7 @@ import { seasonKey, THEMES } from './holiday.ts'
 import { serveDownload } from './backup.ts'
 import { handleTelegram } from './tgadmin.ts'
 import { achievements } from './achievements.ts'
+import { BadgeError, badgesOf, BADGES, MAX_BATCH, mainBadges, setMain } from './badges.ts'
 import { beatAllowed, cronCheck, onBeat, telegramDiag } from './monitor.ts'
 import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
@@ -568,6 +569,24 @@ async function route(request: Request, env: Env): Promise<Response> {
       const body = (await request.json().catch(() => ({}))) as { ids?: unknown }
       const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is string => typeof x === 'string').slice(0, 50) : []
       return json(await achievements(env, nick, ids))
+    }
+    // Значки у ника (badges.ts, ROADMAP 39): свои, выбрать главный, главные значки списка ников
+    if (path.startsWith('/api/badges/') && request.method === 'POST') {
+      const nick = await tokenNick(request, env)
+      if (!nick) return error('Войдите в аккаунт Hytpotchi', 401)
+      const body = (await request.json().catch(() => ({}))) as { id?: unknown; nicks?: unknown }
+      try {
+        if (path === '/api/badges/me') return json({ ...(await badgesOf(env, nick)), all: BADGES })
+        if (path === '/api/badges/main') return json({ ...(await setMain(env, nick, body.id)), all: BADGES })
+        if (path === '/api/badges/of') {
+          const nicks = Array.isArray(body.nicks) ? body.nicks.filter((n): n is string => typeof n === 'string' && NAME_RE.test(n)).slice(0, MAX_BATCH) : []
+          return json({ players: await mainBadges(env, nicks) })
+        }
+      } catch (e) {
+        if (e instanceof BadgeError) return error(e.message, e.status)
+        throw e
+      }
+      return error('not found', 404)
     }
     const achMatch = /^\/api\/achievements\/([^/]+)$/.exec(path)
     if (achMatch && request.method === 'GET') {
