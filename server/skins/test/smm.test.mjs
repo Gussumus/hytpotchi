@@ -28,6 +28,23 @@ assert.equal(postText({ text: 'a'.repeat(50), link: '' }, 10), `${'a'.repeat(9)}
   assert.ok(sent[0].url.includes('botbot-token/sendMessage'))
   assert.equal(JSON.parse(sent[1].body).allowed_mentions.parse.length, 0, 'без @everyone')
   assert.ok(new URLSearchParams(sent[2].body).get('owner_id') === '-123')
+  // VK не принял превью ссылки — второй раз без вложения, ссылка в тексте
+  const vkCalls = []
+  const vkFake = async (url, init) => {
+    const p = new URLSearchParams(init.body)
+    vkCalls.push(p)
+    if (p.get('attachments')) return Response.json({ error: { error_msg: 'One of the parameters specified was missing or invalid: Violated: link_photo_sizing_rule. No photo given' } })
+    return Response.json({ response: { post_id: 42 } })
+  }
+  const rv = await publishPost(post, ['vk'], config, undefined, vkFake)
+  assert.deepEqual(rv.vk, { ok: true, url: 'https://vk.com/wall-123_42' })
+  assert.equal(vkCalls.length, 2)
+  assert.equal(vkCalls[1].get('attachments'), null)
+  assert.ok(vkCalls[1].get('message').endsWith('https://youtu.be/abc'), 'ссылка в тексте')
+  // Другая ошибка VK — без повтора
+  vkCalls.length = 0
+  await publishPost(post, ['vk'], config, undefined, async (u, init) => (vkCalls.push(init), Response.json({ error: { error_msg: 'Access denied' } })))
+  assert.equal(vkCalls.length, 1)
   // Канал не настроен и нет сети — ошибка только у него
   const r2 = await publishPost(post, ['telegram', 'discord'], { discord: config.discord }, 'bot', async () => {
     throw new Error('offline')

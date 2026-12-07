@@ -47,23 +47,34 @@ async function discordPost(f: Fetch, webhook: string, post: Post): Promise<Omit<
   return { ok: true }
 }
 
+/**
+ * VK сам строит превью ссылки из вложения и отклоняет весь пост, если картинка страницы ему не
+ * подходит («link_photo_sizing_rule», «No photo given»). Тогда шлём ещё раз: ссылка — в тексте.
+ */
+const VK_PREVIEW_REJECTED = /link_photo|no photo given|attachments/i
+
 async function vkPost(f: Fetch, group: string, token: string, post: Post): Promise<Omit<ChannelResult, 'at'>> {
-  const params = new URLSearchParams({
-    owner_id: `-${group}`,
-    from_group: '1',
-    message: post.text.slice(0, 15_000),
-    v: '5.199',
-    access_token: token,
-  })
-  if (post.link) params.set('attachments', post.link)
-  const r = await f('https://api.vk.com/method/wall.post', {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: params.toString(),
-  })
-  const j = (await r.json().catch(() => ({}))) as { response?: { post_id?: number }; error?: { error_msg?: string } }
-  if (!j.response?.post_id) return { ok: false, error: short(`VK: ${j.error?.error_msg ?? r.status}`) }
-  return { ok: true, url: `https://vk.com/wall-${group}_${j.response.post_id}` }
+  const send = async (attachLink: boolean) => {
+    const params = new URLSearchParams({
+      owner_id: `-${group}`,
+      from_group: '1',
+      message: attachLink ? post.text.slice(0, 15_000) : postText(post, 15_000),
+      v: '5.199',
+      access_token: token,
+    })
+    if (attachLink && post.link) params.set('attachments', post.link)
+    const r = await f('https://api.vk.com/method/wall.post', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+    })
+    const j = (await r.json().catch(() => ({}))) as { response?: { post_id?: number }; error?: { error_msg?: string } }
+    return { status: r.status, id: j.response?.post_id, error: j.error?.error_msg }
+  }
+  let res = await send(true)
+  if (!res.id && post.link && res.error && VK_PREVIEW_REJECTED.test(res.error)) res = await send(false)
+  if (!res.id) return { ok: false, error: short(`VK: ${res.error ?? res.status}`) }
+  return { ok: true, url: `https://vk.com/wall-${group}_${res.id}` }
 }
 
 /** Отправить пост в указанные каналы. Ошибка одного канала не мешает остальным */
