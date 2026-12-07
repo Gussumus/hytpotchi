@@ -28,6 +28,7 @@
 export { FriendsHub } from './hub.ts'
 import { relayVia } from './hub.ts'
 export { TunnelRelay } from './tunnel.ts'
+import { SiteLinkCore, siteLinkTick } from './sitelink.ts'
 import { handleYggdrasil, rememberUuid, type YggHub } from './yggdrasil.ts'
 import { CATALOG, CATALOG_VERSION, cleanSelection, isDraft } from './cosmetics.ts'
 import {
@@ -96,9 +97,16 @@ export interface Env {
   RELAY_KEY?: string
   /** Адрес релея на VPS (секрет): ws://<адрес>:8443 — для туннелей и проверки лицензии */
   RELAY_URL?: string
+  /** Обратная связь с сайтом на VPS (sitelink.ts): https://<сайт>/hyt-link; без него — адрес по умолчанию */
+  SITE_LINK_URL?: string
+  /** Durable Object этой связи */
+  SITE_LINK?: DONamespace
 }
 
-/** Копия данных — раз в сутки (03:30 по Москве); остальной крон — проверка VPS раз в 5 минут */
+/**
+ * Копия данных — раз в сутки (03:30 по Москве); остальной крон — раз в минуту: связь с сайтом
+ * (sitelink.ts), а раз в 5 минут ещё счета, автопосты и проверка VPS
+ */
 const BACKUP_CRON = '30 0 * * *'
 
 interface Profile {
@@ -249,12 +257,29 @@ async function mayEditSkin(request: Request, env: Env, nick: string): Promise<bo
   return legacyClaim(request, env, nick.toLowerCase())
 }
 
-export default {
-  /** Крон (wrangler.toml): копия данных раз в сутки; раз в 5 минут — неоплаченные счета и проверка VPS */
-  async scheduled(event: { cron: string }, env: Env): Promise<void> {
+const worker = {
+  /** Крон (wrangler.toml): копия данных раз в сутки; раз в минуту — связь с сайтом; раз в 5 минут — счета и проверка VPS */
+  async scheduled(event: { cron: string; scheduledTime?: number }, env: Env): Promise<void> {
     if (event.cron === BACKUP_CRON) {
       const meta = await backupNow(env)
       console.log('Копия данных', JSON.stringify(meta))
+      return
+    }
+    // Связь с сайтом на VPS: были посетители — подключиться. VPS ответил — он на связи (сторож)
+    let vpsSeen = false
+    try {
+      vpsSeen = (await siteLinkTick(env)).vps
+    } catch (e) {
+      console.error('Связь с сайтом', e)
+    }
+    const minute = new Date(event.scheduledTime ?? Date.now()).getUTCMinutes()
+    // Ежеминутный крон: счета и проверка VPS — только в минуты, кратные 5 (другой крон — всегда)
+    if (event.cron === '* * * * *' && minute % 5 !== 0) {
+      // Сигнал от самого VPS не доходит (нет выхода за границу) — отмечаем «на связи» сами, не чаще раза в 4 минуты
+      if (vpsSeen) {
+        const st = await monitorState(env)
+        if (st.vpsDown || st.beatAt === null || Date.now() - st.beatAt > 4 * 60_000) await saveMonitorState(env, await onBeat(env, st, true))
+      }
       return
     }
     // Счета, по которым не дошёл вебхук LAVA, — выдать оплаченное (ошибка не мешает проверке VPS)
@@ -270,7 +295,11 @@ export default {
     } catch (e) {
       console.error('Автопосты', e)
     }
-    const before = await monitorState(env)
+    let before = await monitorState(env)
+    if (vpsSeen && (before.vpsDown || before.beatAt === null || Date.now() - before.beatAt > 4 * 60_000)) {
+      before = await onBeat(env, before, true)
+      await saveMonitorState(env, before)
+    }
     const after = await cronCheck(env, before)
     if (JSON.stringify(after) !== JSON.stringify(before)) await saveMonitorState(env, after)
   },
@@ -283,6 +312,14 @@ export default {
     return site ? siteCors(res) : res
   },
 }
+export default worker
+
+/** Обратная связь с сайтом на VPS (sitelink.ts): запросы сайта обрабатывает этот же сервер */
+export class SiteLink extends SiteLinkCore {
+  protected handle(request: Request): Promise<Response> {
+    return worker.fetch(request, this.env as Env)
+  }
+}
 
 /**
  * Пути, которые сайт вызывает напрямую: открытые (профиль, скин) и с токеном аккаунта (кабинет).
@@ -292,7 +329,7 @@ export default {
 const SITE_API = [
   /^\/api\/profile\/[^/]+$/,
   /^\/api\/achievements\/[^/]+$/,
-  /^\/api\/account\/(login|me|logout)$/,
+  /^\/api\/account\/(login|register|me|logout)$/,
   /^\/api\/friends\/list$/,
   /^\/api\/holiday$/,
   /^\/api\/cosmetics\/catalog$/,

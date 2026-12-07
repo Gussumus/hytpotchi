@@ -14,10 +14,11 @@ id = "6c8b559bedd140e797da62329c134440"
 binding = "BACKUP"
 id = "0879827460fc4a62ba92aaab225f7279"
 
-# Крон: копия данных в 03:30 по Москве (00:30 UTC) и проверка VPS с релеем раз в 5 минут (src/monitor.ts).
+# Крон: копия данных в 03:30 по Москве (00:30 UTC); раз в минуту — связь с сайтом на VPS (src/sitelink.ts),
+# из них раз в 5 минут — счета, автопосты и проверка VPS с релеем (src/monitor.ts).
 # Оповещения в Telegram: npx wrangler secret put TELEGRAM_TOKEN
 [triggers]
-crons = ["30 0 * * *", "*/5 * * * *"]
+crons = ["30 0 * * *", "* * * * *"]
 
 # Друзья: заявки, статусы и приглашения в игру. Один Durable Object на весь сервер,
 # хранилище SQLite (есть на бесплатном тарифе). Создаётся сам при wrangler deploy.
@@ -37,6 +38,16 @@ class_name = "TunnelRelay"
 [[migrations]]
 tag = "v2-tunnel"
 new_sqlite_classes = ["TunnelRelay"]
+
+# Обратная связь с сайтом на VPS (src/sitelink.ts): с VPS нет выхода за границу, поэтому
+# соединение держит сервер — только пока на сайте есть посетители.
+[[durable_objects.bindings]]
+name = "SITE_LINK"
+class_name = "SiteLink"
+
+[[migrations]]
+tag = "v3-site-link"
+new_sqlite_classes = ["SiteLink"]
 
 # Релей в России для игры без VPN (см. server/relay/README.md). Ключ — секретом:
 #   npx wrangler secret put RELAY_KEY

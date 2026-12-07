@@ -97,6 +97,11 @@ Durable Object `TunnelRelay` ([src/tunnel.ts](src/tunnel.ts)) — по одно�
 сумма равна цене из записи. Если вебхук потерялся, лаунчер, ожидая оплату, спрашивает
 `/api/shop/payment/<id>`, и сервер перепроверяет счёт тем же способом.
 
+## Связь с сайтом на VPS
+
+Запросы сайта из России без VPN идут через VPS, до которого сервер подключается сам (Durable Object
+`SiteLink`, [src/sitelink.ts](src/sitelink.ts)). Подробно — [server/relay/README.md](../relay/README.md), «Обратная связь с сайтом».
+
 ## Тесты
 
 Тесты запускаются локально, без Cloudflare и без установки пакетов (Node 22.6+):

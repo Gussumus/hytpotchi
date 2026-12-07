@@ -9,6 +9,7 @@
 
 import { RelayHub, TunnelError, type Accepted } from './core.ts'
 import { MojangCheck } from './mojang.ts'
+import { LinkError, LinkHub, parseFwd, type LinkSocket } from './link.ts'
 
 declare const Bun: {
   serve<T>(options: Record<string, unknown>): { port: number; upgrade(req: Request, opts: { data: T }): boolean }
@@ -16,8 +17,10 @@ declare const Bun: {
   env: Record<string, string | undefined>
 }
 
+/** Соединение туннеля игры или обратная связь сайта с сервером (link.ts) */
+type WsData = Accepted | { link: true }
 type Ws = {
-  data: Accepted
+  data: WsData
   send(data: string | ArrayBuffer | Uint8Array): number
   close(code?: number, reason?: string): void
 }
@@ -27,6 +30,12 @@ const key = env.RELAY_KEY ?? ''
 const hub = new RelayHub(key)
 setInterval(() => hub.sweep(), 60_000)
 const mojang = new MojangCheck(key)
+const link = new LinkHub(key)
+const isLink = (d: WsData): d is { link: true } => 'link' in d
+/** Запрос с этой же машины: api.php напрямую или nginx (тот ставит X-Hyt-Nginx) */
+const loopback = (ip: string) => ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1'
+const viaNginx = (req: Request) => req.headers.get('x-hyt-nginx') === '1'
+const fromBase64 = (b: string) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0))
 /** Адрес клиента (Bun: server.requestIP) — для ограничения частоты */
 const srvIp = (srv: unknown, req: Request): string =>
   (srv as { requestIP?(r: Request): { address: string } | null }).requestIP?.(req)?.address ?? 'unknown'
@@ -39,13 +48,41 @@ const jsonError = (status: number, message: string) =>
     headers: { 'content-type': 'application/json; charset=utf-8' },
   })
 
-const server = Bun.serve<Accepted>({
+const server = Bun.serve<WsData>({
   port: Number(env.PORT ?? 8443),
   tls,
-  async fetch(req: Request, srv: { upgrade(req: Request, opts: { data: Accepted }): boolean }) {
+  async fetch(req: Request, srv: { upgrade(req: Request, opts: { data: WsData }): boolean }) {
     const url = new URL(req.url)
     if (url.pathname === '/') {
-      return Response.json({ service: 'hytpotchi-relay', ok: true, ...hub.stats() })
+      return Response.json({ service: 'hytpotchi-relay', ok: true, ...hub.stats(), site: link.status() })
+    }
+    // Обратная связь сайта с сервером (link.ts). Сервер приходит только через nginx (TLS, /hyt-link)
+    if (url.pathname === '/link' || url.pathname === '/link/status') {
+      if (!loopback(srvIp(srv, req)) || !viaNginx(req)) return jsonError(404, 'Нет такого адреса')
+      if (!link.allowed(req.headers.get('authorization'))) return jsonError(403, 'Нет доступа')
+      if (url.pathname === '/link/status') return Response.json({ ok: true, ...link.status() })
+      if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket') return jsonError(426, 'Нужен WebSocket')
+      if (srv.upgrade(req, { data: { link: true } })) return undefined
+      return jsonError(400, 'Не удалось открыть WebSocket')
+    }
+    // Запрос сайта (api.php на этой же машине) → сервер по обратной связи
+    if (url.pathname === '/fwd') {
+      if (!loopback(srvIp(srv, req)) || viaNginx(req)) return jsonError(404, 'Нет такого адреса')
+      if (req.method !== 'POST') return jsonError(405, 'Только POST')
+      try {
+        const r = await link.forward(parseFwd(await req.json().catch(() => null)))
+        const headers: Record<string, string> = { 'x-hyt-link': '1' }
+        for (const name of ['content-type', 'cache-control']) if (r.headers[name]) headers[name] = r.headers[name]
+        return new Response(r.body ? fromBase64(r.body) : null, { status: r.status, headers })
+      } catch (e) {
+        if (e instanceof LinkError) {
+          const res = jsonError(e.status, e.message)
+          res.headers.set('x-hyt-link-error', '1')
+          return res
+        }
+        console.error(e)
+        return jsonError(500, 'Ошибка релея')
+      }
     }
     // Проверка лицензии Minecraft для сервера Hytpotchi (Mojang не отвечает Cloudflare) — mojang.ts
     if (url.pathname === '/mojang') {
@@ -81,13 +118,19 @@ const server = Bun.serve<Accepted>({
     maxPayloadLength: 4 * 1024 * 1024,
     idleTimeout: 120,
     open(ws: Ws) {
-      ws.data.tunnel.attach(ws, ws.data.role)
+      const d = ws.data
+      if (isLink(d)) link.attach(ws as LinkSocket)
+      else d.tunnel.attach(ws, d.role)
     },
     message(ws: Ws, msg: string | Uint8Array) {
-      ws.data.tunnel.message(ws, msg)
+      const d = ws.data
+      if (isLink(d)) link.message(ws as LinkSocket, msg)
+      else d.tunnel.message(ws, msg)
     },
     close(ws: Ws) {
-      ws.data.tunnel.closed(ws)
+      const d = ws.data
+      if (isLink(d)) link.closed(ws as LinkSocket)
+      else d.tunnel.closed(ws)
     },
   },
 })
