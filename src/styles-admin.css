@@ -1640,3 +1640,27 @@
   margin-top: 12px;
   gap: 8px;
 }
+
+/* «Серверы» и «Мой сервер» (ROADMAP 16, 34, 38) */
+.srv-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 8px 0;
+}
+.srv-form-wide {
+  grid-column: 1 / -1;
+}
+.srv-row,
+.srv-app {
+  flex-wrap: wrap;
+}
+.srv-details {
+  flex: 1 0 100%;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.srv-form textarea {
+  font: inherit;
+  resize: vertical;
+}

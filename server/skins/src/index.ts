@@ -46,6 +46,8 @@ import {
   saveMonitorState,
   shopNotify,
 } from './admin-routes.ts'
+import { checkServers, handlePartners } from './partners.ts'
+import type { Connect } from './servers.ts'
 import { seasonKey, THEMES } from './holiday.ts'
 import { serveDownload } from './backup.ts'
 import { handleTelegram } from './tgadmin.ts'
@@ -307,6 +309,14 @@ const worker = {
     } catch (e) {
       console.error('Автопосты', e)
     }
+    // Партнёрские серверы: опросить, упавшие больше суток — скрыть (ROADMAP 34)
+    try {
+      const { connect } = await import('cloudflare:sockets')
+      const r = await checkServers(env, connect as unknown as Connect)
+      if (r.events.length) console.log('Проверка серверов', JSON.stringify(r))
+    } catch (e) {
+      console.error('Проверка серверов', e)
+    }
     let before = await monitorState(env)
     if (vpsSeen && (before.vpsDown || before.beatAt === null || Date.now() - before.beatAt > 4 * 60_000)) {
       before = await onBeat(env, before, true)
@@ -372,6 +382,12 @@ async function route(request: Request, env: Env): Promise<Response> {
         200,
         'public, max-age=60',
       )
+    }
+
+    // Партнёрские серверы: список и картинки для лаунчера (через релей), «Играть» (partners.ts)
+    if (path.startsWith('/cosmetics/servers/') || path.startsWith('/cosmetics/srvimg/') || path === '/api/servers/play') {
+      const res = await handlePartners(request, env, path)
+      if (res) return res
     }
 
     // Файлы 3D-моделей, загруженных из админки (встроенные отдаются из assets/, мимо Worker'а)

@@ -54,6 +54,7 @@ import type { HolidayConfig } from './holiday.ts'
 import { EMPTY_MONITOR, type MonitorState } from './monitor.ts'
 import type { SalesConfig } from './sales.ts'
 import { ledgerRow } from './money.ts'
+import { ServerError, Servers, type PingResult } from './servers.ts'
 
 export interface StorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>
@@ -396,6 +397,8 @@ export class Hub {
   smm: Smm
   ratings: Ratings
   shots: Shots
+  /** Партнёрские серверы (ROADMAP 16, 34, 38) */
+  servers: Servers
 
   constructor(
     storage: StorageLike,
@@ -413,6 +416,7 @@ export class Hub {
     this.mojang = mojang
     this.admin = new AdminStore(storage, now)
     this.inbox = new Inbox(storage, now)
+    this.servers = new Servers(storage, now)
     this.referrals = new Referrals({
       storage,
       now,
@@ -787,6 +791,47 @@ export class Hub {
       }
       case 'money':
         return { rows: await this.admin.ledger() }
+      // Партнёрские серверы (servers.ts): права проверяет воркер
+      case 'servers/all': {
+        const list = await this.servers.all()
+        return { servers: list.map((s) => ({ ...s, stats: this.servers.playStats(s) })), apps: await this.servers.apps() }
+      }
+      case 'servers/visible':
+        return { servers: await this.servers.visible() }
+      case 'servers/apply-new':
+        return { app: await this.servers.applyNew((body.data ?? {}) as Record<string, unknown>, body.tg as { id: number; name: string }, typeof body.photo === 'string' ? body.photo : undefined) }
+      case 'servers/apply-address':
+        return { app: await this.servers.applyAddress(String(body.nick ?? ''), body.address) }
+      case 'servers/app':
+        return { app: await this.servers.app(String(body.id ?? '')) }
+      case 'servers/approve':
+        return await this.servers.approve(String(body.id ?? ''), String(body.by ?? ''), (body.patch ?? {}) as Record<string, unknown>, !!body.image)
+      case 'servers/reject':
+        return { app: await this.servers.reject(String(body.id ?? ''), String(body.by ?? ''), body.note) }
+      case 'servers/save':
+        return { server: await this.servers.save(String(body.id ?? ''), (body.patch ?? {}) as Record<string, unknown>) }
+      case 'servers/hide':
+        return { server: await this.servers.setHidden(String(body.id ?? ''), !!body.hidden) }
+      case 'servers/image':
+        return { server: await this.servers.setImage(String(body.id ?? ''), !!body.image) }
+      case 'servers/partner':
+        return { server: await this.servers.setPartner(String(body.id ?? ''), typeof body.nick === 'string' && body.nick ? body.nick : null) }
+      case 'servers/remove':
+        await this.servers.remove(String(body.id ?? ''))
+        return { ok: true }
+      case 'servers/partner/me': {
+        const nick = String(body.nick ?? '')
+        const server = await this.servers.ofPartner(nick)
+        const apps = server ? (await this.servers.apps()).filter((a) => a.serverId === server.id).slice(0, 10) : []
+        return { server, stats: server ? this.servers.playStats(server) : null, apps }
+      }
+      case 'servers/partner/save':
+        return { server: await this.servers.savePartner(String(body.nick ?? ''), (body.patch ?? {}) as Record<string, unknown>) }
+      case 'servers/play':
+        await this.servers.play(String(body.id ?? ''))
+        return { ok: true }
+      case 'servers/checks':
+        return { events: await this.servers.applyChecks((body.results ?? {}) as Record<string, PingResult | null>) }
       // SMM (ROADMAP 31): права проверяет воркер (admin-routes.ts), здесь — только данные
       case 'smm/posts':
         return { posts: await this.smm.posts() }
@@ -1692,7 +1737,7 @@ export class Hub {
           throw new HttpError(404, 'Нет такого действия')
       }
     } catch (e) {
-      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError) return json({ error: e.message }, e.status)
+      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError || e instanceof ServerError) return json({ error: e.message }, e.status)
       return json({ error: 'Внутренняя ошибка сервера' }, 500)
     }
   }

@@ -208,6 +208,8 @@ export interface JoinTarget {
   loader?: string | null
   /** Хеш сборки друга: если есть — лаунчер сначала поставит такую же сборку */
   pack?: string | null
+  /** server — партнёрский сервер (ROADMAP 16): сборка называется как сервер, «Заходим на …» */
+  kind?: 'friend' | 'server'
 }
 
 let toastSeq = 0
@@ -433,7 +435,7 @@ export const useStore = create<State>((set, get) => ({
     }
   },
   setFriends: (friends) => set({ friends }),
-  joinWorld: async ({ friendName, address, friendId, mc, loader, pack }) => {
+  joinWorld: async ({ friendName, address, friendId, mc, loader, pack, kind }) => {
     const { instances, selectedId, toast, launch, refreshInstances, select } = get()
     if (instances.some((i) => i.running)) {
       toast('info', 'Сначала закройте запущенную игру')
@@ -461,7 +463,7 @@ export const useStore = create<State>((set, get) => ({
       if (!target) {
         try {
           target = await api.instanceCreate({
-            name: `С ${friendName}`.slice(0, 40),
+            name: (kind === 'server' ? friendName : `С ${friendName}`).slice(0, 40),
             gameVersion: mc,
             loader: loader ?? null,
             memoryMb: get().system?.recommendedMemoryMb ?? 4096,
@@ -494,7 +496,7 @@ export const useStore = create<State>((set, get) => ({
         return
       }
     }
-    toast('info', `Заходим к ${friendName}…`)
+    toast('info', kind === 'server' ? `Заходим на ${friendName}…` : `Заходим к ${friendName}…`)
     await launch(target.id, server)
   },
   setPack: (pack) => set({ pack }),

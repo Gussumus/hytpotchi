@@ -584,6 +584,13 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'instance_set_cover':
     case 'instance_clear_cover':
       return r(instances.find((i) => i.id === args.id) ?? null)
+    // Партнёрские серверы (ROADMAP 16)
+    case 'partner_servers':
+      return { servers: demoServers.filter((x) => !x.hidden && !x.status.autoHidden).map(demoServerCard), bot: 'hytpotchi_bot' } as T
+    case 'partner_server_image':
+      return { type: 'image/svg+xml', data: demoPicture(`a1b2c3d4e5f6a7${String(args.id).slice(-2)}`).split(',')[1] } as T
+    case 'partner_server_play':
+      return null as T
     case 'cosmetics_catalog': {
       // Демо-акция: −20% на пару предметов
       const saleItems = ['crown', 'santa_hat', 'halo']
@@ -1043,6 +1050,101 @@ function demoMoney(action: string, body: Record<string, unknown>): unknown {
     },
   }
 }
+/** Демо: партнёрские серверы (ROADMAP 16, 34, 38) */
+type DemoServer = {
+  id: string; name: string; address: string; version: string; loader: string; description: string; discord: string; news: string
+  image: boolean; hidden: boolean; partner: string | null
+  status: { online: boolean; players: number | null; max: number | null; version: string | null; checked: number | null; okAt: number | null; downSince: number | null; autoHidden: boolean }
+  stats: { day: number; week: number }
+}
+const demoSrvStatus = (online: boolean, players = 0, max = 100) => ({ online, players: online ? players : null, max: online ? max : null, version: null, checked: Date.now() - 60_000, okAt: online ? Date.now() - 60_000 : Date.now() - 5 * 3_600_000, downSince: online ? null : Date.now() - 5 * 3_600_000, autoHidden: false })
+const demoServers: DemoServer[] = [
+  { id: 'aaaaaaaaaa01', name: 'КрафтЛэнд', address: 'play.craftland.ru', version: '1.20.1', loader: 'fabric', description: 'Выживание с экономикой, кланами и еженедельными ивентами. Без доната на силу.', discord: 'https://discord.gg/craftland', news: 'Вайп в субботу в 18:00 МСК!', image: true, hidden: false, partner: 'hytpotchi', status: demoSrvStatus(true, 42, 200), stats: { day: 17, week: 96 } },
+  { id: 'aaaaaaaaaa02', name: 'Ванилла Плюс', address: 'vanilla.example.ru', version: '1.21.4', loader: 'vanilla', description: 'Чистая ванилла, приват территорий и дружное сообщество.', discord: '', news: '', image: true, hidden: false, partner: null, status: demoSrvStatus(true, 7, 50), stats: { day: 3, week: 21 } },
+  { id: 'aaaaaaaaaa03', name: 'ТехноМир', address: 'tech.example.ru:25570', version: '1.12.2', loader: 'forge', description: 'Индустриальная сборка: IC2, BuildCraft, Thaumcraft.', discord: '', news: '', image: false, hidden: false, partner: null, status: demoSrvStatus(false), stats: { day: 0, week: 4 } },
+]
+type DemoServerApp = { id: string; kind: 'new' | 'address'; serverId?: string; data: Record<string, string>; photo?: string; from: { tg?: { id: number; name: string }; nick?: string }; at: number; status: 'open' | 'approved' | 'rejected'; note?: string }
+const demoServerApps: DemoServerApp[] = [
+  { id: 'aaaaaaaaaa04', kind: 'new', data: { name: 'Остров Скайблок', address: 'sky.example.ru', version: '1.20.4', loader: 'vanilla', description: 'Скайблок с заданиями и рынком.', discord: 'https://discord.gg/sky' }, photo: 'x', from: { tg: { id: 1, name: '@sky_admin' } }, at: Date.now() - 2 * 3_600_000, status: 'open' },
+]
+const demoServerCard = (x: DemoServer) => ({
+  id: x.id, name: x.name, address: x.address, version: x.version, loader: x.loader, description: x.description, discord: x.discord, news: x.news, image: x.image,
+  online: x.status.online, players: x.status.players, max: x.status.max, down: !x.status.online,
+})
+function demoServersOp(action: string, body: Record<string, unknown>): unknown {
+  const find = () => {
+    const x = demoServers.find((v) => v.id === body.id)
+    if (!x) throw new Error('Сервер не найден')
+    return x
+  }
+  const mine = () => demoServers.find((v) => v.partner === 'hytpotchi') ?? null
+  switch (action) {
+    case 'servers':
+      return { servers: demoServers, apps: demoServerApps }
+    case 'servers/approve': {
+      const a = demoServerApps.find((v) => v.id === body.id)!
+      a.status = 'approved'
+      if (a.kind === 'new') {
+        demoServers.push({ id: a.id, name: a.data.name, address: a.data.address, version: a.data.version, loader: a.data.loader, description: a.data.description, discord: a.data.discord, news: '', image: !!a.photo, hidden: false, partner: null, status: { ...demoSrvStatus(false), checked: null, downSince: null }, stats: { day: 0, week: 0 } })
+      } else {
+        const x = demoServers.find((v) => v.id === a.serverId)
+        if (x) x.address = a.data.address
+      }
+      return { app: a }
+    }
+    case 'servers/reject': {
+      if (String(body.note ?? '').trim().length < 3) throw new Error('Напишите причину — её получит автор заявки')
+      const a = demoServerApps.find((v) => v.id === body.id)!
+      Object.assign(a, { status: 'rejected', note: body.note })
+      return { app: a }
+    }
+    case 'servers/save':
+      return { server: Object.assign(find(), body.patch) }
+    case 'servers/hide':
+      return { server: Object.assign(find(), { hidden: !!body.hidden }) }
+    case 'servers/remove':
+      demoServers.splice(demoServers.indexOf(find()), 1)
+      return { ok: true }
+    case 'servers/partner':
+      return { server: Object.assign(find(), { partner: String(body.nick ?? '').toLowerCase() || null }) }
+    case 'servers/image':
+      return { server: Object.assign(find(), { image: body.data !== null }) }
+    case 'servers/health': {
+      const now = Date.now()
+      return {
+        items: [
+          { key: 'sitelink', name: 'Связь с сайтом (SiteLink)', ok: true, text: 'последний сигнал только что', lastError: { at: now - 26 * 3_600_000, text: 'сигналов не было 20 минут' } },
+          { key: 'relay', name: 'Релей туннелей', ok: true, text: 'отвечает', lastError: null },
+          { key: 'site', name: 'Сайт', ok: true, text: 'открывается', lastError: null },
+          { key: 'mods', name: 'Каталог модов (CurseForge)', ok: true, text: 'ключ на месте', lastError: null },
+          { key: 'lava', name: 'Оплата LAVA', ok: true, text: 'ключи на месте', lastError: null },
+          { key: 'telegram', name: 'Telegram-бот', ok: false, text: 'Telegram не ответил', lastError: { at: now - 60_000, text: 'Telegram не ответил' } },
+        ],
+      }
+    }
+    case 'partner': {
+      const x = mine()
+      return { server: x, stats: x?.stats ?? null, apps: demoServerApps.filter((a) => x && a.serverId === x.id) }
+    }
+    case 'partner/save': {
+      const x = mine()
+      if (!x) throw new Error('Ваш сервер не найден')
+      const { address: _skip, ...patch } = (body.patch ?? {}) as Record<string, unknown>
+      void _skip
+      return { server: Object.assign(x, patch) }
+    }
+    case 'partner/address': {
+      const x = mine()
+      if (!x) throw new Error('Ваш сервер не найден')
+      const app: DemoServerApp = { id: `aaaaaaaa${Date.now() % 10000}`.padEnd(12, '0'), kind: 'address', serverId: x.id, data: { address: String(body.address) }, from: { nick: 'Hytpotchi' }, at: Date.now(), status: 'open' }
+      demoServerApps.unshift(app)
+      return { app }
+    }
+    case 'partner/image':
+      return { ok: true }
+  }
+  throw new Error('Неизвестное действие')
+}
 const demoRole = () => (localStorage.getItem('hytpotchi-demo-role') ?? 'owner') as 'owner' | 'admin' | 'support' | 'modeler' | 'smm' | 'promoter' | 'accountant'
 const demoTeam: Record<string, string[]> = {
   admins: ['helper'], support: ['answerer'], modelers: ['blockmaster'], smm: ['smmqueen'], promoters: ['streamer'],
@@ -1282,7 +1384,7 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
   switch (action) {
     case 'me': {
       const access = demoStaff()
-        ? ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'money', ...(role === 'owner' ? ['server'] : []), 'telegram']
+        ? ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'money', 'servers', 'partner', ...(role === 'owner' ? ['server'] : []), 'telegram']
         : role === 'support'
           ? ['support', 'players', 'telegram']
           : role === 'accountant'
@@ -1503,6 +1605,20 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
       return { payment: p }
     }
     // «Деньги» (ROADMAP 35)
+    case 'servers':
+    case 'servers/approve':
+    case 'servers/reject':
+    case 'servers/save':
+    case 'servers/hide':
+    case 'servers/remove':
+    case 'servers/partner':
+    case 'servers/image':
+    case 'servers/health':
+    case 'partner':
+    case 'partner/save':
+    case 'partner/address':
+    case 'partner/image':
+      return demoServersOp(action, body)
     case 'money':
     case 'money/csv':
       return demoMoney(action, body)

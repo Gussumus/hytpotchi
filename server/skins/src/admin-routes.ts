@@ -87,6 +87,8 @@ import { activeHoliday, cleanHolidayConfig, EMPTY_HOLIDAY, type HolidayConfig } 
 import { downloadToken, listSnapshots, runBackup, type BackupEnv } from './backup.ts'
 import { EMPTY_MONITOR, telegram, type MonitorEnv, type MonitorState } from './monitor.ts'
 import { botName, linkCode, linkOf, LINK_TTL, notifyTeam, setup as setupTelegram, unlink } from './tgadmin.ts'
+import { approveApp, health, notifyServerAdmins, putImage, rejectApp } from './partners.ts'
+import { ServerError } from './servers.ts'
 import { cleanFilter, filterRows, toCsv, totals, type LedgerRow } from './money.ts'
 import { cancelRefund, finishRefund, owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, startRefund, type ShopEnv } from './shop.ts'
 import { publishPost } from './smm-publish.ts'
@@ -348,6 +350,13 @@ const MODERATOR_OPS = ['moderation/reports', 'moderation/shot', 'moderation/reso
 const MOD_BAN_HOURS = [1, 24, 168]
 /** Telegram-бот — у каждого сотрудника */
 const TG_OPS = ['telegram', 'telegram/code', 'telegram/unlink']
+/** Админ серверов (ROADMAP 34): серверы, заявки, проверка, «Состояние Hytpotchi» */
+const SERVERADMIN_OPS = [
+  'servers', 'servers/approve', 'servers/reject', 'servers/save', 'servers/hide', 'servers/remove',
+  'servers/partner', 'servers/image', 'servers/health',
+]
+/** Партнёр-сервер (ROADMAP 38): только своя карточка */
+const PARTNER_OPS = ['partner', 'partner/save', 'partner/address', 'partner/image']
 /** Бухгалтер (ROADMAP 35): «Деньги», возвраты, выплаты блогерам. Цены, скидки и роли — нет */
 const ACCOUNTANT_OPS = [
   'money', 'money/csv', 'money/import',
@@ -374,12 +383,12 @@ export const ROLE_DEFS: RoleDef[] = [
   { key: 'accountant', list: 'accountants', name: 'Бухгалтер', icon: '🧾', tabs: ['money', 'telegram'], ops: [...TG_OPS, ...ACCOUNTANT_OPS], grantBy: 'owner' },
   { key: 'moderator', list: 'moderators', name: 'Модератор', icon: '⚖️', tabs: ['moderation', 'telegram'], ops: [...TG_OPS, ...MODERATOR_OPS], grantBy: 'owner' },
   { key: 'support', list: 'support', name: 'Поддержка', icon: '💬', tabs: ['support', 'players', 'telegram'], ops: SUPPORT_OPS, grantBy: 'staff' },
-  { key: 'serveradmin', list: 'serveradmins', name: 'Админ серверов', icon: '🖥️', tabs: ['servers', 'telegram'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'serveradmin', list: 'serveradmins', name: 'Админ серверов', icon: '🖥️', tabs: ['servers', 'telegram'], ops: [...TG_OPS, ...SERVERADMIN_OPS], grantBy: 'owner' },
   { key: 'organizer', list: 'organizers', name: 'Организатор', icon: '🎉', tabs: ['events', 'telegram'], ops: [...TG_OPS], grantBy: 'owner' },
   { key: 'modeler', list: 'modelers', name: '3D-модельер', icon: '🧊', tabs: ['models'], ops: MODELER_OPS, grantBy: 'staff' },
   { key: 'designer', list: 'designers', name: 'Дизайнер тем', icon: '🎨', tabs: ['themes', 'telegram'], ops: [...TG_OPS], grantBy: 'owner' },
   { key: 'smm', list: 'smm', name: 'SMM', icon: '📣', tabs: ['smm'], ops: SMM_OPS, grantBy: 'staff' },
-  { key: 'partner', list: 'partners', name: 'Партнёр-сервер', icon: '🤝', tabs: ['partner', 'telegram'], ops: [...TG_OPS], grantBy: 'owner' },
+  { key: 'partner', list: 'partners', name: 'Партнёр-сервер', icon: '🤝', tabs: ['partner', 'telegram'], ops: [...TG_OPS, ...PARTNER_OPS], grantBy: 'owner' },
   { key: 'promoter', list: 'promoters', name: 'Блогер', icon: '🎥', tabs: ['promo'], ops: PROMOTER_OPS, grantBy: 'smm' },
 ]
 export const ROLE_LIST_NAMES: RoleList[] = ROLE_DEFS.map((d) => d.list)
@@ -573,6 +582,9 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
 /** Действия админки, которые только смотрят, — в журнал не пишутся */
 const READ_OPS = new Set([
   'me',
+  'servers',
+  'servers/health',
+  'partner',
   'money',
   'money/csv',
   'shots',
@@ -884,6 +896,60 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
           if (e instanceof ShopError) return json({ error: e.message }, e.status)
           throw e
         }
+      }
+
+      // ---------- Партнёрские серверы (ROADMAP 16, 34, 38; partners.ts) ----------
+      case 'servers':
+        return json(await hubAdmin(env, 'servers/all'))
+      case 'servers/health':
+        return json({ items: await health(env) })
+      case 'servers/approve':
+        return json(await approveApp(env, String(body.id ?? ''), role.nick, (body.patch ?? {}) as Record<string, unknown>))
+      case 'servers/reject':
+        return json({ app: await rejectApp(env, String(body.id ?? ''), role.nick, body.note) })
+      case 'servers/save':
+      case 'servers/hide':
+        return json(await hubAdmin(env, op, { id: body.id, patch: body.patch, hidden: body.hidden }))
+      case 'servers/remove':
+        await hubAdmin(env, 'servers/remove', { id: body.id })
+        await env.SKINS.delete(`srvimg:${String(body.id ?? '')}`)
+        return json({ ok: true })
+      case 'servers/partner': {
+        // Привязать можно только того, у кого есть роль «Партнёр-сервер» (её выдаёт владелец)
+        const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
+        if (nick && !(await hubAdmin<Roles>(env, 'roles')).partners?.includes(nick.toLowerCase())) {
+          return json({ error: `У ${nick} нет роли «Партнёр-сервер» — её выдаёт владелец в «Команде»` }, 400)
+        }
+        return json(await hubAdmin(env, 'servers/partner', { id: body.id, nick: nick || null }))
+      }
+      case 'servers/image':
+      case 'partner/image': {
+        let id = String(body.id ?? '')
+        if (op === 'partner/image') {
+          const me = await hubAdmin<{ server: { id: string } | null }>(env, 'servers/partner/me', { nick: role.nick })
+          if (!me.server) return json({ error: 'Ваш сервер не найден — обратитесь к админу серверов' }, 404)
+          id = me.server.id
+        }
+        if (body.data === null) {
+          await env.SKINS.delete(`srvimg:${id}`)
+          return json(await hubAdmin(env, 'servers/image', { id, image: false }))
+        }
+        try {
+          await putImage(env, id, Uint8Array.from(atob(String(body.data ?? '')), (c) => c.charCodeAt(0)))
+        } catch (e) {
+          if (e instanceof ServerError) return json({ error: e.message }, e.status)
+          return json({ error: 'Картинка повреждена' }, 400)
+        }
+        return json(await hubAdmin(env, 'servers/image', { id, image: true }))
+      }
+      case 'partner':
+        return json(await hubAdmin(env, 'servers/partner/me', { nick: role.nick }))
+      case 'partner/save':
+        return json(await hubAdmin(env, 'servers/partner/save', { nick: role.nick, patch: body.patch }))
+      case 'partner/address': {
+        const { app } = await hubAdmin<{ app: { data: { address?: string } } }>(env, 'servers/apply-address', { nick: role.nick, address: body.address })
+        await notifyServerAdmins(env, `🖥️ ${role.nick} просит сменить адрес сервера на ${app.data.address}. Проверить — «Админ» → «Серверы».`)
+        return json({ app })
       }
 
       // ---------- «Деньги» (ROADMAP 35) ----------

@@ -436,6 +436,42 @@ pub fn device_id() -> Result<String> {
     Ok(id)
 }
 
+/// Партнёрские серверы для «Главной» (ROADMAP 16): {servers, bot}. Путь — такой, что его пропускает
+/// релей, поэтому список виден и без VPN. Последний удачный ответ — в кэше на случай сбоя сети
+pub async fn partner_servers(http: &HttpClient, server: &str) -> Result<Value> {
+    let cache = cosmetic_cache_root(server)?.join("servers.json");
+    match get_cosmetic_json(http, server, "/cosmetics/servers/list.json").await {
+        Ok(value) => {
+            cache_json(&cache, &value);
+            Ok(value)
+        }
+        Err(e) => cached_json(&cache).ok_or(e),
+    }
+}
+
+/// Картинка партнёрского сервера: {type, data} (base64)
+pub async fn partner_server_image(http: &HttpClient, server: &str, id: &str) -> Result<Value> {
+    if id.len() != 12 || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) {
+        bail!("Нет такого сервера");
+    }
+    get_cosmetic_json(http, server, &format!("/cosmetics/srvimg/{id}.json")).await
+}
+
+/// «Играть» на партнёрском сервере — для статистики партнёра. Без VPN может не дойти: не страшно
+pub async fn partner_server_play(http: &HttpClient, server: &str, id: &str) {
+    let url = format!("{}/api/servers/play", server.trim_end_matches('/'));
+    let sent = http
+        .client
+        .post(url)
+        .json(&serde_json::json!({ "id": id }))
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await;
+    if let Err(e) = sent {
+        log::info!("«Играть» на сервере {id} не отправлено: {e}");
+    }
+}
+
 /// Объявление админов для всех лаунчеров: {announcement: {text, at} | null}
 pub async fn announcement(http: &HttpClient, server: &str) -> Result<Value> {
     get_json(http, &format!("{server}/api/announcement")).await

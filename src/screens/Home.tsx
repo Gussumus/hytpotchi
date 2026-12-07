@@ -10,6 +10,7 @@ import { InstanceArt } from '../components/InstanceArt'
 import { PlayButton } from '../components/PlayButton'
 import { IconArrowRight, IconClock, IconFolder, IconPackage, IconPlay, IconPlus, IconUpload } from '../components/Icons'
 import { groupInstances } from '../components/Sidebar'
+import { PartnerServers } from '../components/PartnerServers'
 
 function Continue({ inst }: { inst: Instance }) {
   const openInstance = useStore((s) => s.openInstance)
@@ -229,6 +230,8 @@ export function Home() {
           ))}
         </>
       )}
+
+      <PartnerServers />
 
       <News />
     </div>

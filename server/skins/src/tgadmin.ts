@@ -34,6 +34,7 @@ import { ModelError } from './cosmetics-custom.ts'
 import { ShopError } from './shop.ts'
 import { telegram } from './monitor.ts'
 import { appPage } from './tgapp.ts'
+import { serverBot } from './partners.ts'
 
 const API = 'https://api.telegram.org/bot'
 /** Код привязки действует 10 минут */
@@ -198,7 +199,13 @@ export async function handleHook(env: AdminEnv, request: Request): Promise<Respo
     return new Response('forbidden', { status: 403 })
   }
   const update = (await request.json().catch(() => ({}))) as {
-    message?: { text?: string; chat?: { id: number; type: string }; from?: { id: number; username?: string; first_name?: string } }
+    message?: {
+      text?: string
+      caption?: string
+      photo?: { file_id: string; width: number; height: number; file_size?: number }[]
+      chat?: { id: number; type: string }
+      from?: { id: number; username?: string; first_name?: string }
+    }
   }
   const msg = update.message
   if (!msg?.chat || msg.chat.type !== 'private' || !msg.from) return ok()
@@ -206,6 +213,8 @@ export async function handleHook(env: AdminEnv, request: Request): Promise<Respo
   const origin = new URL(request.url).origin
   const text = (msg.text ?? '').trim()
   try {
+    // Заявка на партнёрский сервер (ROADMAP 16) — для всех, не только для команды
+    if (await serverBot(env, { text: msg.text, caption: msg.caption, photo: msg.photo, chat: msg.chat }, user)) return ok()
     const start = /^\/start(?:\s+(\S+))?$/.exec(text)
     if (start?.[1]) {
       const nick = await consumeCode(env, start[1], user)
@@ -224,8 +233,8 @@ export async function handleHook(env: AdminEnv, request: Request): Promise<Respo
       env,
       msg.chat.id,
       nick
-        ? `Это служебный бот Hytpotchi. Вы вошли как ${nick}.`
-        : 'Это служебный бот Hytpotchi для команды. Чтобы войти, привяжите Telegram в лаунчере: «Админ» → «Telegram».',
+        ? `Это служебный бот Hytpotchi. Вы вошли как ${nick}.\n\nДобавить свой сервер Minecraft в лаунчер — /server`
+        : 'Это бот Hytpotchi. Добавить свой сервер Minecraft в лаунчер — /server\n\nДля команды: привяжите Telegram в лаунчере: «Админ» → «Telegram».',
       nick ? appButton(origin) : undefined,
     )
   } catch (e) {

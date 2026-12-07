@@ -246,6 +246,10 @@ export const api = {
   hytpotchiCapeUpload: (accountId: string) => call<SkinProfile | null>('hytpotchi_cape_upload', { accountId }),
   hytpotchiCapeRemove: (accountId: string) => call<SkinProfile>('hytpotchi_cape_remove', { accountId }),
   cosmeticsCatalog: () => call<{ version: number; shop?: boolean; items: CosmeticDef[]; sales?: ActiveSale[] }>('cosmetics_catalog'),
+  /** Партнёрские серверы для «Главной» (ROADMAP 16) */
+  partnerServers: () => call<{ servers: PartnerServerCard[]; bot: string | null }>('partner_servers'),
+  partnerServerImage: (id: string) => call<{ type: string; data: string }>('partner_server_image', { id }),
+  partnerServerPlay: (id: string) => call<void>('partner_server_play', { id }),
   cosmeticsMesh: async (path: string) => {
     const data = await call<{ mesh: CosmeticMesh; textures: string[] }>('cosmetics_mesh', { path })
     return { ...data, textures: data.textures.map((file) => (isTauri ? convertFileSrc(file) : file)) }
@@ -339,4 +343,22 @@ export async function windowAction(action: 'minimize' | 'maximize' | 'close') {
   if (action === 'minimize') await w.minimize()
   else if (action === 'maximize') await w.toggleMaximize()
   else await w.close()
+}
+
+/** Карточка партнёрского сервера, как её отдаёт сервер Hytpotchi (servers.ts → publicView) */
+export interface PartnerServerCard {
+  id: string
+  name: string
+  address: string
+  version: string
+  loader: 'vanilla' | 'fabric' | 'forge' | 'neoforge' | 'quilt'
+  description: string
+  discord: string
+  news: string
+  image: boolean
+  online: boolean
+  players: number | null
+  max: number | null
+  /** Не отвечает (меньше суток) */
+  down: boolean
 }

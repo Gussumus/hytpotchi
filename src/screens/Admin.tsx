@@ -13,6 +13,7 @@ import { RatingsAdmin } from '../components/RatingsAdmin'
 import { ShotsAdmin } from '../components/ShotsAdmin'
 import { ModerationAdmin } from '../components/ModerationAdmin'
 import { MoneyAdmin } from '../components/MoneyAdmin'
+import { PartnerAdmin, ServersAdmin } from '../components/ServersAdmin'
 import { RefundBox, STATUS, STATUS_CLS, type AdminPayment } from '../components/RefundBox'
 import { PromoAdmin, SmmAdmin } from '../components/SmmAdmin'
 // Конвертер моделей тяжёлый (glTF + упрощение сетки) — грузим, только когда открыли вкладку
@@ -67,6 +68,8 @@ type Tab =
   | 'telegram'
   | 'moderation'
   | 'money'
+  | 'servers'
+  | 'partner'
 
 /** Разделы, сгруппированные по смыслу, — в боковом меню админки */
 const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }[] }[] = [
@@ -92,6 +95,8 @@ const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }
     tabs: [
       { id: 'smm', label: 'SMM', icon: <IconMegaphone size={15} /> },
       { id: 'promo', label: 'Блогеры', icon: <IconUsers size={15} /> },
+      { id: 'servers', label: 'Серверы', icon: <IconServer size={15} /> },
+      { id: 'partner', label: 'Мой сервер', icon: <IconServer size={15} /> },
       { id: 'announce', label: 'Объявление', icon: <IconMegaphone size={15} /> },
       { id: 'telegram', label: 'Telegram', icon: <IconSend size={15} /> },
     ],
@@ -238,6 +243,8 @@ export function Admin() {
         )}
         {tab === 'smm' && <SmmAdmin accountId={account.id} staff={staff} owner={admin.owner} />}
         {tab === 'promo' && <PromoAdmin accountId={account.id} />}
+        {tab === 'servers' && <ServersAdmin accountId={account.id} />}
+        {tab === 'partner' && <PartnerAdmin accountId={account.id} />}
         {tab === 'money' && <MoneyAdmin accountId={account.id} owner={admin.owner} />}
         {tab === 'moderation' && <ModerationAdmin accountId={account.id} me={admin.nick} />}
         {tab === 'players' && <PlayersPanel accountId={account.id} open={playerNick} readOnly={!staff} owner={admin.owner} />}

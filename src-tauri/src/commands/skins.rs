@@ -241,6 +241,29 @@ pub async fn cosmetics_catalog(http: State<'_, HttpClient>) -> CmdResult<serde_j
     crate::engine::skins::cosmetics::catalog(&http, &server).await.map_err(err)
 }
 
+/// Партнёрские серверы для «Главной» (ROADMAP 16)
+#[command]
+pub async fn partner_servers(http: State<'_, HttpClient>) -> CmdResult<serde_json::Value> {
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    crate::engine::skins::cosmetics::partner_servers(&http, &server).await.map_err(err)
+}
+
+/// Картинка партнёрского сервера: {type, data}
+#[command]
+pub async fn partner_server_image(http: State<'_, HttpClient>, id: String) -> CmdResult<serde_json::Value> {
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    crate::engine::skins::cosmetics::partner_server_image(&http, &server, &id).await.map_err(err)
+}
+
+/// Нажали «Играть» на партнёрском сервере (статистика партнёра)
+#[command]
+pub async fn partner_server_play(http: State<'_, HttpClient>, id: String) -> CmdResult<()> {
+    if let Some(server) = settings::skin_server() {
+        crate::engine::skins::cosmetics::partner_server_play(&http, &server, &id).await;
+    }
+    Ok(())
+}
+
 /// 3D-модель предмета косметики с текстурами (путь — из поля mesh в каталоге)
 #[command]
 pub async fn cosmetics_mesh(http: State<'_, HttpClient>, path: String) -> CmdResult<serde_json::Value> {
