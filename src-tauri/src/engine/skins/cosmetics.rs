@@ -414,7 +414,7 @@ pub async fn achievements(http: &HttpClient, vault: &SecretsVault, server: &str,
 
 /// «Пригласи друга»: me | enter {code} | device {device, played}; код блогера: promo/me | promo/enter {code}; оценка: rate/me | rate/vote
 pub async fn referral(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, action: &str, body: Value) -> Result<Value> {
-    let path = if action.starts_with("promo/") || action.starts_with("rate/") || action.starts_with("badges/") || action.starts_with("events/") { action.to_string() } else { format!("referral/{action}") };
+    let path = if action.starts_with("promo/") || action.starts_with("rate/") || action.starts_with("badges/") || action.starts_with("events/") || action.starts_with("servers/") { action.to_string() } else { format!("referral/{action}") };
     authed(http, vault, account, |c| c.post(format!("{server}/api/{path}")).json(&body)).await
 }
 
@@ -452,6 +452,14 @@ pub async fn partner_servers(http: &HttpClient, server: &str) -> Result<Value> {
 /// События для «Главной» (ROADMAP 37): {events}. Через релей, как и серверы
 pub async fn events(http: &HttpClient, server: &str) -> Result<Value> {
     get_cosmetic_json(http, server, "/cosmetics/events/list.json").await
+}
+
+/// Картинка события: {type, data} (base64), через релей
+pub async fn event_image(http: &HttpClient, server: &str, id: &str) -> Result<Value> {
+    if id.len() != 12 || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) {
+        bail!("Нет такого события");
+    }
+    get_cosmetic_json(http, server, &format!("/cosmetics/evimg/{id}.json")).await
 }
 
 /// Темы лаунчера в магазине (ROADMAP 20): {themes}. Через релей, как и события
@@ -631,7 +639,7 @@ fn site_proxy_url(url: &Url) -> Option<Url> {
     }
     let path = url.path();
     let nick = path.strip_prefix("/api/cosmetics/").filter(|n| !n.is_empty() && !n.contains('/'));
-    let allowed = matches!(path, "/api/shop/buy" | "/api/shop/mine" | "/api/events/going" | "/api/servers/play")
+    let allowed = matches!(path, "/api/shop/buy" | "/api/shop/mine" | "/api/events/going" | "/api/servers/play" | "/api/servers/report")
         || path.starts_with("/api/shop/payment/")
         || nick.is_some();
     if !allowed || url.query().is_some() {

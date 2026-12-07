@@ -56,8 +56,10 @@ function PeriodCard({ title, p }: { title: string; p: Period }) {
   )
 }
 
-/** Сохранить CSV: в лаунчере файл уходит в «Загрузки» */
-function saveCsv(name: string, csv: string) {
+/** Сохранить CSV: в лаунчере — диалог «Сохранить как», в демо — обычное скачивание браузера.
+ *  null — пользователь закрыл диалог */
+async function saveCsv(name: string, csv: string): Promise<string | null> {
+  if ('__TAURI_INTERNALS__' in window) return api.saveTextFile(name, csv)
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
   const a = document.createElement('a')
   a.href = url
@@ -66,6 +68,7 @@ function saveCsv(name: string, csv: string) {
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  return name
 }
 
 /** «Админ» → «Деньги» (ROADMAP 35): все оплаты, итоги, возвраты, CSV для «Мой налог», выплаты блогерам */
@@ -106,8 +109,8 @@ export function MoneyAdmin({ accountId, owner }: { accountId: string; owner: boo
   async function csv(kind: 'sales' | 'refunds') {
     try {
       const r = await api.adminCall<{ csv: string; count: number }>(accountId, 'money/csv', { ...filter(), kind })
-      saveCsv(`hytpotchi-${kind === 'sales' ? 'продажи' : 'возвраты'}-${from || 'всё'}-${to || mskToday()}.csv`, r.csv)
-      toast('success', `Сохранено в «Загрузки»: ${kind === 'sales' ? 'продажи' : 'возвраты'}`)
+      const saved = await saveCsv(`hytpotchi-${kind === 'sales' ? 'продажи' : 'возвраты'}-${from || 'всё'}-${to || mskToday()}.csv`, r.csv)
+      if (saved) toast('success', `Сохранено: ${saved} (${r.count} строк)`)
     } catch (e) {
       toast('error', (e as Error).message)
     }

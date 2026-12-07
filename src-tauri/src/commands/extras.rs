@@ -387,6 +387,28 @@ pub async fn export_instance(app: AppHandle, http: State<'_, HttpClient>, id: St
     Ok(Some(dest.to_string_lossy().into_owned()))
 }
 
+/// Сохранить текстовый файл (выгрузка CSV из админки) через диалог «Сохранить как»
+#[command]
+pub async fn save_text_file(app: AppHandle, name: String, text: String) -> CmdResult<Option<String>> {
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') { c } else { '_' })
+        .take(120)
+        .collect();
+    let ext = safe.rsplit('.').next().filter(|e| *e == "csv" || *e == "txt").unwrap_or("txt").to_string();
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Сохранить файл")
+        .set_file_name(&safe)
+        .add_filter(ext.to_uppercase(), &[ext.as_str()])
+        .blocking_save_file();
+    let Some(picked) = picked else { return Ok(None) };
+    let dest = picked.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&dest, text.as_bytes()).map_err(|e| format!("Не удалось сохранить файл: {e}"))?;
+    Ok(Some(dest.to_string_lossy().into_owned()))
+}
+
 // ---------- Обложки ----------
 
 #[command]

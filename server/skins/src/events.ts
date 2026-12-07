@@ -43,6 +43,8 @@ export interface GameEvent {
   created: number
   updated: number
   publishedBy?: string
+  /** Есть картинка: KV evimg:<id>, игрокам — /cosmetics/evimg/<id>.json */
+  image?: boolean
 }
 
 export interface ScheduledAnnouncement {
@@ -82,6 +84,7 @@ export function publicEvent(e: GameEvent) {
     author: e.authorName,
     going: e.going.length,
     winners: e.winners.map((w) => ({ nick: w.nick, item: w.item })),
+    image: !!e.image,
   }
 }
 
@@ -203,6 +206,12 @@ export class Events {
       if (e.status !== 'review' && e.status !== 'published') throw new EventError('Это событие не ждёт решения', 409)
       e.status = 'rejected'
       e.note = why
+    })
+  }
+
+  async setImage(id: string, on: boolean) {
+    return this.update(id, (e) => {
+      e.image = on
     })
   }
 

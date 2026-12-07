@@ -595,6 +595,8 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       return { themes: demoThemes.filter((t) => t.status === 'published').map((t) => ({ id: t.id, name: t.name, author: t.authorName, colors: t.colors, dim: t.dim, blur: t.blur, bg: t.bg, price: t.price })) } as T
     case 'theme_bg_install':
       return { id: String(args.id).replace('_', ''), name: String(args.name), kind: 'image', path: demoPicture(String(args.id)), file: 'theme.svg' } as T
+    case 'event_image':
+      return { type: 'image/svg+xml', data: demoPicture(`e1b2c3d4e5f6a7${String(args.id).slice(-2)}`).split(',')[1] } as T
     case 'events_list':
       return { events: demoEvents.filter((e) => e.status === 'published' && e.end > Date.now()).sort((a, b) => a.start - b.start).map((e) => ({ ...e, author: e.authorName, going: e.going.length })) } as T
     case 'cosmetics_catalog': {
@@ -621,6 +623,11 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'referral_call': {
       await sleep(250)
       const body = (args.body ?? {}) as Record<string, unknown>
+      // «Пожаловаться» на партнёрский сервер (ROADMAP 38)
+      if (args.action === 'servers/report') {
+        if (String(body.reason ?? '').trim().length < 3) throw new Error('Напишите, что не так, — хотя бы пару слов')
+        return r({ ok: true })
+      }
       // «Пойду» на событие (ROADMAP 37)
       if (args.action === 'events/going') {
         const e = demoEvents.find((x) => x.id === body.id)
@@ -1197,6 +1204,8 @@ function demoEventsOp(action: string, body: Record<string, unknown>): unknown {
       return { event: Object.assign(find(), { status: 'published', note: undefined }) }
     case 'events/reject':
       return { event: Object.assign(find(), { status: 'rejected', note: body.note }) }
+    case 'events/image':
+      return { event: Object.assign(find(), { image: body.data !== null }) }
     case 'events/remove':
       demoEvents.splice(demoEvents.indexOf(find()), 1)
       return { ok: true }
@@ -1759,6 +1768,7 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
     case 'events/submit':
     case 'events/publish':
     case 'events/reject':
+    case 'events/image':
     case 'events/remove':
     case 'events/winners':
     case 'events/prizes/set':

@@ -150,7 +150,15 @@ assert.equal((await admin('events/publish', { id: ev1.id }, org)).status, 403)
 r = await admin('events/publish', { id: ev1.id })
 assert.equal(r.body.event.status, 'published')
 assert.match((await notices(org))[0].text, /опубликовано/)
+// Картинка события: автор или админ; JPEG/PNG/WebP до 300 КБ; игрокам — по пути релея
+const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]).toString('base64')
+assert.equal((await admin('events/image', { id: ev1.id, data: Buffer.from('not an image').toString('base64') }, org)).status, 400)
+assert.equal((await admin('events/image', { id: ev1.id, data: Buffer.alloc(301 * 1024, 0xff).toString('base64') }, org)).status, 400)
+assert.equal((await admin('events/image', { id: ev1.id, data: jpeg }, alex)).status, 403)
+assert.equal((await admin('events/image', { id: ev1.id, data: jpeg }, org)).status, 200)
+assert.deepEqual((await call('GET', `/cosmetics/evimg/${ev1.id}.json`)).body, { type: 'image/jpeg', data: jpeg })
 let list = (await call('GET', '/cosmetics/events/list.json')).body.events
+assert.equal(list[0].image, true)
 assert.deepEqual(list.map((e) => [e.title, e.going, e.author]), [['Строительный конкурс', 0, 'Org']])
 // «Пойду»
 assert.equal((await call('POST', '/api/events/going', { body: { id: ev1.id, going: true } })).status, 401)

@@ -3,7 +3,8 @@ import { useStore } from '../store'
 import { api, type PartnerServerCard } from '../lib/ipc'
 import type { CosmeticDef } from '../lib/types'
 import { ConfirmButton, Empty, Failed, Loading, NickSearch, PanelHead, RefreshButton } from './AdminUi'
-import { IconCheck, IconClock, IconGift, IconMegaphone, IconPlus, IconTrash, IconX } from './Icons'
+import { pickImage } from './ServersAdmin'
+import { IconCheck, IconClock, IconGift, IconImage, IconMegaphone, IconPlus, IconTrash, IconX } from './Icons'
 
 /** Событие, как его видит организатор (events.ts → GameEvent) */
 interface Ev {
@@ -20,6 +21,7 @@ interface Ev {
   note?: string
   going: string[]
   winners: { nick: string; item: string }[]
+  image?: boolean
 }
 interface Announcement {
   id: string
@@ -278,6 +280,21 @@ function EventRow({ e, staff, me, catalog, prizes, servers, busy, run }: {
             {staff && (e.status === 'review' || e.status === 'published') && (
               <button className="btn ghost sm" disabled={busy} onClick={() => setRejecting(true)}>
                 <IconX size={14} /> На доработку…
+              </button>
+            )}
+            {(mine || staff) && e.status !== 'done' && (
+              <button
+                className="btn ghost sm"
+                disabled={busy}
+                title="JPEG, PNG или WebP — большие ужмутся до 300 КБ"
+                onClick={() => void pickImage().then((data) => (data ? run('events/image', { id: e.id, data }, 'Картинка обновлена') : null))}
+              >
+                <IconImage size={14} /> {e.image ? 'Сменить картинку' : 'Картинка'}
+              </button>
+            )}
+            {(mine || staff) && e.status !== 'done' && e.image && (
+              <button className="btn ghost sm" disabled={busy} onClick={() => void run('events/image', { id: e.id, data: null }, 'Картинка убрана')}>
+                Без картинки
               </button>
             )}
             <span className="spacer" />

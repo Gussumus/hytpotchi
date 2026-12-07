@@ -46,7 +46,7 @@ import {
   saveMonitorState,
   shopNotify,
 } from './admin-routes.ts'
-import { checkServers, eventsCron, handlePartners } from './partners.ts'
+import { checkServers, eventsCron, handlePartners, notifyServerAdmins } from './partners.ts'
 import type { Connect } from './servers.ts'
 import { seasonKey, THEMES } from './holiday.ts'
 import { serveDownload } from './backup.ts'
@@ -391,7 +391,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
 
     // Партнёрские серверы: список и картинки для лаунчера (через релей), «Играть» (partners.ts)
-    if (path.startsWith('/cosmetics/servers/') || path.startsWith('/cosmetics/srvimg/') || path === '/cosmetics/events/list.json' || path === '/cosmetics/themes/list.json' || path.startsWith('/cosmetics/themebg/') || path === '/api/servers/play') {
+    if (path.startsWith('/cosmetics/servers/') || path.startsWith('/cosmetics/srvimg/') || path.startsWith('/cosmetics/evimg/') || path === '/cosmetics/events/list.json' || path === '/cosmetics/themes/list.json' || path.startsWith('/cosmetics/themebg/') || path === '/api/servers/play') {
       const res = await handlePartners(request, env, path)
       if (res) return res
     }
@@ -411,9 +411,14 @@ async function route(request: Request, env: Env): Promise<Response> {
     const adminRes = await handleAdmin(request, env, path)
     if (adminRes) return adminRes
 
-    if (path.startsWith('/api/friends/') || path.startsWith('/api/account/') || path.startsWith('/api/promo/') || path.startsWith('/api/rate/') || path === '/api/events/going') {
+    if (path.startsWith('/api/friends/') || path.startsWith('/api/account/') || path.startsWith('/api/promo/') || path.startsWith('/api/rate/') || path === '/api/events/going' || path === '/api/servers/report') {
       if (!env.FRIENDS) return error('Аккаунты на этом сервере не включены — обновите его (wrangler deploy)', 501)
       const res = await hubOf(env).fetch(request)
+      if (path === '/api/servers/report' && res.ok) {
+        const { text } = (await res.json()) as { text: string }
+        await notifyServerAdmins(env, text)
+        return json({ ok: true })
+      }
       // Новый владелец ника — старый скин с этим ником (от прежних офлайн-игроков) убираем
       // Лицензия привязана к аккаунту с другим ником — косметику в игре ищем и по нику лицензии
       if ((path === '/api/account/microsoft' || path === '/api/account/link-microsoft') && res.ok) {

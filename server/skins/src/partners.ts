@@ -249,6 +249,12 @@ export async function handlePartners(request: Request, env: AdminEnv, path: stri
     const { servers } = await hubAdmin<{ servers: unknown[] }>(env, 'servers/visible')
     return json({ servers, bot: env.TELEGRAM_TOKEN ? await botNameSafe(env) : null }, 200, 'public, max-age=60')
   }
+  const evimg = /^\/cosmetics\/evimg\/([a-z0-9]{12})\.json$/.exec(path)
+  if (evimg && request.method === 'GET') {
+    const raw = await env.SKINS.get(`evimg:${evimg[1]}`)
+    if (!raw) return json({ error: 'Нет картинки' }, 404)
+    return new Response(raw, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=300' } })
+  }
   const img = /^\/cosmetics\/srvimg\/([a-z0-9]{12})\.json$/.exec(path)
   if (img && request.method === 'GET') {
     const raw = await env.SKINS.get(`srvimg:${img[1]}`)

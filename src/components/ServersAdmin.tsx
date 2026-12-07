@@ -62,8 +62,24 @@ function statusText(s: Server['status']) {
   return { cls: 'pending', text: `не отвечает с ${when(s.downSince ?? s.checked)}` }
 }
 
-/** Файл картинки → base64 (до 300 КБ — сервер проверит ещё раз) */
-async function pickImage(): Promise<string | null> {
+/** Большая картинка → JPEG до 1280 px по ширине, чтобы влезть в 300 КБ */
+async function shrink(f: File): Promise<Blob> {
+  if (f.size <= 300 * 1024) return f
+  const bmp = await createImageBitmap(f)
+  const k = Math.min(1, 1280 / bmp.width)
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(bmp.width * k)
+  canvas.height = Math.round(bmp.height * k)
+  canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height)
+  for (const q of [0.85, 0.7, 0.55]) {
+    const b = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', q))
+    if (b && b.size <= 300 * 1024) return b
+  }
+  return f
+}
+
+/** Файл картинки → base64 (до 300 КБ — большие ужимаются, сервер проверит ещё раз) */
+export async function pickImage(): Promise<string | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input')
     input.type = 'file'
@@ -71,7 +87,7 @@ async function pickImage(): Promise<string | null> {
     input.onchange = async () => {
       const f = input.files?.[0]
       if (!f) return resolve(null)
-      const bytes = new Uint8Array(await f.arrayBuffer())
+      const bytes = new Uint8Array(await (await shrink(f).catch(() => f)).arrayBuffer())
       let bin = ''
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
       resolve(btoa(bin))

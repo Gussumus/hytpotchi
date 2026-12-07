@@ -1973,3 +1973,12 @@ input[type='range']::-webkit-slider-thumb {
   gap: 8px;
   align-items: center;
 }
+
+/* Картинка события (ROADMAP 37) */
+.event-image {
+  width: calc(100% + 28px);
+  margin: -14px -14px 4px;
+  aspect-ratio: 16 / 7;
+  object-fit: cover;
+  border-radius: var(--radius) var(--radius) 0 0;
+}

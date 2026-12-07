@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { useStore } from '../store'
+import { activeAccount, useStore } from '../store'
 import { api, openExternal, type PartnerServerCard } from '../lib/ipc'
 import { loaderName } from '../lib/format'
-import { IconExternal, IconPlay, IconPlus, IconServer } from './Icons'
+import { IconExternal, IconFlag, IconPlay, IconPlus, IconServer } from './Icons'
 
 /** Картинки серверов на время работы лаунчера */
 const images = new Map<string, string | null>()
@@ -25,6 +25,54 @@ function ServerImage({ s }: { s: PartnerServerCard }) {
     }
   }, [s.id, s.image])
   return <div className="srv-art">{src ? <img src={src} alt="" /> : <IconServer size={28} />}</div>
+}
+
+/** «Пожаловаться» (ROADMAP 38): жалоба уходит админам серверов и владельцу */
+function ReportServer({ s }: { s: PartnerServerCard }) {
+  const account = useStore((st) => activeAccount(st))
+  const toast = useStore((st) => st.toast)
+  const [open, setOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const hyt = account && (account.kind === 'hytpotchi' || !!account.hytpotchi)
+  if (!open)
+    return (
+      <button className="btn ghost sm" title="Пожаловаться на сервер" aria-label="Пожаловаться на сервер" onClick={() => setOpen(true)}>
+        <IconFlag size={13} />
+      </button>
+    )
+  const send = async () => {
+    if (!account || !hyt) return toast('error', 'Пожаловаться можно с аккаунта Hytpotchi — войдите в «Аккаунтах»')
+    setBusy(true)
+    try {
+      await api.referral(account.id, 'servers/report', { id: s.id, reason })
+      toast('success', 'Жалоба отправлена — админы проверят сервер')
+      setOpen(false)
+      setReason('')
+    } catch (e) {
+      toast('error', (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="pshot-report srv-report">
+      <input
+        autoFocus
+        maxLength={300}
+        placeholder="Что не так с сервером?"
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && reason.trim().length >= 3 && void send()}
+      />
+      <button className="btn danger sm" disabled={busy || reason.trim().length < 3} onClick={() => void send()}>
+        Отправить
+      </button>
+      <button className="btn ghost sm" onClick={() => setOpen(false)}>
+        Отмена
+      </button>
+    </div>
+  )
 }
 
 function ServerCard({ s }: { s: PartnerServerCard }) {
@@ -65,6 +113,7 @@ function ServerCard({ s }: { s: PartnerServerCard }) {
             </button>
           )}
           <span className="muted small srv-addr">{s.address}</span>
+          <ReportServer s={s} />
         </div>
       </div>
     </div>

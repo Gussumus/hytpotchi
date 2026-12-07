@@ -45,12 +45,36 @@ function scheduleReminder(e: GameEventCard) {
   )
 }
 
+/** Картинки событий на время работы лаунчера */
+const images = new Map<string, string | null>()
+
+function EventImage({ id }: { id: string }) {
+  const [src, setSrc] = useState(images.get(id) ?? null)
+  useEffect(() => {
+    if (images.has(id)) return
+    let alive = true
+    api
+      .eventImage(id)
+      .then((r) => `data:${r.type};base64,${r.data}`)
+      .catch(() => null)
+      .then((url) => {
+        images.set(id, url)
+        if (alive) setSrc(url)
+      })
+    return () => {
+      alive = false
+    }
+  }, [id])
+  return src ? <img className="event-image" src={src} alt="" /> : null
+}
+
 function EventCard({ e, going, onGoing, names, now }: { e: GameEventCard; going: boolean; onGoing: (on: boolean) => void; names: Map<string, string>; now: number }) {
   const joinWorld = useStore((s) => s.joinWorld)
   const live = now >= e.start && now < e.end
   const w = e.where
   return (
     <div className={`card event-card ${live ? 'live' : ''}`}>
+      {e.image && <EventImage id={e.id} />}
       <div className="event-when">
         <IconClock size={14} /> <strong>{countdown(e.start, e.end, now)}</strong>
         <span className="muted small">{when(e.start)}</span>

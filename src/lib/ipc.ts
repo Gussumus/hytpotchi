@@ -250,6 +250,9 @@ export const api = {
   partnerServers: () => call<{ servers: PartnerServerCard[]; bot: string | null }>('partner_servers'),
   /** События для «Главной» (ROADMAP 37) */
   eventsList: () => call<{ events: GameEventCard[] }>('events_list'),
+  eventImage: (id: string) => call<{ type: string; data: string }>('event_image', { id }),
+  /** Сохранить текст в файл через «Сохранить как»; null — отменили */
+  saveTextFile: (name: string, text: string) => call<string | null>('save_text_file', { name, text }),
   /** Темы лаунчера в магазине (ROADMAP 20) */
   themesList: () => call<{ themes: ThemeCard[] }>('themes_list'),
   /** Скачать фон купленной темы в свои фоны (уже скачанный вернётся сразу) */
@@ -299,7 +302,7 @@ export const api = {
   achievementsSync: (accountId: string, ids: string[]) =>
     call<{ achievements: { id: string; icon: string; name: string; desc: string; at: number }[]; total: number }>('achievements_sync', { accountId, ids }),
   /** «Пригласи друга»: me | enter {code} | device {played} (метку компьютера добавляет лаунчер); код блогера: promo/me | promo/enter {code} */
-  referral: <T = ReferralView>(accountId: string, action: 'me' | 'enter' | 'device' | 'promo/me' | 'promo/enter' | 'rate/me' | 'rate/vote' | 'badges/me' | 'badges/main' | 'badges/of' | 'events/going', body?: Record<string, unknown>) =>
+  referral: <T = ReferralView>(accountId: string, action: 'me' | 'enter' | 'device' | 'promo/me' | 'promo/enter' | 'rate/me' | 'rate/vote' | 'badges/me' | 'badges/main' | 'badges/of' | 'events/going' | 'servers/report', body?: Record<string, unknown>) =>
     call<T>('referral_call', { accountId, action, body: body ?? null }),
   holidayGift: (accountId: string) => call<{ gift: { item: string; name: string } | null; granted: boolean }>('holiday_gift', { accountId }),
   sharedSkinsGet: () => call<SharedSkins>('shared_skins_get'),
@@ -397,4 +400,6 @@ export interface GameEventCard {
   author: string
   going: number
   winners: { nick: string; item: string }[]
+  /** Есть картинка — api.eventImage(id) */
+  image?: boolean
 }

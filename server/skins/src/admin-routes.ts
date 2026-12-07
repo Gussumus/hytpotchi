@@ -87,7 +87,7 @@ import { activeHoliday, cleanHolidayConfig, EMPTY_HOLIDAY, type HolidayConfig } 
 import { downloadToken, listSnapshots, runBackup, type BackupEnv } from './backup.ts'
 import { EMPTY_MONITOR, telegram, type MonitorEnv, type MonitorState } from './monitor.ts'
 import { botName, linkCode, linkOf, LINK_TTL, notifyTeam, setup as setupTelegram, unlink } from './tgadmin.ts'
-import { approveApp, health, notifyServerAdmins, putImage, rejectApp } from './partners.ts'
+import { approveApp, health, imageType, MAX_IMAGE_BYTES, notifyServerAdmins, putImage, rejectApp } from './partners.ts'
 import { ServerError } from './servers.ts'
 import type { GameEvent } from './events.ts'
 import { BG_PART, BG_TYPES, MAX_BG, type Designer, type Theme } from './themes.ts'
@@ -360,7 +360,7 @@ const SERVERADMIN_OPS = [
 /** Партнёр-сервер (ROADMAP 38): только своя карточка */
 const PARTNER_OPS = ['partner', 'partner/save', 'partner/address', 'partner/image']
 /** Организатор (ROADMAP 37): свои события, призы из призового списка, объявления по расписанию */
-const ORGANIZER_OPS = ['events', 'events/save', 'events/submit', 'events/remove', 'events/winners', 'announce/queue', 'announce/add', 'announce/remove']
+const ORGANIZER_OPS = ['events', 'events/save', 'events/submit', 'events/image', 'events/remove', 'events/winners', 'announce/queue', 'announce/add', 'announce/remove']
 /** Дизайнер тем (ROADMAP 36): свои темы, фон, на рассмотрение. Цены и публикация — нет */
 const DESIGNER_OPS = ['themes', 'themes/save', 'themes/bg', 'themes/submit', 'themes/remove']
 /** Бухгалтер (ROADMAP 35): «Деньги», возвраты, выплаты блогерам. Цены, скидки и роли — нет */
@@ -1009,7 +1009,29 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         if (!role.staff && (event.author !== role.nick.toLowerCase() || event.status === 'published' || event.status === 'done')) {
           return json({ error: 'Опубликованное событие убирают админы' }, 403)
         }
+        await env.SKINS.delete(`evimg:${event.id}`)
         return json(await hubAdmin(env, 'events/remove', { id: body.id }))
+      }
+      // Картинка события (JPEG/PNG/WebP до 300 КБ) — как у партнёрских серверов
+      case 'events/image': {
+        const { event } = await hubAdmin<{ event: GameEvent }>(env, 'events/get', { id: body.id })
+        if (!role.staff && event.author !== role.nick.toLowerCase()) return json({ error: 'Это событие другого организатора' }, 403)
+        if (event.status === 'done') return json({ error: 'Событие уже прошло' }, 409)
+        if (body.data === null) {
+          await env.SKINS.delete(`evimg:${event.id}`)
+          return json(await hubAdmin(env, 'events/image', { id: event.id, image: false }))
+        }
+        let bytes: Uint8Array
+        try {
+          bytes = Uint8Array.from(atob(String(body.data ?? '')), (c) => c.charCodeAt(0))
+        } catch {
+          return json({ error: 'Картинка повреждена' }, 400)
+        }
+        if (bytes.length > MAX_IMAGE_BYTES) return json({ error: `Картинка больше ${MAX_IMAGE_BYTES / 1024} КБ — уменьшите её` }, 400)
+        const type = imageType(bytes)
+        if (!type) return json({ error: 'Картинка: JPEG, PNG или WebP' }, 400)
+        await env.SKINS.put(`evimg:${event.id}`, JSON.stringify({ type, data: String(body.data) }))
+        return json(await hubAdmin(env, 'events/image', { id: event.id, image: true }))
       }
       // Победители: призы выдаются сразу (own:<ник>), победителю — уведомление, в журнале — кто кому что
       case 'events/winners': {

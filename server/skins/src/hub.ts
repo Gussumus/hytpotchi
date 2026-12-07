@@ -826,6 +826,8 @@ export class Hub {
         return { event: await this.events.submit(String(body.id ?? ''), !!body.publish, String(body.by ?? '')) }
       case 'events/reject':
         return { event: await this.events.reject(String(body.id ?? ''), body.note) }
+      case 'events/image':
+        return { event: await this.events.setImage(String(body.id ?? ''), !!body.image) }
       case 'events/remove':
         await this.events.remove(String(body.id ?? ''))
         return { ok: true }
@@ -1854,6 +1856,18 @@ export class Hub {
         // «Пойду» на событие (ROADMAP 37)
         case '/api/events/going':
           return json(await this.events.going(String(body.id ?? ''), me.nick, !!body.going))
+        // «Пожаловаться» на партнёрский сервер (ROADMAP 38): раз в сутки на сервер от игрока;
+        // текст уведомления админам серверов отправляет воркер (index.ts)
+        case '/api/servers/report': {
+          const srv = await this.servers.get(String(body.id ?? ''))
+          const reason = String(body.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 300)
+          if (reason.length < 3) throw new HttpError(400, 'Напишите, что не так, — хотя бы пару слов')
+          const key = `srvrep:${me.nick.toLowerCase()}:${srv.id}`
+          const last = (await this.storage.get<number>(key)) ?? 0
+          if (Date.now() - last < 86_400_000) throw new HttpError(429, 'Вы уже жаловались на этот сервер сегодня — админы разберутся')
+          await this.storage.put(key, Date.now())
+          return json({ ok: true, text: `🚩 Жалоба на сервер «${srv.name}» (${srv.address}) от ${me.nick}: ${reason}` })
+        }
         default:
           throw new HttpError(404, 'Нет такого действия')
       }

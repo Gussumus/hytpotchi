@@ -252,6 +252,17 @@ assert.equal((await admin('money', {}, sadmin)).status, 403)
 await call('POST', '/api/servers/play', { body: { id: srvId } })
 assert.deepEqual((await admin('partner', {}, partner)).body.stats, { day: 1, week: 1 })
 
+// «Пожаловаться»: только с аккаунтом, с причиной, раз в сутки; уходит админу серверов
+assert.equal((await call('POST', '/api/servers/report', { body: { id: srvId, reason: 'Гриферы' } })).status, 401)
+assert.equal((await call('POST', '/api/servers/report', { token: player, body: { id: srvId, reason: '' } })).status, 400)
+assert.equal((await call('POST', '/api/servers/report', { token: player, body: { id: 'nope', reason: 'Гриферы' } })).status, 404)
+r = await call('POST', '/api/servers/report', { token: player, body: { id: srvId, reason: 'Гриферы' + String.fromCharCode(10) + 'и читеры' } })
+assert.equal(r.status, 200, JSON.stringify(r.body))
+assert.deepEqual(r.body, { ok: true })
+assert.equal((await call('POST', '/api/servers/report', { token: player, body: { id: srvId, reason: 'ещё раз' } })).status, 429)
+bell = (await call('POST', '/api/account/notices', { token: sadmin })).body
+assert.match(bell.items[0].text, /Жалоба на сервер .* от Player: Гриферы и читеры/)
+
 // Скрыть / вернуть / удалить
 await admin('servers/hide', { id: srvId, hidden: true }, sadmin)
 assert.equal((await call('GET', '/cosmetics/servers/list.json')).body.servers.length, 0)
