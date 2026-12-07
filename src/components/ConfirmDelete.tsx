@@ -39,7 +39,6 @@ export function ConfirmDelete({
         <button
           type="button"
           className="btn danger sm"
-          autoFocus
           onClick={() => {
             setAsk(false)
             onConfirm()
@@ -47,7 +46,8 @@ export function ConfirmDelete({
         >
           Да
         </button>
-        <button type="button" className="btn ghost sm" onClick={() => setAsk(false)}>
+        {/* Фокус на «Нет»: случайный Enter или пробел ничего не удаляет */}
+        <button type="button" className="btn ghost sm" autoFocus onClick={() => setAsk(false)}>
           Нет
         </button>
       </span>

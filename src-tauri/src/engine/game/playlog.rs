@@ -38,12 +38,26 @@ fn read_from(file: &Path) -> Vec<Session> {
     std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+/// Прочитать журнал перед дописыванием. Повреждённый файл не затираем молча, а откладываем
+/// рядом (`playlog.bad.json`), чтобы история не пропала без следа
+fn load_for_append(file: &Path) -> Vec<Session> {
+    let Ok(bytes) = std::fs::read(file) else { return Vec::new() };
+    match serde_json::from_slice(&bytes) {
+        Ok(all) => all,
+        Err(e) => {
+            log::warn!("Журнал статистики повреждён ({e}), сохраняю копию и начинаю заново");
+            let _ = std::fs::rename(file, file.with_extension("bad.json"));
+            Vec::new()
+        }
+    }
+}
+
 fn append_to(file: &Path, session: Session, limit: usize) -> Result<()> {
     if session.secs < MIN_SECS {
         return Ok(());
     }
     let _guard = LOCK.lock();
-    let mut all = read_from(file);
+    let mut all = load_for_append(file);
     all.push(session);
     if all.len() > limit {
         all.drain(..all.len() - limit);
@@ -107,6 +121,18 @@ mod tests {
         let file = dir.join("playlog.json");
         std::fs::write(&file, b"{oops").unwrap();
         assert!(read_from(&file).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn broken_file_is_kept_aside_on_append() {
+        let dir = std::env::temp_dir().join(format!("hyt-playlog-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("playlog.json");
+        std::fs::write(&file, b"{oops").unwrap();
+        append_to(&file, session(60), 10).unwrap();
+        assert_eq!(read_from(&file).len(), 1);
+        assert_eq!(std::fs::read(dir.join("playlog.bad.json")).unwrap(), b"{oops");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

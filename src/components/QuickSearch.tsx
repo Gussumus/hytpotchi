@@ -46,7 +46,8 @@ export function QuickSearch() {
         return
       }
       const n = /^Digit([1-8])$/.exec(e.code)
-      if (n) {
+      // Пока открыто окно (настройки сборки, вход и т.п.), вкладку под ним не меняем
+      if (n && !document.querySelector('.modal-backdrop')) {
         const screen = SCREENS[Number(n[1]) - 1]
         if (screen === 'admin' && !useStore.getState().admin) return
         e.preventDefault()

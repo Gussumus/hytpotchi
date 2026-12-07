@@ -132,8 +132,13 @@ pub fn install_mod(src: &Path, inst: &Instance) -> Result<String> {
     }
     // Сначала во временный файл: оборванное копирование не оставит битый мод
     let part = dir.join(format!(".{name}.part"));
-    std::fs::copy(src, &part).context("Не удалось скопировать файл")?;
-    std::fs::rename(&part, &dest)?;
+    let copied = std::fs::copy(src, &part)
+        .context("Не удалось скопировать файл")
+        .and_then(|_| std::fs::rename(&part, &dest).context("Не удалось положить мод в папку"));
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
     Ok(name)
 }
 
