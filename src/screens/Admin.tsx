@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { activeAccount, useStore, type AdminRole } from '../store'
+import { activeAccount, rememberTab, savedTab, useStore, type AdminRole } from '../store'
 import { api } from '../lib/ipc'
 import type { CosmeticDef } from '../lib/types'
 import { CosmeticsAdmin } from '../components/CosmeticsAdmin'
@@ -15,6 +15,7 @@ import { PromoAdmin, SmmAdmin } from '../components/SmmAdmin'
 // Конвертер моделей тяжёлый (glTF + упрощение сетки) — грузим, только когда открыли вкладку
 const ModelsAdmin = lazy(() => import('../components/ModelsAdmin').then((m) => ({ default: m.ModelsAdmin })))
 import { Thread, type SupportThread } from '../components/Support'
+import { PageHead } from '../components/PageHead'
 import { Avatar, ConfirmButton, Empty, Failed, Loading, NickSearch, PanelHead, RefreshButton } from '../components/AdminUi'
 import {
   IconAlert,
@@ -25,6 +26,7 @@ import {
   IconClock,
   IconCopy,
   IconCrown,
+  IconHome,
   IconInbox,
   IconMegaphone,
   IconMessage,
@@ -42,23 +44,65 @@ import {
   IconX,
 } from '../components/Icons'
 
-type Tab = 'support' | 'stats' | 'sales' | 'models' | 'smm' | 'promo' | 'players' | 'crashes' | 'admins' | 'announce' | 'server' | 'journal' | 'telegram'
+type Tab =
+  | 'overview'
+  | 'support'
+  | 'stats'
+  | 'sales'
+  | 'models'
+  | 'smm'
+  | 'promo'
+  | 'players'
+  | 'crashes'
+  | 'admins'
+  | 'announce'
+  | 'server'
+  | 'journal'
+  | 'telegram'
 
-const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
-  { id: 'support', label: 'Поддержка', icon: <IconMessage size={15} /> },
-  { id: 'stats', label: 'Статистика', icon: <IconChart size={15} /> },
-  { id: 'sales', label: 'Скидки', icon: <IconPercent size={15} /> },
-  { id: 'models', label: '3D-модели', icon: <IconPackage size={15} /> },
-  { id: 'smm', label: 'SMM', icon: <IconMegaphone size={15} /> },
-  { id: 'promo', label: 'Продвижение', icon: <IconUsers size={15} /> },
-  { id: 'players', label: 'Игроки', icon: <IconUsers size={15} /> },
-  { id: 'crashes', label: 'Вылеты', icon: <IconBug size={15} /> },
-  { id: 'admins', label: 'Команда', icon: <IconShield size={15} /> },
-  { id: 'announce', label: 'Объявление', icon: <IconMegaphone size={15} /> },
-  { id: 'server', label: 'Сервер', icon: <IconServer size={15} /> },
-  { id: 'journal', label: 'Журнал', icon: <IconClock size={15} /> },
-  { id: 'telegram', label: 'Telegram', icon: <IconSend size={15} /> },
+/** Разделы, сгруппированные по смыслу, — в боковом меню админки */
+const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }[] }[] = [
+  {
+    title: 'Игроки',
+    tabs: [
+      { id: 'support', label: 'Поддержка', icon: <IconMessage size={15} /> },
+      { id: 'players', label: 'Игроки', icon: <IconUsers size={15} /> },
+      { id: 'crashes', label: 'Вылеты', icon: <IconBug size={15} /> },
+    ],
+  },
+  {
+    title: 'Магазин',
+    tabs: [
+      { id: 'sales', label: 'Скидки', icon: <IconPercent size={15} /> },
+      { id: 'models', label: '3D-модели', icon: <IconPackage size={15} /> },
+    ],
+  },
+  {
+    title: 'Продвижение',
+    tabs: [
+      { id: 'smm', label: 'SMM', icon: <IconMegaphone size={15} /> },
+      { id: 'promo', label: 'Блогеры', icon: <IconUsers size={15} /> },
+      { id: 'announce', label: 'Объявление', icon: <IconMegaphone size={15} /> },
+      { id: 'telegram', label: 'Telegram', icon: <IconSend size={15} /> },
+    ],
+  },
+  {
+    title: 'Аналитика',
+    tabs: [
+      { id: 'stats', label: 'Статистика', icon: <IconChart size={15} /> },
+      { id: 'journal', label: 'Журнал', icon: <IconClock size={15} /> },
+    ],
+  },
+  {
+    title: 'Система',
+    tabs: [
+      { id: 'admins', label: 'Команда', icon: <IconShield size={15} /> },
+      { id: 'server', label: 'Сервер', icon: <IconServer size={15} /> },
+    ],
+  },
 ]
+const TAB_IDS: Tab[] = ['overview', ...GROUPS.flatMap((g) => g.tabs.map((t) => t.id))]
+const TAB_LABEL = Object.fromEntries(GROUPS.flatMap((g) => g.tabs.map((t) => [t.id, t.label]))) as Record<Tab, string>
 
 const ROLES: Record<AdminRole, { label: string; icon: ReactNode; strong?: boolean }> = {
   owner: { label: 'владелец', icon: <IconCrown size={13} />, strong: true },
@@ -76,9 +120,20 @@ const ROLES: Record<AdminRole, { label: string; icon: ReactNode; strong?: boolea
 export function Admin() {
   const account = useStore(activeAccount)
   const admin = useStore((s) => s.admin)
-  const tabs = TABS.filter((t) => admin?.access.includes(t.id))
-  const [picked, setTab] = useState<Tab | null>(null)
-  const tab = picked && tabs.some((t) => t.id === picked) ? picked : (tabs[0]?.id ?? 'support')
+  const groups = GROUPS.map((g) => ({ ...g, tabs: g.tabs.filter((t) => admin?.access.includes(t.id)) })).filter((g) => g.tabs.length > 0)
+  const available = groups.flatMap((g) => g.tabs.map((t) => t.id))
+  // «Сводка» — тем, у кого разделов много (владелец, админы); у поддержки и модельера её нет
+  const withOverview = available.length >= 4
+  const allowed: Tab[] = withOverview ? ['overview', ...available] : available
+  // Последний открытый раздел — запоминаем, как вкладки сборки и каталога
+  const [picked, setPicked] = useState<Tab>(() => savedTab<Tab>('hyt.adminTab', TAB_IDS, 'overview'))
+  const tab: Tab = allowed.includes(picked) ? picked : (allowed[0] ?? 'support')
+  const setTab = (t: Tab) => {
+    setPicked(t)
+    rememberTab('hyt.adminTab', t)
+  }
+  /** Сколько ждёт разбора в разделе — число в меню */
+  const pending = (t: Tab) => (t === 'support' ? admin?.unread : t === 'smm' ? admin?.smmReview : t === 'models' ? admin?.review : 0) ?? 0
   const staff = admin?.role === 'owner' || admin?.role === 'admin'
   // Ник, который надо открыть во вкладке «Игроки» (переход из поддержки)
   const [playerNick, setPlayerNick] = useState<{ nick: string } | null>(null)
@@ -97,39 +152,50 @@ export function Admin() {
   }
 
   return (
-    <div className="screen narrow admin-screen">
-      <div className="page-head">
-        <div>
-          <h1>Админ</h1>
-          <p className="muted admin-who">
+    <div className="screen admin-screen">
+      <PageHead
+        icon={<IconShield size={20} />}
+        title="Админ"
+        subtitle={
+          <span className="admin-who">
             {account.username}
             <span className={`tag ${ROLES[admin.role].strong ? 'strong' : ''}`}>
               {ROLES[admin.role].icon}
               {ROLES[admin.role].label}
             </span>
-          </p>
-        </div>
-      </div>
-      <div className="segmented admin-nav" role="tablist" aria-label="Разделы админки">
-        {tabs.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
-            {t.icon}
-            {t.label}
-            {t.id === 'support' && admin.unread > 0 && <span className="nav-badge">{admin.unread}</span>}
-            {t.id === 'smm' && admin.smmReview > 0 && (
-              <span className="nav-badge" title="Ждут одобрения">
-                {admin.smmReview}
-              </span>
-            )}
-            {t.id === 'models' && admin.review > 0 && (
-              <span className="nav-badge" title="Ждут рассмотрения">
-                {admin.review}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-      <div className="admin-body" role="tabpanel" key={tab}>
+          </span>
+        }
+      />
+      <div className="admin-layout">
+        <nav className="admin-side" aria-label="Разделы админки">
+          {withOverview && (
+            <button className={`admin-side-item ${tab === 'overview' ? 'on' : ''}`} aria-current={tab === 'overview'} onClick={() => setTab('overview')}>
+              <IconHome size={15} />
+              <span>Сводка</span>
+            </button>
+          )}
+          {groups.map((g) => (
+            <div key={g.title} className="admin-side-group">
+              {groups.length > 1 && <span className="admin-side-title">{g.title}</span>}
+              {g.tabs.map((t) => {
+                const n = pending(t.id)
+                return (
+                  <button key={t.id} className={`admin-side-item ${tab === t.id ? 'on' : ''}`} aria-current={tab === t.id} onClick={() => setTab(t.id)}>
+                    {t.icon}
+                    <span>{t.label}</span>
+                    {n > 0 && (
+                      <span className="nav-badge" title="Ждут разбора">
+                        {n}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          ))}
+        </nav>
+      <div className="admin-body" key={tab}>
+        {tab === 'overview' && <Overview admin={admin} nick={account.username} allowed={available} open={setTab} />}
         {tab === 'support' && (
           <SupportPanel
             accountId={account.id}
@@ -163,6 +229,80 @@ export function Admin() {
         {tab === 'journal' && <JournalAdmin accountId={account.id} />}
         {tab === 'telegram' && <TelegramAdmin accountId={account.id} owner={admin.owner} />}
       </div>
+      </div>
+    </div>
+  )
+}
+
+/** «Сводка»: что ждёт разбора и быстрые переходы — первая страница админки у владельца и админов */
+function Overview({
+  admin,
+  nick,
+  allowed,
+  open,
+}: {
+  admin: NonNullable<ReturnType<typeof useStore.getState>['admin']>
+  nick: string
+  allowed: Tab[]
+  open: (t: Tab) => void
+}) {
+  const hour = new Date().getHours()
+  const hello = hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер'
+  const queues = (
+    [
+      { tab: 'support', count: admin.unread, title: 'Обращения', hint: 'новых сообщений от игроков', icon: <IconInbox size={18} /> },
+      { tab: 'smm', count: admin.smmReview, title: 'Посты SMM', hint: 'ждут одобрения', icon: <IconMegaphone size={18} /> },
+      { tab: 'models', count: admin.review, title: '3D-модели', hint: 'ждут рассмотрения', icon: <IconPackage size={18} /> },
+    ] as { tab: Tab; count: number; title: string; hint: string; icon: ReactNode }[]
+  ).filter((q) => allowed.includes(q.tab))
+  const todo = queues.reduce((n, q) => n + q.count, 0)
+  const shortcuts = (
+    [
+      { tab: 'players', icon: <IconSearch size={15} /> },
+      { tab: 'announce', icon: <IconMegaphone size={15} /> },
+      { tab: 'sales', icon: <IconPercent size={15} /> },
+      { tab: 'stats', icon: <IconChart size={15} /> },
+      { tab: 'crashes', icon: <IconBug size={15} /> },
+      { tab: 'journal', icon: <IconClock size={15} /> },
+    ] as { tab: Tab; icon: ReactNode }[]
+  ).filter((s) => allowed.includes(s.tab))
+  return (
+    <div className="admin-overview">
+      <section className="admin-hero">
+        <div>
+          <h2>
+            {hello}, {nick}
+          </h2>
+          <p className="muted">{todo > 0 ? `Ждёт разбора: ${todo}. Начните с того, что сверху.` : 'Всё разобрано — новых обращений, постов и моделей нет.'}</p>
+        </div>
+        <span className={`admin-hero-state ${todo > 0 ? 'busy' : 'calm'}`}>{todo > 0 ? todo : <IconCheck size={20} />}</span>
+      </section>
+      <div className="admin-queues">
+        {queues.map((q) => (
+          <button key={q.tab} className={`admin-queue ${q.count > 0 ? 'hot' : ''}`} onClick={() => open(q.tab)}>
+            <span className="admin-queue-icon">{q.icon}</span>
+            <span className="admin-queue-text">
+              <strong>{q.title}</strong>
+              <span className="muted small">{q.count > 0 ? `${q.count} ${q.hint}` : 'всё разобрано'}</span>
+            </span>
+            <span className="admin-queue-count">{q.count}</span>
+            <IconChevronRight size={16} />
+          </button>
+        ))}
+      </div>
+      {shortcuts.length > 0 && (
+        <section className="admin-shortcuts">
+          <span className="admin-side-title">Быстро перейти</span>
+          <div className="admin-shortcut-row">
+            {shortcuts.map((s) => (
+              <button key={s.tab} className="btn ghost sm" onClick={() => open(s.tab)}>
+                {s.icon}
+                {TAB_LABEL[s.tab]}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   )
 }

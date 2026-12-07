@@ -170,31 +170,213 @@
   font-size: 11.5px;
 }
 
-/* Навигация по разделам */
-.admin-nav {
-  display: flex;
-  flex-wrap: wrap;
-  width: fit-content;
-  margin-bottom: 16px;
+/* Боковое меню разделов: группы по смыслу, закреплено при прокрутке */
+.admin-layout {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  max-width: 1240px;
 }
-.admin-nav button {
-  display: inline-flex;
+.admin-side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: calc(14px * var(--round));
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+.admin-side-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.admin-side-title {
+  padding: 0 10px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.admin-side-item {
+  display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 12px;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: calc(9px * var(--round));
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.admin-side-item span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.admin-nav button svg {
+.admin-side-item svg {
   flex: none;
   opacity: 0.8;
 }
-.admin-nav button.on svg {
+.admin-side-item:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.admin-side-item.on {
+  color: var(--text);
+  background: color-mix(in srgb, var(--mint) 14%, transparent);
+  box-shadow: inset 3px 0 0 var(--mint);
+}
+.admin-side-item.on svg {
   color: var(--mint);
   opacity: 1;
 }
-.admin-nav .nav-badge {
+.admin-side .nav-badge {
   position: static;
-  margin-left: 2px;
+}
+@media (max-width: 960px) {
+  .admin-layout {
+    grid-template-columns: 1fr;
+  }
+  /* Узкое окно: меню — одной прокручиваемой строкой над разделом */
+  .admin-side {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 6px;
+  }
+  .admin-side-group {
+    flex-direction: row;
+  }
+  .admin-side-title {
+    display: none;
+  }
+  .admin-side-item {
+    flex: none;
+  }
+}
+
+/* «Сводка» */
+.admin-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.admin-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 22px;
+  border: 1px solid var(--border);
+  border-radius: calc(14px * var(--round));
+  background:
+    radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--mint) 18%, transparent), transparent 55%),
+    color-mix(in srgb, var(--text) 3%, transparent);
+}
+.admin-hero > div {
+  flex: 1;
+}
+.admin-hero h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+.admin-hero p {
+  margin: 0;
+}
+.admin-hero-state {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  font-size: 20px;
+  font-weight: 800;
+}
+.admin-hero-state.calm {
+  color: var(--mint);
+  background: color-mix(in srgb, var(--mint) 14%, transparent);
+}
+.admin-hero-state.busy {
+  color: #0b0b0b;
+  background: var(--mint);
+}
+.admin-queues {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+.admin-queue {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: calc(12px * var(--round));
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.15s;
+}
+.admin-queue:hover {
+  border-color: color-mix(in srgb, var(--text) 25%, transparent);
+  transform: translateY(-1px);
+}
+.admin-queue.hot {
+  border-color: color-mix(in srgb, var(--mint) 55%, transparent);
+}
+.admin-queue > svg {
+  color: var(--muted);
+}
+.admin-queue-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: calc(10px * var(--round));
+  color: var(--mint);
+  background: color-mix(in srgb, var(--mint) 12%, transparent);
+}
+.admin-queue-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.admin-queue-count {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--muted);
+}
+.admin-queue.hot .admin-queue-count {
+  color: var(--mint);
+}
+.admin-shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.admin-shortcuts .admin-side-title {
+  padding: 0;
+}
+.admin-shortcut-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .admin-body {
   animation: fade 0.15s ease;

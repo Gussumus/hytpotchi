@@ -8,6 +8,12 @@ declare const __APP_VERSION__: string
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0'
 
 export const WHATS_NEW: Record<string, { title?: string; items: string[] }> = {
+  '2.10.3': {
+    title: 'Удобная админка',
+    items: [
+      '🛡 Для команды Hytpotchi: в «Админе» разделы теперь в боковом меню, по группам (Игроки, Магазин, Продвижение, Аналитика, Система), а первая страница — «Сводка»: сколько обращений, постов и моделей ждёт разбора. Админка помнит, какой раздел был открыт.',
+    ],
+  },
   '2.10.2': {
     title: 'Сайт без VPN и стабильная вкладка «Админ»',
     items: [
