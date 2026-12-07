@@ -104,6 +104,9 @@ pub struct HttpClient {
     /// (тайм-аут 20 с, потом обрыв), а свежие соединения проходят.
     /// Загрузки тоже переходят на него для источника, который недавно зависал.
     pub oneshot: Client,
+    /// Отдельный свежий клиент для SiteLink: первый запрос может ждать пробуждения VPS-кольца
+    /// по минутному крону, поэтому чтение ответа допускает до 100 секунд.
+    pub long: Client,
     /// Системный прокси (если есть) — его можно временно обойти после сбоя
     proxy: Option<super::proxy::Liveness>,
 }
@@ -127,7 +130,7 @@ impl HttpClient {
         if mirror::mirrors_disabled() {
             log::info!("Зеркала загрузок выключены (HYTPOTCHI_NO_MIRRORS)");
         }
-        let make = |pooled: bool| -> Result<Client> {
+        let make = |pooled: bool, read_timeout: Duration| -> Result<Client> {
             let mut builder = ClientBuilder::new();
             builder = match route.clone() {
                 Some((live, target)) => builder.proxy(reqwest::Proxy::custom(move |url| {
@@ -145,7 +148,7 @@ impl HttpClient {
             builder
                 .connect_timeout(Duration::from_secs(10))
                 // Страховка на случай, если запрос идёт мимо наших сторожей «тишины»
-                .read_timeout(Duration::from_secs(30))
+                .read_timeout(read_timeout)
                 .user_agent(concat!(
                     "Hytpotchi/",
                     env!("CARGO_PKG_VERSION"),
@@ -154,7 +157,12 @@ impl HttpClient {
                 .build()
                 .context("Не удалось создать HTTP-клиент")
         };
-        Ok(Self { client: make(true)?, oneshot: make(false)?, proxy })
+        Ok(Self {
+            client: make(true, Duration::from_secs(30))?,
+            oneshot: make(false, Duration::from_secs(30))?,
+            long: make(false, Duration::from_secs(100))?,
+            proxy,
+        })
     }
 
     /// Запрос не прошёл (обрыв, тайм-аут, застрявший ответ). Если шли через прокси —

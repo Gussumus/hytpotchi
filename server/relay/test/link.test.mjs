@@ -1,7 +1,7 @@
 // Тест обратной связи сайта: релей (link.ts) ↔ сервер (sitelink.ts), поддельный WebSocket между ними
 import assert from 'node:assert/strict'
 
-const { LinkHub, LinkError, parseFwd, ACTIVE_MS } = await import(new URL('../link.ts', import.meta.url).href)
+const { LinkHub, LinkError, parseFwd, ACTIVE_MS, cosmeticPathAllowed } = await import(new URL('../link.ts', import.meta.url).href)
 const { toRequest, toMessage, PUBLIC_ORIGIN, siteLinkUrl } = await import(new URL('../../skins/src/sitelink.ts', import.meta.url).href)
 
 const key = 'k'.repeat(40)
@@ -20,6 +20,11 @@ assert.deepEqual(fwd.headers, { 'content-type': 'application/json' })
 assert.equal(fwd.ip, '1.2.3.4')
 assert.throws(() => parseFwd({ method: 'DELETE', path: '/' }), LinkError)
 assert.equal(parseFwd({ method: 'GET', path: '/x', ip: 'evil host' }).ip, '')
+assert.equal(cosmeticPathAllowed('/api/cosmetics/catalog?retired=1'), true)
+assert.equal(cosmeticPathAllowed('/cosmetics/jester_hat/mesh.json'), true)
+assert.equal(cosmeticPathAllowed('/cosmetics/jester_hat/tex0.png'), true)
+assert.equal(cosmeticPathAllowed('/api/admin/backup'), false)
+assert.equal(cosmeticPathAllowed('/cosmetics/../secrets.json'), false)
 
 // Нет связи — короткое ожидание и 503, но посетитель отмечен (сервер подключится по крону)
 assert.equal(hub.status().active, false)
@@ -61,6 +66,14 @@ assert.equal(seen[0].headers.get('x-hyt-via'), 'site-link')
 // GET без тела и ping
 const g = await hub.forward(parseFwd({ method: 'GET', path: '/api/holiday' }))
 assert.equal(g.status, 201)
+const pull = hub.fetchCosmetic('/cosmetics/jester_hat/mesh.json')
+await new Promise((r) => setTimeout(r, 10))
+const pullRequest = JSON.parse(ws.sent.at(-1))
+assert.deepEqual({ t: pullRequest.t, path: pullRequest.path }, { t: 'pull', path: '/cosmetics/jester_hat/mesh.json' })
+hub.message(ws, JSON.stringify({ t: 'pull-res', id: pullRequest.id, status: 200, headers: { 'content-type': 'application/json' }, body: btoa('{"format":1}') }))
+const pulled = await pull
+assert.equal(pulled.status, 200)
+assert.deepEqual(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(pulled.body), (c) => c.charCodeAt(0)))), { format: 1 })
 const pong = { sent: [], send(d) { this.sent.push(d) }, close() {} }
 hub.message(pong, JSON.stringify({ t: 'ping' }))
 assert.deepEqual(pong.sent.map((d) => JSON.parse(d)), [{ t: 'pong' }])

@@ -31,7 +31,7 @@ const TICK_MS = 30_000
 /** Ответ VPS на ping не пришёл за столько — связь считаем мёртвой */
 const DEAD_MS = 75_000
 /** Ответы больше этого VPS не примет (WebSocket) — отвечаем ошибкой */
-const MAX_BODY = 700_000
+const MAX_BODY = 4 * 1024 * 1024
 
 const DEFAULT_URL = 'https://hytpotchi.hugitorch.ru/hyt-link'
 
@@ -79,11 +79,11 @@ export function toRequest(m: ReqMsg): Request {
 }
 
 /** Ответ обработчика → сообщение для VPS */
-export async function toMessage(id: number, res: Response): Promise<string> {
+export async function toMessage(id: number, res: Response, type: 'res' | 'pull-res' = 'res'): Promise<string> {
   const buf = await res.arrayBuffer()
   if (buf.byteLength > MAX_BODY) {
     return JSON.stringify({
-      t: 'res',
+      t: type,
       id,
       status: 502,
       headers: { 'content-type': 'application/json; charset=utf-8' },
@@ -95,7 +95,7 @@ export async function toMessage(id: number, res: Response): Promise<string> {
     const v = res.headers.get(name)
     if (v) headers[name] = v
   }
-  return JSON.stringify({ t: 'res', id, status: res.status, headers, body: buf.byteLength ? toBase64(buf) : null })
+  return JSON.stringify({ t: type, id, status: res.status, headers, body: buf.byteLength ? toBase64(buf) : null })
 }
 
 type State = {
@@ -215,21 +215,37 @@ export abstract class SiteLinkCore {
   }
 
   private async onMessage(ws: WebSocket, data: unknown) {
-    let m: { t?: string } & Partial<ReqMsg>
+    let m: { t?: string; id?: number; path?: string } & Partial<ReqMsg>
     try {
       m = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data as ArrayBuffer))
     } catch {
       return
     }
-    if (m.t !== 'req' || typeof m.id !== 'number' || typeof m.path !== 'string' || typeof m.method !== 'string') return
+    if (typeof m.id !== 'number' || typeof m.path !== 'string') return
+    const pull = m.t === 'pull'
+    if (!pull && (m.t !== 'req' || typeof m.method !== 'string')) return
     this.lastReq = Date.now()
     this.served++
     let out: string
     try {
-      out = await toMessage(m.id, await this.handle(toRequest(m as ReqMsg)))
+      if (pull) {
+        const path = m.path
+        const allowed = /^\/api\/cosmetics\/catalog\?retired=1$/.test(path)
+          || /^\/api\/cosmetics\/[A-Za-z0-9_]{3,16}$/.test(path)
+          || /^\/cosmetics\/[a-z_]{1,32}\/[a-z0-9_-]{1,64}\.json$/.test(path)
+          || /^\/cosmetics\/[a-z_]{1,32}\/tex\d{1,3}\.png$/.test(path)
+        if (!allowed) {
+          out = await toMessage(m.id, Response.json({ error: 'Нет такого файла косметики' }, { status: 400 }), 'pull-res')
+        } else {
+          const req = new Request(PUBLIC_ORIGIN + path, { headers: { 'x-hyt-via': 'site-link' } })
+          out = await toMessage(m.id, await this.handle(req), 'pull-res')
+        }
+      } else {
+        out = await toMessage(m.id, await this.handle(toRequest(m as ReqMsg)))
+      }
     } catch (e) {
       console.error('Связь с сайтом: запрос', m.path, e)
-      out = await toMessage(m.id, Response.json({ error: 'Ошибка сервера' }, { status: 500 }))
+      out = await toMessage(m.id, Response.json({ error: 'Ошибка сервера' }, { status: 500 }), pull ? 'pull-res' : 'res')
     }
     try {
       ws.send(out)

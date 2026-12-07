@@ -6,9 +6,13 @@
 //! (адрес передаётся через -Dhytpotchi.server). Без мода косметику не видно: ванильный клиент
 //! умеет рисовать на игроке только скин и плащ.
 
-use anyhow::{Result, bail};
-use base64::Engine as _;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use sha2::{Digest, Sha256};
 use serde_json::{Value, json};
+use url::Url;
 
 use crate::engine::accounts::hytpotchi;
 use crate::engine::accounts::session::Account;
@@ -16,6 +20,8 @@ use crate::engine::core::http::HttpClient;
 use crate::engine::core::paths::instance_mods_dir;
 use crate::engine::profiles::store::Instance;
 use crate::secrets::SecretsVault;
+
+const DEFAULT_COSMETICS_SERVER: &str = "https://hytpotchi-skins.akiom31.workers.dev";
 
 /// Сборка мода под загрузчик и версии игры. Загрузчик не запустит игру с модом не той версии
 /// (`depends.minecraft` в fabric.mod.json, `versionRange` в mods.toml), поэтому versions — ровно
@@ -132,7 +138,10 @@ pub fn jvm_args(server: &str) -> Vec<String> {
 
 /// GET к серверу Hytpotchi: короткое ожидание и повторы (см. [`hytpotchi::send_json`])
 async fn get_json(http: &HttpClient, url: &str) -> Result<Value> {
-    hytpotchi::send_json(http, hytpotchi::GET_TIMEOUT, || http.oneshot.get(url)).await
+    hytpotchi::send_json(http, hytpotchi::GET_TIMEOUT, || {
+        http.oneshot.get(url).header(reqwest::header::CONNECTION, "close")
+    })
+    .await
 }
 
 /// Файл с сервера Hytpotchi (текстура модели) — с теми же повторами, что и JSON
@@ -141,7 +150,14 @@ async fn get_bytes(http: &HttpClient, url: &str) -> Result<bytes::Bytes> {
         if attempt > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(500 * attempt)).await;
         }
-        let resp = match http.oneshot.get(url).timeout(hytpotchi::GET_TIMEOUT).send().await {
+        let resp = match http
+            .oneshot
+            .get(url)
+            .header(reqwest::header::CONNECTION, "close")
+            .timeout(hytpotchi::GET_TIMEOUT)
+            .send()
+            .await
+        {
             Ok(r) => r,
             Err(e) => {
                 log::warn!("Сервер Hytpotchi, файл (попытка {}): {e}", attempt + 1);
@@ -163,10 +179,201 @@ async fn get_bytes(http: &HttpClient, url: &str) -> Result<bytes::Bytes> {
     bail!("Сервер Hytpotchi недоступен — проверьте интернет")
 }
 
+fn cosmetic_cache_root(server: &str) -> Result<PathBuf> {
+    let server = server.trim_end_matches('/');
+    let key = hex::encode(Sha256::digest(server.as_bytes()));
+    let path = crate::engine::core::paths::app_dir()?.join("cache").join("cosmetics").join(key);
+    std::fs::create_dir_all(&path).with_context(|| format!("Не удалось создать кэш косметики: {}", path.display()))?;
+    Ok(path)
+}
+
+fn cosmetic_asset_cache_path(server: &str, path: &str) -> Result<PathBuf> {
+    let mut out = cosmetic_cache_root(server)?.join("assets");
+    for part in path.split('/') {
+        if part.is_empty() || part == "." || part == ".." || !part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')) {
+            bail!("Неверный путь к файлу косметики");
+        }
+        out.push(part);
+    }
+    Ok(out)
+}
+
+fn write_cache(path: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = path.parent().context("У кэша косметики нет родительской папки")?;
+    std::fs::create_dir_all(parent)?;
+    let tmp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&tmp, bytes)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("Не удалось сохранить кэш косметики: {}", path.display()));
+    }
+    Ok(())
+}
+
+fn cached_json(path: &Path) -> Option<Value> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn cache_json(path: &Path, value: &Value) {
+    match serde_json::to_vec(value) {
+        Ok(bytes) => {
+            if let Err(e) = write_cache(path, &bytes) {
+                log::warn!("Не удалось сохранить кэш косметики: {e}");
+            }
+        }
+        Err(e) => log::warn!("Не удалось сериализовать кэш косметики: {e}"),
+    }
+}
+
+fn relay_config_path(server: &str) -> Result<PathBuf> {
+    Ok(cosmetic_cache_root(server)?.join("relay.json"))
+}
+
+fn normalize_relay_base(raw: &str) -> Option<String> {
+    let mut url = Url::parse(raw.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.path(), "/" | "/mojang")
+    {
+        return None;
+    }
+    url.set_path("/");
+    Some(url.as_str().trim_end_matches('/').to_string())
+}
+
+fn cached_relay_base(server: &str) -> Option<String> {
+    let raw = std::fs::read_to_string(relay_config_path(server).ok()?).ok()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    normalize_relay_base(v["url"].as_str()?)
+}
+
+async fn cache_relay_config(http: &HttpClient, server: &str) {
+    if server.trim_end_matches('/') != DEFAULT_COSMETICS_SERVER {
+        return;
+    }
+    let url = format!("{server}/api/mojang-check");
+    let response = http
+        .oneshot
+        .get(url)
+        .header(reqwest::header::CONNECTION, "close")
+        .timeout(Duration::from_secs(4))
+        .send()
+        .await;
+    let Ok(response) = response else { return };
+    if !response.status().is_success() {
+        return;
+    }
+    let Ok(value) = response.json::<Value>().await else { return };
+    let Some(raw) = value["url"].as_str() else { return };
+    let Some(base) = normalize_relay_base(raw) else { return };
+    let Ok(path) = relay_config_path(server) else { return };
+    let value = json!({ "url": base });
+    cache_json(&path, &value);
+}
+
+fn relay_file_url(server: &str, path: &str) -> Option<Url> {
+    if server.trim_end_matches('/') != DEFAULT_COSMETICS_SERVER {
+        return None;
+    }
+    let base = cached_relay_base(server)?;
+    let mut url = Url::parse(&format!("{base}/cosmetics/file")).ok()?;
+    url.query_pairs_mut().append_pair("path", path);
+    Some(url)
+}
+
+async fn get_cosmetic_json(http: &HttpClient, server: &str, path: &str) -> Result<Value> {
+    let direct = get_json(http, &format!("{}{path}", server.trim_end_matches('/'))).await;
+    match direct {
+        Ok(value) => Ok(value),
+        Err(direct_error) => {
+            if let Some(url) = relay_file_url(server, path) {
+                match http
+                    .long
+                    .get(url)
+                    .header(reqwest::header::CONNECTION, "close")
+                    .timeout(Duration::from_secs(110))
+                    .send()
+                    .await
+                {
+                    Ok(response) if response.status().is_success() => match response.json::<Value>().await {
+                        Ok(value) => {
+                            log::info!("Косметика загружена через SiteLink: {path}");
+                            return Ok(value);
+                        }
+                        Err(e) => log::warn!("Ответ SiteLink с косметикой повреждён ({path}): {e}"),
+                    },
+                    Ok(response) => log::warn!("SiteLink не отдал косметику {path}: HTTP {}", response.status()),
+                    Err(e) => log::warn!("Не удалось загрузить косметику через SiteLink ({path}): {e}"),
+                }
+            }
+            Err(direct_error)
+        }
+    }
+}
+
+async fn get_cosmetic_bytes(http: &HttpClient, server: &str, path: &str) -> Result<bytes::Bytes> {
+    let direct = get_bytes(http, &format!("{}{path}", server.trim_end_matches('/'))).await;
+    match direct {
+        Ok(bytes) => Ok(bytes),
+        Err(direct_error) => {
+            if let Some(url) = relay_file_url(server, path) {
+                match http
+                    .long
+                    .get(url)
+                    .header(reqwest::header::CONNECTION, "close")
+                    .timeout(Duration::from_secs(110))
+                    .send()
+                    .await
+                {
+                    Ok(response) if response.status().is_success() => match response.bytes().await {
+                        Ok(bytes) => {
+                            log::info!("Файл косметики загружен через SiteLink: {path}");
+                            return Ok(bytes);
+                        }
+                        Err(e) => log::warn!("Файл косметики оборвался через SiteLink ({path}): {e}"),
+                    },
+                    Ok(response) => log::warn!("SiteLink не отдал файл косметики {path}: HTTP {}", response.status()),
+                    Err(e) => log::warn!("Не удалось загрузить файл косметики через SiteLink ({path}): {e}"),
+                }
+            }
+            Err(direct_error)
+        }
+    }
+}
+
+async fn refresh_relay_config_if_needed(http: &HttpClient, server: &str) {
+    if cached_relay_base(server).is_none() {
+        cache_relay_config(http, server).await;
+    }
+}
+
 /// Каталог косметики (модели — для 3D-просмотра в лаунчере). retired=1 — со снятыми с продажи
 /// (пометка retired): купившие видят их у себя, в витрине их нет
 pub async fn catalog(http: &HttpClient, server: &str) -> Result<Value> {
-    get_json(http, &format!("{server}/api/cosmetics/catalog?retired=1")).await
+    refresh_relay_config_if_needed(http, server).await;
+    let cache = cosmetic_cache_root(server)?.join("catalog.json");
+    match get_cosmetic_json(http, server, "/api/cosmetics/catalog?retired=1").await {
+        Ok(value) => {
+            cache_json(&cache, &value);
+            if server.trim_end_matches('/') == DEFAULT_COSMETICS_SERVER && cached_relay_base(server).is_none() {
+                cache_relay_config(http, server).await;
+            }
+            Ok(value)
+        }
+        Err(e) => {
+            if let Some(value) = cached_json(&cache) {
+                log::warn!("Сервер косметики недоступен, использую сохранённый каталог: {e:#}");
+                Ok(value)
+            } else {
+                Err(e)
+            }
+        }
+    }
 }
 
 /// Праздничное оформление: {holiday: {id, name, until, countdownTo, sale, gift} | null}
@@ -240,7 +447,19 @@ pub async fn mesh(http: &HttpClient, server: &str, path: &str) -> Result<Value> 
     if !valid_mesh_path(path) {
         bail!("Неверный путь к модели");
     }
-    let mesh = get_json(http, &format!("{server}/{path}")).await?;
+    refresh_relay_config_if_needed(http, server).await;
+    let mesh_cache = cosmetic_asset_cache_path(server, path)?;
+    let mesh = if let Some(mesh) = cached_json(&mesh_cache) {
+        mesh
+    } else {
+        let mesh = get_cosmetic_json(http, server, &format!("/{path}")).await?;
+        if let Ok(bytes) = serde_json::to_vec(&mesh) {
+            if let Err(e) = write_cache(&mesh_cache, &bytes) {
+                log::warn!("Не удалось сохранить mesh-кэш {}: {e}", mesh_cache.display());
+            }
+        }
+        mesh
+    };
     let dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or_default();
     let mut textures = Vec::new();
     for name in mesh["textures"].as_array().into_iter().flatten() {
@@ -248,11 +467,25 @@ pub async fn mesh(http: &HttpClient, server: &str, path: &str) -> Result<Value> 
         if !valid_texture_name(name) {
             bail!("Неверное имя текстуры в модели");
         }
-        let bytes = get_bytes(http, &format!("{server}/{dir}/{name}")).await?;
+        let texture_relative = format!("{dir}/{name}");
+        let texture_cache = cosmetic_asset_cache_path(server, &texture_relative)?;
+        let bytes = match std::fs::read(&texture_cache) {
+            Ok(bytes) if bytes.len() <= MAX_TEXTURE && bytes.starts_with(b"\x89PNG") => bytes::Bytes::from(bytes),
+            _ => {
+                let bytes = get_cosmetic_bytes(http, server, &format!("/{texture_relative}")).await?;
+                if bytes.len() > MAX_TEXTURE || !bytes.starts_with(b"\x89PNG") {
+                    bail!("Текстура модели повреждена");
+                }
+                if let Err(e) = write_cache(&texture_cache, &bytes) {
+                    log::warn!("Не удалось сохранить кэш текстуры {}: {e}", texture_cache.display());
+                }
+                bytes
+            }
+        };
         if bytes.len() > MAX_TEXTURE || !bytes.starts_with(b"\x89PNG") {
             bail!("Текстура модели повреждена");
         }
-        textures.push(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)));
+        textures.push(texture_cache.to_string_lossy().to_string());
     }
     Ok(json!({ "mesh": mesh, "textures": textures }))
 }
@@ -270,7 +503,23 @@ fn state(v: &Value) -> CosmeticsState {
 
 /// Что надето у игрока и что куплено
 pub async fn selection(http: &HttpClient, server: &str, nick: &str) -> Result<CosmeticsState> {
-    let v = get_json(http, &format!("{server}/api/cosmetics/{}", urlencoding::encode(nick))).await?;
+    refresh_relay_config_if_needed(http, server).await;
+    let cache = cosmetic_cache_root(server)?.join("players").join(format!("{}.json", hex::encode(Sha256::digest(nick.to_ascii_lowercase().as_bytes()))));
+    let path = format!("/api/cosmetics/{}", urlencoding::encode(nick));
+    let v = match get_cosmetic_json(http, server, &path).await {
+        Ok(value) => {
+            cache_json(&cache, &value);
+            value
+        }
+        Err(e) => {
+            if let Some(value) = cached_json(&cache) {
+                log::warn!("Не удалось обновить косметику игрока {nick}, использую кэш: {e:#}");
+                value
+            } else {
+                return Err(e);
+            }
+        }
+    };
     Ok(state(&v))
 }
 
@@ -312,6 +561,10 @@ pub async fn set_selection(
     }
     let url = format!("{server}/api/cosmetics/{}", urlencoding::encode(&account.username));
     let v = authed(http, vault, account, |c| c.put(&url).json(&json!({ "items": chosen }))).await?;
+    let cache = cosmetic_cache_root(server)?
+        .join("players")
+        .join(format!("{}.json", hex::encode(Sha256::digest(account.username.to_ascii_lowercase().as_bytes()))));
+    cache_json(&cache, &v);
     Ok(state(&v))
 }
 

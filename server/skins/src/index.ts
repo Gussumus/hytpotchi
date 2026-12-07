@@ -77,6 +77,8 @@ interface DONamespace {
 
 export interface Env {
   SKINS: KVNamespace
+  /** Статические файлы (mesh JSON и PNG текстуры) из assets/ */
+  ASSETS?: { fetch(request: Request): Promise<Response> }
   /** Аккаунты и друзья. Может отсутствовать на старом развёртывании */
   FRIENDS?: DONamespace
   /** Туннели для совместной игры */
@@ -317,8 +319,11 @@ export default worker
 
 /** Обратная связь с сайтом на VPS (sitelink.ts): запросы сайта обрабатывает этот же сервер */
 export class SiteLink extends SiteLinkCore {
-  protected handle(request: Request): Promise<Response> {
-    return worker.fetch(request, this.env as Env)
+  protected async handle(request: Request): Promise<Response> {
+    const response = await worker.fetch(request, this.env as Env)
+    if (response.status !== 404 || !new URL(request.url).pathname.startsWith('/cosmetics/')) return response
+    const assets = (this.env as Env).ASSETS
+    return assets ? assets.fetch(request) : response
   }
 }
 

@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import type { HolidayInfo } from './holiday'
 import { listen } from '@tauri-apps/api/event'
 import type {
@@ -246,7 +246,10 @@ export const api = {
   hytpotchiCapeUpload: (accountId: string) => call<SkinProfile | null>('hytpotchi_cape_upload', { accountId }),
   hytpotchiCapeRemove: (accountId: string) => call<SkinProfile>('hytpotchi_cape_remove', { accountId }),
   cosmeticsCatalog: () => call<{ version: number; shop?: boolean; items: CosmeticDef[]; sales?: ActiveSale[] }>('cosmetics_catalog'),
-  cosmeticsMesh: (path: string) => call<{ mesh: CosmeticMesh; textures: string[] }>('cosmetics_mesh', { path }),
+  cosmeticsMesh: async (path: string) => {
+    const data = await call<{ mesh: CosmeticMesh; textures: string[] }>('cosmetics_mesh', { path })
+    return { ...data, textures: data.textures.map((file) => (isTauri ? convertFileSrc(file) : file)) }
+  },
   cosmeticsGet: (accountId: string) => call<CosmeticsState>('cosmetics_get', { accountId }),
   cosmeticsSet: (accountId: string, items: string[]) => call<CosmeticsState>('cosmetics_set', { accountId, items }),
   /** Купить предмет: открывает оплату LAVA в браузере */

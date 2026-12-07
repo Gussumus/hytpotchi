@@ -51,6 +51,8 @@ const jsonError = (status: number, message: string) =>
 const server = Bun.serve<WsData>({
   port: Number(env.PORT ?? 8443),
   tls,
+  // HTTP-запрос через SiteLink может ждать до 65 секунд, пока Worker свяжется с VPS.
+  idleTimeout: 120,
   async fetch(req: Request, srv: { upgrade(req: Request, opts: { data: WsData }): boolean }) {
     const url = new URL(req.url)
     if (url.pathname === '/') {
@@ -99,6 +101,26 @@ const server = Bun.serve<WsData>({
       const [status, body] = await mojang.byName(await req.json().catch(() => null), srvIp(srv, req))
       return Response.json(body, { status })
     }
+    // Открытые файлы косметики для лаунчера: запрос идёт по SiteLink к Worker.
+    // LinkHub проверяет путь и разрешает только каталог, публичный выбор и файлы моделей.
+    if (url.pathname === '/cosmetics/file') {
+      if (req.method !== 'GET') return jsonError(405, 'Только GET')
+      try {
+        const result = await link.fetchCosmetic(url.searchParams.get('path') ?? '')
+        const headers = new Headers()
+        for (const name of ['content-type', 'cache-control']) if (result.headers[name]) headers.set(name, result.headers[name])
+        headers.set('x-hyt-link', '1')
+        return new Response(result.body ? fromBase64(result.body) : null, { status: result.status, headers })
+      } catch (e) {
+        if (e instanceof LinkError) {
+          const res = jsonError(e.status, e.message)
+          res.headers.set('x-hyt-link-error', '1')
+          return res
+        }
+        console.error('Файл косметики по SiteLink', e)
+        return jsonError(500, 'Ошибка релея')
+      }
+    }
     if (req.headers.get('upgrade')?.toLowerCase() !== 'websocket') return jsonError(426, 'Нужен WebSocket')
     try {
       const auth = req.headers.get('authorization') ?? ''
@@ -115,7 +137,7 @@ const server = Bun.serve<WsData>({
   websocket: {
     // Игровой трафик — без сжатия и с запасом на рывки (загрузка чанков)
     perMessageDeflate: false,
-    maxPayloadLength: 4 * 1024 * 1024,
+    maxPayloadLength: 8 * 1024 * 1024,
     idleTimeout: 120,
     open(ws: Ws) {
       const d = ws.data

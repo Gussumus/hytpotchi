@@ -58,6 +58,7 @@ new_sqlite_classes = ["SiteLink"]
 # Отдаются как статика, мимо кода Worker'а.
 [assets]
 directory = "./assets"
+binding = "ASSETS"
 
 # Журналы воркера на dash.cloudflare.com (Workers → hytpotchi-skins → Logs) — включены владельцем;
 # без этой строки wrangler deploy их выключает

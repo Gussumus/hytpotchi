@@ -125,7 +125,7 @@ function loop(now: number) {
   draw(now)
 }
 
-function addThumb(canvas: HTMLCanvasElement, item: CosmeticDef): Thumb | null {
+function addThumb(canvas: HTMLCanvasElement, item: CosmeticDef, onAssetError: () => void): Thumb | null {
   const ctx = canvas.getContext('2d')
   if (!ctx || !sharedRenderer()) return null
   const scene = new Scene()
@@ -146,7 +146,17 @@ function addThumb(canvas: HTMLCanvasElement, item: CosmeticDef): Thumb | null {
   spin.add(player)
   scene.add(spin)
   const camera = new PerspectiveCamera(FOV, 1, 0.1, 1000)
-  const t: Thumb = { canvas, ctx, scene, camera, spin, player, visible: false, framedParts: -1, detach: attachToSkin(player.skin, [item]) }
+  const t: Thumb = {
+    canvas,
+    ctx,
+    scene,
+    camera,
+    spin,
+    player,
+    visible: false,
+    framedParts: -1,
+    detach: attachToSkin(player.skin, [item], undefined, onAssetError),
+  }
   thumbs.add(t)
   if (!raf) raf = requestAnimationFrame(loop)
   return t
@@ -165,11 +175,13 @@ function removeThumb(t: Thumb) {
 export function CosmeticThumb({ item, colors }: { item: CosmeticDef; colors: string[] }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const [live, setLive] = useState(true)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     const canvas = ref.current
     if (!canvas) return
-    const t = addThumb(canvas, item)
+    setFailed(false)
+    const t = addThumb(canvas, item, () => setFailed(true))
     if (!t) {
       setLive(false)
       return
@@ -185,7 +197,13 @@ export function CosmeticThumb({ item, colors }: { item: CosmeticDef; colors: str
 
   return (
     <span className="shop-thumb" aria-hidden style={{ ['--thumb-tint' as string]: colors[0] }}>
-      {live ? (
+      {failed ? (
+        <span className="shop-swatch">
+          {(colors.length ? colors : ['#788397', '#4b5565']).map((col) => (
+            <i key={col} style={{ background: col }} />
+          ))}
+        </span>
+      ) : live ? (
         <canvas ref={ref} />
       ) : (
         <span className="shop-swatch">

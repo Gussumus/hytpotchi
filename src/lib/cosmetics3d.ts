@@ -82,15 +82,25 @@ export type MeshLoader = (path: string) => Promise<{ mesh: CosmeticMesh; texture
  * Надеть предметы на модель в просмотрщике. Возвращает функцию, которая всё снимает.
  * load — откуда брать 3D-модели (по умолчанию с сервера; админка подставляет только что собранную).
  */
-export function attachCosmetics(viewer: SkinViewer, items: CosmeticDef[], load: MeshLoader = loadMesh): () => void {
-  return attachToSkin(viewer.playerObject.skin, items, load)
+export function attachCosmetics(
+  viewer: SkinViewer,
+  items: CosmeticDef[],
+  load: MeshLoader = loadMesh,
+  onAssetError?: (error: unknown) => void,
+): () => void {
+  return attachToSkin(viewer.playerObject.skin, items, load, onAssetError)
 }
 
 /**
  * То же, но на любую модель skinview3d (миниатюры в каталоге надевают предмет на невидимую модель).
  * Точки опоры деталей помечены userData.cosmetic — по ним миниатюра находит, где предмет.
  */
-export function attachToSkin(skin: SkinObject, items: CosmeticDef[], load: MeshLoader = loadMesh): () => void {
+export function attachToSkin(
+  skin: SkinObject,
+  items: CosmeticDef[],
+  load: MeshLoader = loadMesh,
+  onAssetError?: (error: unknown) => void,
+): () => void {
   const bones: Record<CosmeticPart['bone'], { node: Object3D; dy: number }> = {
     head: { node: skin.head, dy: 0 },
     body: { node: skin.body, dy: 6 },
@@ -142,12 +152,28 @@ export function attachToSkin(skin: SkinObject, items: CosmeticDef[], load: MeshL
     return groups
   }
 
+  /** Видимая заглушка на модели, когда предмет состоит только из mesh и файл не загрузился. */
+  function addMeshPlaceholder(item: CosmeticDef) {
+    const part = item.meshes?.[0]
+    if (!part) return
+    const pivot = placePivot(part)
+    if (!pivot) return
+    const geometry = new BoxGeometry(4, 4, 4)
+    const material = new MeshStandardMaterial({ color: '#788397', roughness: 0.9, metalness: 0 })
+    owned.push(geometry, material)
+    pivot.add(new Mesh(geometry, material))
+  }
+
   function addMesh(part: CosmeticMeshPart, data: { mesh: CosmeticMesh; textures: string[] }) {
     const pivot = placePivot(part)
     if (!pivot) return
     const loader = new TextureLoader()
     const textures: Texture[] = data.textures.map((url) => {
-      const t = loader.load(url)
+      const t = loader.load(url, undefined, undefined, (e) => {
+        if (disposed) return
+        console.warn('Текстура косметики не загрузилась', e)
+        onAssetError?.(e)
+      })
       t.flipY = false
       t.colorSpace = SRGBColorSpace
       t.wrapS = t.wrapT = RepeatWrapping
@@ -204,7 +230,11 @@ export function attachToSkin(skin: SkinObject, items: CosmeticDef[], load: MeshL
       })
       .catch((e) => {
         console.warn(`Модель ${item.id} не загрузилась — показываю кубы`, e)
-        if (!disposed) addCubes(item)
+        if (!disposed) {
+          onAssetError?.(e)
+          addCubes(item)
+          if (item.parts.length === 0) addMeshPlaceholder(item)
+        }
       })
   }
 

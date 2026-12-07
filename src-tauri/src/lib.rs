@@ -273,6 +273,13 @@ pub fn run() {
                 log::warn!("Не удалось открыть доступ к папке фонов: {e}");
             }
 
+            // Локальные текстуры косметики показываются через asset://, чтобы WebView не ходил в сеть.
+            let cosmetics_cache = root.join("cache").join("cosmetics");
+            std::fs::create_dir_all(&cosmetics_cache)?;
+            if let Err(e) = app.asset_protocol_scope().allow_directory(&cosmetics_cache, true) {
+                log::warn!("Не удалось открыть доступ к кэшу косметики: {e}");
+            }
+
             build_tray(app)?;
             log::info!("Hytpotchi запущен, данные: {}", root.display());
             Ok(())

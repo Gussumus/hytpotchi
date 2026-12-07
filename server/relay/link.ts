@@ -13,6 +13,8 @@
  * Сообщения (JSON-текст):
  *   релей → сервер  {t:'req', id, method, path, headers, body, ip}   body — base64 или null
  *   сервер → релей  {t:'res', id, status, headers, body}
+ *   релей → сервер  {t:'pull', id, path} — запрос публичной косметики к Worker
+ *   сервер → релей  {t:'pull-res', id, status, headers, body}
  *   сервер → релей  {t:'ping'}  ←  {t:'pong'}
  */
 
@@ -42,8 +44,31 @@ export const ACTIVE_MS = 10 * 60_000
 export const WAIT_LINK_MS = 20_000
 /** Сколько ждать ответа сервера по связи */
 export const ANSWER_MS = 22_000
+/** SiteLink просыпается ежеминутным кроном после запроса на VPS */
+export const COSMETIC_WAIT_LINK_MS = 65_000
+export const COSMETIC_ANSWER_MS = 35_000
 
 const PATH_RE = /^\/[\x21-\x7e]{0,1000}$/
+
+/** Только открытые данные косметики разрешено проксировать игрокам через VPS */
+export function cosmeticPathAllowed(path: string): boolean {
+  if (!PATH_RE.test(path)) return false
+  let url: URL
+  try {
+    url = new URL(path, 'https://cosmetics.invalid')
+  } catch {
+    return false
+  }
+  if (url.origin !== 'https://cosmetics.invalid' || url.hash) return false
+  if (url.pathname === '/api/cosmetics/catalog') {
+    const keys = [...url.searchParams.keys()]
+    return keys.length === 1 && keys[0] === 'retired' && url.searchParams.get('retired') === '1'
+  }
+  if (/^\/api\/cosmetics\/[A-Za-z0-9_]{3,16}$/.test(url.pathname)) return url.search === ''
+  if (/^\/cosmetics\/[a-z_]{1,32}\/[a-z0-9_-]{1,64}\.json$/.test(url.pathname)) return url.search === ''
+  if (/^\/cosmetics\/[a-z_]{1,32}\/tex\d{1,3}\.png$/.test(url.pathname)) return url.search === ''
+  return false
+}
 
 export class LinkError extends Error {
   readonly status: number
@@ -115,7 +140,7 @@ export class LinkHub {
       ws.send(JSON.stringify({ t: 'pong' }))
       return
     }
-    if (msg.t !== 'res' || typeof msg.id !== 'number') return
+    if ((msg.t !== 'res' && msg.t !== 'pull-res') || typeof msg.id !== 'number') return
     const p = this.pending.get(msg.id)
     if (!p) return
     this.pending.delete(msg.id)
@@ -157,6 +182,30 @@ export class LinkHub {
       this.pending.set(id, { resolve, reject, timer })
       try {
         ws.send(JSON.stringify({ t: 'req', id, ...req }))
+      } catch {
+        this.pending.delete(id)
+        clearTimeout(timer)
+        this.closed(ws)
+        reject(new LinkError(502, 'Связь с сервером Hytpotchi оборвалась'))
+      }
+    })
+  }
+
+  /** Запрос лаунчера → Worker по уже открытому SiteLink, только публичные GET-данные косметики */
+  async fetchCosmetic(path: string, waitMs = COSMETIC_WAIT_LINK_MS, answerMs = COSMETIC_ANSWER_MS): Promise<FwdResponse> {
+    if (!cosmeticPathAllowed(path)) throw new LinkError(400, 'Нет такого файла косметики')
+    this.lastActivity = this.now()
+    if (!(await this.waitLink(waitMs))) throw new LinkError(503, 'Сервер Hytpotchi подключается — попробуйте ещё раз')
+    const ws = this.links[this.links.length - 1]
+    const id = this.nextId++
+    return new Promise<FwdResponse>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new LinkError(504, 'Файл косметики не получен'))
+      }, answerMs)
+      this.pending.set(id, { resolve, reject, timer })
+      try {
+        ws.send(JSON.stringify({ t: 'pull', id, path }))
       } catch {
         this.pending.delete(id)
         clearTimeout(timer)
