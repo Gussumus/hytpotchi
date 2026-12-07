@@ -29,6 +29,33 @@ export async function autoShare(env: AutoEnv, kind: AutoKind, key: string | null
   return (await hubAdmin<{ post: Post }>(env, 'smm/published', { id: job.post.id, results, by: 'авто' })).post
 }
 
+/** Длиннее не постим: у Discord предел 2000 символов на сообщение */
+const NOTES_MAX = 1500
+
+/**
+ * «Что нового» из latest.json: релиз кладёт туда текст из src/lib/whatsnew.ts
+ * («## Что нового», **заголовок**, «- пункт»), а после «---» — как установить. Берём только изменения.
+ */
+export function releaseNotes(notes: unknown): string {
+  if (typeof notes !== 'string') return ''
+  const part = notes.split(/\r?\n---\r?\n?/)[0]
+  if (!/^##\s*Что нового/m.test(part)) return ''
+  const lines: string[] = []
+  for (const raw of part.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    const bold = /^\*\*(.+)\*\*$/.exec(line)
+    if (bold) lines.push(bold[1])
+    else if (line.startsWith('- ')) lines.push(`• ${line.slice(2)}`)
+  }
+  let text = ''
+  for (const line of lines) {
+    if (text.length + line.length + 1 > NOTES_MAX) break
+    text += (text ? '\n' : '') + line
+  }
+  return text
+}
+
 /** Крон: начавшиеся акции и новая версия лаунчера */
 export async function autoCron(env: AutoEnv, f: Fetch = fetch, now = Date.now()) {
   if (!env.FRIENDS) return
@@ -42,16 +69,23 @@ export async function autoCron(env: AutoEnv, f: Fetch = fetch, now = Date.now())
   }
   if (auto.release) {
     let version = ''
+    let notes = ''
     try {
       const res = await f(`${RELEASES}/latest/download/latest.json`, { headers: { 'user-agent': 'hytpotchi-skins' } })
-      if (res.ok) version = String(((await res.json()) as { version?: unknown }).version ?? '').replace(/^v/, '')
+      if (res.ok) {
+        const latest = (await res.json()) as { version?: unknown; notes?: unknown }
+        version = String(latest.version ?? '').replace(/^v/, '')
+        notes = releaseNotes(latest.notes)
+      }
     } catch {
       return
     }
     if (!version) return
     const { fresh } = await hubAdmin<{ fresh: boolean }>(env, 'smm/release', { version })
     if (fresh) {
-      const text = `🆕 Вышла Hytpotchi ${version}! Установленный лаунчер обновится сам при запуске, а что нового — покажет сразу после обновления.`
+      const text = notes
+        ? `🆕 Вышла Hytpotchi ${version}!\n\n${notes}\n\nУстановленный лаунчер обновится сам при запуске.`
+        : `🆕 Вышла Hytpotchi ${version}! Установленный лаунчер обновится сам при запуске, а что нового — покажет сразу после обновления.`
       await autoShare(env, 'release', `release:${version}`, text, auto.link || `${RELEASES}/tag/v${version}`, f)
     }
   }

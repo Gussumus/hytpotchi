@@ -329,7 +329,12 @@ assert.equal((await admin('ratings', {}, smm)).status, 403, 'итоги — то
 
 // ---------- Автопосты (ROADMAP 15) ----------
 {
-  const { autoCron } = await import(new URL('../src/smm-auto.ts', import.meta.url).href)
+  const { autoCron, releaseNotes } = await import(new URL('../src/smm-auto.ts', import.meta.url).href)
+  // «Что нового» из latest.json: только изменения, без инструкции по установке
+  const body = '## Что нового\n**Косметика крутится**\n- 🎩 Предметы в каталоге видно сразу\n- 🐞 Исправления\n---\nСкачайте установщик ниже.'
+  assert.equal(releaseNotes(body), 'Косметика крутится\n• 🎩 Предметы в каталоге видно сразу\n• 🐞 Исправления')
+  assert.equal(releaseNotes('Скачайте установщик ниже.'), '', 'старый релиз без «Что нового»')
+  assert.equal(releaseNotes(undefined), '')
   const posts = async () => (await admin('smm/posts', {}, boss)).body.posts
   // Объявление уходит в каналы сразу
   let n = outbox.length
@@ -356,7 +361,7 @@ assert.equal((await admin('ratings', {}, smm)).status, 403, 'итоги — то
   let latest = '2.8.0'
   const sent = []
   const fake = async (url, init = {}) => {
-    if (url.includes('latest.json')) return Response.json({ version: latest })
+    if (url.includes('latest.json')) return Response.json({ version: latest, notes: latest === '2.9.0' ? body : 'Скачайте установщик ниже.' })
     sent.push(String(init.body ?? ''))
     if (url.includes('api.telegram.org')) return Response.json({ ok: true, result: { message_id: 1 } })
     return Response.json({ id: '1' })
@@ -371,6 +376,7 @@ assert.equal((await admin('ratings', {}, smm)).status, 403, 'итоги — то
   latest = '2.9.0'
   await autoCron(env, fake, newYear + 600_000)
   assert.ok(sent.some((b) => b.includes('Вышла Hytpotchi 2.9.0') && b.includes('hytpotchi.test')))
+  assert.ok(sent.some((b) => b.includes('Предметы в каталоге видно сразу') && !b.includes('Скачайте')), 'в посте — что нового')
   const after = sent.length
   await autoCron(env, fake, newYear + 900_000)
   assert.equal(sent.length, after)

@@ -87,6 +87,18 @@ jobs:
           EOF
           cat src-tauri/tauri.release.json
 
+      # Текст «Что нового» из src/lib/whatsnew.ts — в описание релиза и в latest.json (notes):
+      # оттуда его берёт автопост о новой версии в Telegram, Discord и VK
+      - name: Что нового
+        id: notes
+        shell: bash
+        run: |
+          {
+            echo 'body<<NOTES_EOF'
+            node --experimental-strip-types .github/scripts/release-notes.mjs "${GITHUB_REF_NAME}"
+            echo 'NOTES_EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Тесты
         working-directory: src-tauri
         run: cargo test --locked
@@ -98,6 +110,8 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: Hytpotchi ${{ github.ref_name }}
           releaseBody: |
+            ${{ steps.notes.outputs.body }}
+            ---
             Скачайте **Hytpotchi_..._x64-setup.exe** ниже и запустите.
             Если Windows покажет «Система Windows защитила ваш компьютер» — «Подробнее» → «Выполнить в любом случае».
             Уже установленный лаунчер обновится сам.
