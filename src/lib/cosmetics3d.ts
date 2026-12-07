@@ -26,7 +26,7 @@ import {
   type Object3D,
   type Texture,
 } from 'three'
-import type { SkinViewer } from 'skinview3d'
+import type { SkinObject, SkinViewer } from 'skinview3d'
 import { api } from './ipc'
 import type { CosmeticDef, CosmeticMesh, CosmeticMeshPart, CosmeticPart } from './types'
 
@@ -83,7 +83,14 @@ export type MeshLoader = (path: string) => Promise<{ mesh: CosmeticMesh; texture
  * load — откуда брать 3D-модели (по умолчанию с сервера; админка подставляет только что собранную).
  */
 export function attachCosmetics(viewer: SkinViewer, items: CosmeticDef[], load: MeshLoader = loadMesh): () => void {
-  const skin = viewer.playerObject.skin
+  return attachToSkin(viewer.playerObject.skin, items, load)
+}
+
+/**
+ * То же, но на любую модель skinview3d (миниатюры в каталоге надевают предмет на невидимую модель).
+ * Точки опоры деталей помечены userData.cosmetic — по ним миниатюра находит, где предмет.
+ */
+export function attachToSkin(skin: SkinObject, items: CosmeticDef[], load: MeshLoader = loadMesh): () => void {
   const bones: Record<CosmeticPart['bone'], { node: Object3D; dy: number }> = {
     head: { node: skin.head, dy: 0 },
     body: { node: skin.body, dy: 6 },
@@ -103,6 +110,7 @@ export function attachCosmetics(viewer: SkinViewer, items: CosmeticDef[], load: 
     const [px, py, pz] = part.pivot ?? [0, 0, 0]
     const [rx, ry, rz] = part.rot ?? [0, 0, 0]
     const pivot = new Group()
+    pivot.userData.cosmetic = true
     pivot.position.set(px, -py + bone.dy, -pz)
     pivot.rotation.copy(new Euler(rx, -ry, -rz, 'ZYX'))
     bone.node.add(pivot)

@@ -6,6 +6,7 @@ import { SkinViewer3D } from '../components/SkinViewer3D'
 import { Modal } from '../components/Modal'
 import { IconCheck, IconCrown, IconExternal, IconGift, IconReceipt, IconRefresh } from '../components/Icons'
 import { PageHead } from '../components/PageHead'
+import { CosmeticThumb } from '../components/CosmeticThumb'
 
 /** Фильтры витрины: по месту на персонаже и «моё» */
 const FILTERS = [
@@ -479,12 +480,7 @@ export function Cosmetics() {
                   onClick={() => setSelected(selected === c.id ? null : c.id)}
                   onDoubleClick={() => has(c) && wear(c.id, !on)}
                 >
-                  <span className="shop-swatch" aria-hidden>
-                    {c.meshes?.length ? <span className="shop-3d">3D</span> : null}
-                    {swatch(c).map((col) => (
-                      <i key={col} style={{ background: col }} />
-                    ))}
-                  </span>
+                  <CosmeticThumb item={c} colors={swatch(c)} />
                   <span className="shop-card-name">{c.name}</span>
                   <span className={`shop-card-price ${has(c) ? 'owned' : ''}`}>
                     <Price c={c} owned={owned.includes(c.id)} />
