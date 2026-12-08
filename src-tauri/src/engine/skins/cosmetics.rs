@@ -746,7 +746,8 @@ pub async fn buy(
     item: &str,
     to: Option<&str>,
 ) -> Result<Value> {
-    if item.is_empty() || item.len() > 32 || !item.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+    // Цифры — для тем: их id вида theme_a1b2c3d4e5
+    if item.is_empty() || item.len() > 32 || !item.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
         bail!("Такого предмета нет");
     }
     let mut body = json!({ "nick": account.username, "item": item });
@@ -830,7 +831,8 @@ pub async fn admin_call(
     action: &str,
     body: Value,
 ) -> Result<Value> {
-    if action.is_empty() || action.len() > 32 || !action.bytes().all(|b| b.is_ascii_lowercase() || b == b'/') {
+    // «-» — для player/link-microsoft
+    if action.is_empty() || action.len() > 32 || !action.bytes().all(|b| b.is_ascii_lowercase() || b == b'/' || b == b'-') {
         bail!("Неизвестное действие админки");
     }
     authed(http, vault, account, |c| c.post(format!("{server}/api/admin/{action}")).json(&body)).await

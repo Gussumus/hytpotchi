@@ -19,7 +19,7 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         {
-          "url": "https://www.microsoft.com/*"
+          "url": "https://*"
         }
       ]
     },

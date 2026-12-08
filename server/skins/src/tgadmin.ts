@@ -132,7 +132,10 @@ export async function linkCode(env: AdminEnv, nick: string): Promise<string> {
 /** Отвязать Telegram от ника */
 export async function unlink(env: AdminEnv, nick: string): Promise<void> {
   const link = await linkOf(env, nick)
-  if (link) await tgDel(env, `tg:${link.id}`)
+  if (link) {
+    await tgDel(env, `tg:${link.id}`)
+    await adminMenu(env, link.id, null)
+  }
   await tgDel(env, `tgnick:${nick.toLowerCase()}`)
 }
 
@@ -178,6 +181,18 @@ export async function botName(env: AdminEnv): Promise<string> {
 /** Кнопка «Открыть админку» под сообщением бота */
 export const appButton = (origin: string) => ({ inline_keyboard: [[{ text: '🛠 Открыть админку', web_app: { url: `${origin}/tg/app` } }]] })
 
+/** Кнопка меню в чате одного человека: «Админка» (origin) или обычное меню команд (null). Ошибки не мешают */
+export async function adminMenu(env: AdminEnv, chatId: number, origin: string | null): Promise<void> {
+  try {
+    await bot(env, 'setChatMenuButton', {
+      chat_id: chatId,
+      menu_button: origin ? { type: 'web_app', text: 'Админка', web_app: { url: `${origin}/tg/app` } } : { type: 'commands' },
+    })
+  } catch (e) {
+    console.error('Telegram: кнопка меню', e)
+  }
+}
+
 /** Включить: вебхук на этот сервер и кнопка меню бота «Админка» (владелец, «Сервер») */
 export async function setup(env: AdminEnv, origin: string): Promise<{ bot: string }> {
   if (!env.TELEGRAM_TOKEN) throw new AdminError('Telegram не подключён: нет секрета TELEGRAM_TOKEN', 400)
@@ -187,7 +202,24 @@ export async function setup(env: AdminEnv, origin: string): Promise<{ bot: strin
     allowed_updates: ['message'],
     drop_pending_updates: true,
   })
-  await bot(env, 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'Админка', web_app: { url: `${origin}/tg/app` } } })
+  // Для всех — обычное меню команд; кнопка «Админка» — только в чатах тех, кто привязал Telegram кодом
+  await bot(env, 'setChatMenuButton', { menu_button: { type: 'commands' } })
+  if (env.FRIENDS) {
+    const roles = await hubAdmin<Roles>(env, 'roles')
+    const nicks = new Set<string>(owners(env))
+    for (const [k, v] of Object.entries(roles)) if (k !== 'meta' && Array.isArray(v)) for (const n of v) nicks.add(String(n).toLowerCase())
+    for (const nick of nicks) {
+      const link = await linkOf(env, nick)
+      if (link) await adminMenu(env, link.id, origin)
+    }
+  }
+  // Меню «/» в Telegram обновляется только этим вызовом (ROADMAP: «бот не обновился»)
+  await bot(env, 'setMyCommands', {
+    commands: [
+      { command: 'server', description: 'Добавить свой сервер Minecraft в лаунчер' },
+      { command: 'cancel', description: 'Отменить заявку' },
+    ],
+  })
   return { bot: await botName(env) }
 }
 
@@ -218,12 +250,13 @@ export async function handleHook(env: AdminEnv, request: Request): Promise<Respo
     const start = /^\/start(?:\s+(\S+))?$/.exec(text)
     if (start?.[1]) {
       const nick = await consumeCode(env, start[1], user)
+      if (nick) await adminMenu(env, msg.chat.id, origin)
       await telegram(
         env,
         msg.chat.id,
         nick
           ? `✅ Telegram привязан к аккаунту ${nick}. Админка — кнопка «Админка» внизу слева или ниже. Сюда же будут приходить новые обращения.`
-          : '⚠️ Код не подошёл или устарел (он действует 10 минут). Получите новый в лаунчере: «Админ» → «Telegram».',
+          : '⚠️ Код не подошёл или устарел. Добавить свой сервер Minecraft в лаунчер — /server',
         nick ? appButton(origin) : undefined,
       )
       return ok()
@@ -234,7 +267,7 @@ export async function handleHook(env: AdminEnv, request: Request): Promise<Respo
       msg.chat.id,
       nick
         ? `Это служебный бот Hytpotchi. Вы вошли как ${nick}.\n\nДобавить свой сервер Minecraft в лаунчер — /server`
-        : 'Это бот Hytpotchi. Добавить свой сервер Minecraft в лаунчер — /server\n\nДля команды: привяжите Telegram в лаунчере: «Админ» → «Telegram».',
+        : 'Это бот Hytpotchi. Добавить свой сервер Minecraft в лаунчер — /server',
       nick ? appButton(origin) : undefined,
     )
   } catch (e) {

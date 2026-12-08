@@ -1077,16 +1077,17 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         const item = CATALOG.find((c) => c.id === body.item && !c.draft)
         if (!item) return json({ error: 'Нет такого предмета' }, 400)
         const nicks = (Array.isArray(body.nicks) ? body.nicks : []).map(String).filter((n: string) => NAME_RE.test(n)).slice(0, 100)
-        let granted = 0
+        const got: string[] = []
         for (const nick of nicks) {
           const have = await owned(env, nick)
           if (have.includes(item.id)) continue
           await setOwned(env, nick, [...have, item.id])
-          granted++
+          got.push(nick)
         }
+        // Уведомляем только тех, кому предмет правда выдан (у остальных он уже был)
         const text = String(body.text ?? '').trim().slice(0, 200) || `🎁 Подарок от Hytpotchi: «${item.name}» — уже в «Косметике»`
-        const { sent } = await hubAdmin<{ sent: number }>(env, 'notify/many', { nicks, kind: 'gift', text })
-        return json({ granted, notified: sent, count: nicks.length })
+        const { sent } = got.length ? await hubAdmin<{ sent: number }>(env, 'notify/many', { nicks: got, kind: 'gift', text }) : { sent: 0 }
+        return json({ granted: got.length, notified: sent, count: nicks.length })
       }
 
       // ---------- Партнёрские серверы (ROADMAP 16, 34, 38; partners.ts) ----------

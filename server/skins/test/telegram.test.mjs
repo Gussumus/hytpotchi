@@ -110,7 +110,9 @@ assert.equal(r.status, 200, JSON.stringify(r.body))
 const hook = calls.find((c) => c.method === 'setWebhook').body
 assert.equal(hook.url, 'https://skins.test/api/telegram/hook')
 assert.equal(hook.secret_token, await tg.hookSecret(TOKEN))
-assert.equal(calls.find((c) => c.method === 'setChatMenuButton').body.menu_button.web_app.url, 'https://skins.test/tg/app')
+// Для всех — меню команд, без кнопки «Админка»
+assert.deepEqual(calls.find((c) => c.method === 'setChatMenuButton' && !c.body.chat_id).body.menu_button, { type: 'commands' })
+assert.ok(calls.find((c) => c.method === 'setMyCommands'), 'меню команд бота')
 
 // Страница мини-приложения
 r = await call('GET', '/tg/app')
@@ -132,6 +134,13 @@ assert.match(sent.at(-1).text, /привязан к аккаунту Boss/)
 assert.equal(sent.at(-1).reply_markup.inline_keyboard[0][0].web_app.url, 'https://skins.test/tg/app')
 await hookCall(update(`/start ${code}`, { id: 999, first_name: 'Чужой' }), secret)
 assert.match(sent.at(-1).text, /не подошёл/, 'код одноразовый')
+assert.doesNotMatch(sent.at(-1).text, /Админ|админк/i, 'чужому про админку не пишем')
+assert.equal(sent.at(-1).reply_markup, undefined, 'чужому — без кнопки «Админка»')
+const menuOf = (id) => calls.filter((c) => c.method === 'setChatMenuButton' && c.body.chat_id === id).at(-1)?.body.menu_button
+assert.equal(menuOf(111).web_app.url, 'https://skins.test/tg/app', 'привязавшему — кнопка «Админка»')
+assert.equal(menuOf(999), undefined)
+await hookCall(update('привет', { id: 999, first_name: 'Чужой' }), secret)
+assert.doesNotMatch(sent.at(-1).text, /Админ|админк|Для команды/i)
 r = await call('POST', '/api/admin/telegram', { token: boss, body: {} })
 assert.deepEqual(r.body.linked, { id: 111, name: '@boss_tg' })
 // Владелец стал чатом оповещений
@@ -188,6 +197,7 @@ assert.equal((await call('POST', '/api/tg/admin/support', { headers: hs, body: {
 
 // Отвязать
 await call('POST', '/api/admin/telegram/unlink', { token: boss, body: {} })
+assert.deepEqual(menuOf(111), { type: 'commands' }, 'отвязал — кнопка «Админка» пропала')
 assert.equal((await call('POST', '/api/tg/session', { body: { initData: initData(owner) } })).status, 403)
 
 globalThis.fetch = realFetch

@@ -201,6 +201,7 @@ assert.deepEqual(r.body, { granted: 2, notified: 2, count: 2 })
 assert.match((await notices(steve))[0].text, /Подарок от Hytpotchi/)
 r = await admin('gift/run', { item: p4, nicks: ['Alex'] })
 assert.equal(r.body.granted, 0, 'уже есть — не дублируем')
+assert.equal(r.body.notified, 0, 'у кого уже был — без уведомления «подарок»')
 
 globalThis.fetch = realFetch
 console.log('events: все проверки пройдены')
