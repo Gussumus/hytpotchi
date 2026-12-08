@@ -481,5 +481,103 @@ assert.deepEqual((await (await call('GET', '/api/cosmetics/Steve')).json()).owne
   assert.equal((await admin('smm/blogger/set', { nick: 'x', percent: 5 }, acc)).status, 403)
 }
 
+// Бесплатный тариф Cloudflare: списков ключей KV — 1000 в сутки, записей и удалений — по 1000.
+// Крон смотрит список счетов, только когда они есть (флаг flag:pend), и не чаще раза в 10 минут
+{
+  const ops = { list: [], put: [], delete: [] }
+  const counted = {
+    ...SKINS,
+    async list(o) {
+      ops.list.push(o.prefix)
+      return SKINS.list(o)
+    },
+    async put(k, v, o) {
+      ops.put.push(k)
+      return SKINS.put(k, v, o)
+    },
+    async delete(k) {
+      ops.delete.push(k)
+      return SKINS.delete(k)
+    },
+  }
+  const cenv = { ...env, SKINS: counted }
+  const at = (minute) => worker.scheduled({ cron: '* * * * *', scheduledTime: Date.UTC(2026, 11, 9, 12, minute) }, cenv)
+  const pendLists = () => ops.list.filter((p) => p === 'pend:').length
+  for (const k of [...store.keys()]) if (k.startsWith('pend:') || k.startsWith('rfd:') || k.startsWith('flag:')) store.delete(k)
+
+  // Сервер только что обновился: флага нет — один раз смотрим список и опускаем флаг
+  await at(10)
+  assert.equal(pendLists(), 1)
+  assert.equal(store.get('flag:pend'), 'idle')
+  for (const m of [11, 15, 20, 30, 40]) await at(m)
+  assert.equal(pendLists(), 1, 'пустая очередь — без списков')
+
+  // Новый счёт поднимает флаг; второй за 5 минут флаг не переписывает
+  const items = CATALOG.filter((c) => c.price > 0).slice(4, 6)
+  const ids = []
+  ops.put.length = 0
+  for (const it of items) ids.push((await (await worker.fetch(new Request('https://skins.test/api/shop/order', { method: 'POST', body: JSON.stringify({ nick: 'Thief', item: it.id }) }), cenv)).json()).paymentId)
+  assert.equal(ops.put.filter((k) => k === 'flag:pend').length, 1)
+  assert.notEqual(store.get('flag:pend'), 'idle')
+  await at(45)
+  assert.equal(pendLists(), 1, 'не в ту минуту — ждём')
+  await at(50)
+  assert.equal(pendLists(), 2)
+  // Оплатили — очередь пуста, но флаг поднят недавно: список мог ещё не показать новый счёт
+  for (const id of ids) setInv(id, { status: 'success' })
+  await at(0)
+  assert.equal(pendLists(), 3)
+  await at(10)
+  assert.equal(pendLists(), 4)
+  assert.notEqual(store.get('flag:pend'), 'idle')
+  // Давно никто не вставал в очередь — флаг опускается, дальше списков нет
+  store.set('flag:pend', String(Date.now() - 11 * 60_000))
+  await at(20)
+  assert.equal(store.get('flag:pend'), 'idle')
+  await at(30)
+  await at(40)
+  assert.equal(pendLists(), 5)
+  // Возвраты: тот же флаг, список — раз в 30 минут
+  const rfdLists = () => ops.list.filter((p) => p === 'rfd:').length
+  assert.equal(rfdLists(), 1, 'один раз после обновления сервера')
+  assert.equal(store.get('flag:rfd'), 'idle')
+  await at(30)
+  await at(0)
+  assert.equal(rfdLists(), 1, 'пустая очередь возвратов — без списков')
+
+  // Регистрация: удаляем старый скин ника, только если он есть (удалений — 1000 в сутки)
+  ops.delete.length = 0
+  let r = await worker.fetch(new Request('https://skins.test/api/account/register', { method: 'POST', body: JSON.stringify({ nick: 'KvNewbie', password: 'correct horse 42' }) }), cenv)
+  assert.equal(r.status, 200)
+  assert.deepEqual(ops.delete, [])
+  store.set('profile:kvold', '{}')
+  r = await worker.fetch(new Request('https://skins.test/api/account/register', { method: 'POST', body: JSON.stringify({ nick: 'KvOld', password: 'correct horse 42' }) }), cenv)
+  assert.equal(r.status, 200)
+  assert.deepEqual(ops.delete, ['profile:kvold'])
+  const newbie = (await r.json()).token
+
+  // Значки списка друзей: у игроков без покупок ничего не записываем
+  ops.put.length = 0
+  r = await worker.fetch(new Request('https://skins.test/api/badges/of', { method: 'POST', headers: { authorization: `Bearer ${newbie}` }, body: JSON.stringify({ nicks: ['KvNewbie', 'KvOld', 'Steve'] }) }), cenv)
+  assert.equal(r.status, 200)
+  assert.deepEqual(ops.put.filter((k) => k.startsWith('badge:kv')), [])
+
+  // Мод спрашивает, что надето, снова и снова — повтор из памяти, без чтений KV
+  let reads = 0
+  const renv = { ...cenv, SKINS: { ...counted, async get(k, t) { reads++; return SKINS.get(k, t) } } }
+  const mod = (nick, ua = 'HytpotchiCosmetics/4') => worker.fetch(new Request(`https://skins.test/api/cosmetics/${nick}`, { headers: { 'user-agent': ua } }), renv)
+  const first = await (await mod('Thief')).json()
+  const used = reads
+  assert.ok(used > 0)
+  assert.deepEqual(await (await mod('THIEF')).json(), first)
+  assert.equal(reads, used, 'второй раз — из памяти')
+  await mod('Thief', 'Hytpotchi/2.11.1')
+  assert.ok(reads > used, 'лаунчер — всегда свежее')
+  // Игрок сменил косметику — его же ответ из памяти сбрасывается
+  const wear = first.owned.slice(0, 1)
+  assert.equal((await worker.fetch(new Request('https://skins.test/api/cosmetics/Thief', { method: 'PUT', headers: { authorization: `Bearer ${thief}` }, body: JSON.stringify({ items: wear }) }), renv)).status, 200)
+  assert.deepEqual((await (await mod('thief')).json()).items, wear)
+}
+
 globalThis.fetch = realFetch
 console.log('shop: все проверки пройдены')

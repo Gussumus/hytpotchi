@@ -236,6 +236,8 @@ export async function saveAliases(env: AdminEnv, nick: string, aliases: unknown)
   if (!Array.isArray(aliases)) return
   for (const a of aliases) {
     if (typeof a !== 'string' || !NAME_RE.test(a) || a.toLowerCase() === nick.toLowerCase()) continue
+    // Вход через Microsoft бывает часто, а запись в KV на бесплатном тарифе — 1000 в сутки
+    if ((await env.SKINS.get(`alias:${a.toLowerCase()}`)) === nick) continue
     await env.SKINS.put(`alias:${a.toLowerCase()}`, nick)
   }
 }

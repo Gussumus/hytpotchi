@@ -28,7 +28,7 @@
 export { FriendsHub } from './hub.ts'
 import { relayVia } from './hub.ts'
 export { TunnelRelay } from './tunnel.ts'
-import { SiteLinkCore, siteLinkTick } from './sitelink.ts'
+import { SiteLinkCore, publicBase, siteLinkTick } from './sitelink.ts'
 import { handleYggdrasil, rememberUuid, type YggHub } from './yggdrasil.ts'
 import { CATALOG, CATALOG_VERSION, cleanSelection, isDraft } from './cosmetics.ts'
 import {
@@ -53,6 +53,7 @@ import { serveDownload } from './backup.ts'
 import { handleTelegram } from './tgadmin.ts'
 import { achievements } from './achievements.ts'
 import { BadgeError, badgesOf, BADGES, MAX_BATCH, mainBadges, setMain } from './badges.ts'
+import { isModRequest, MemoCache } from './modcache.ts'
 import { beatAllowed, cronCheck, onBeat, telegramDiag } from './monitor.ts'
 import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
@@ -115,9 +116,12 @@ export interface Env {
 
 /**
  * Копия данных — раз в сутки (03:30 по Москве); остальной крон — раз в минуту: связь с сайтом
- * (sitelink.ts), а раз в 5 минут ещё счета, автопосты и проверка VPS
+ * (sitelink.ts), раз в 5 минут — автопосты и проверка VPS, раз в 10 — счета, раз в 30 — возвраты
  */
 const BACKUP_CRON = '30 0 * * *'
+
+/** Что надето у игрока — ответы моду, полминуты в памяти этого экземпляра воркера (modcache.ts) */
+const modCosmetics = new MemoCache<{ items: string[]; owned: string[] }>()
 
 interface Profile {
   username: string
@@ -268,7 +272,7 @@ async function mayEditSkin(request: Request, env: Env, nick: string): Promise<bo
 }
 
 const worker = {
-  /** Крон (wrangler.toml): копия данных раз в сутки; раз в минуту — связь с сайтом; раз в 5 минут — счета и проверка VPS */
+  /** Крон (wrangler.toml): копия данных раз в сутки; раз в минуту — связь с сайтом; раз в 5 минут — проверка VPS, раз в 10 — счета */
   async scheduled(event: { cron: string; scheduledTime?: number }, env: Env): Promise<void> {
     if (event.cron === BACKUP_CRON) {
       const meta = await backupNow(env)
@@ -292,19 +296,25 @@ const worker = {
       }
       return
     }
+    // Счета и возвраты смотрят список ключей KV (на бесплатном тарифе — 1000 в сутки): реже, чем раз в 5 минут
+    const every = (m: number) => event.cron !== '* * * * *' || minute % m === 0
     // Счета, по которым не дошёл вебхук LAVA, — выдать оплаченное (ошибка не мешает проверке VPS)
-    try {
-      const r = await settlePending(env, shopNotify(env))
-      if (r.checked) console.log('Перепроверка счетов', JSON.stringify(r))
-    } catch (e) {
-      console.error('Перепроверка счетов', e)
+    if (every(10)) {
+      try {
+        const r = await settlePending(env, shopNotify(env))
+        if (r.checked) console.log('Перепроверка счетов', JSON.stringify(r))
+      } catch (e) {
+        console.error('Перепроверка счетов', e)
+      }
     }
     // Начатые возвраты: LAVA подтвердила — забрать предмет (ROADMAP 5)
-    try {
-      const r = await settleRefunds(env, shopNotify(env))
-      if (r.checked) console.log('Проверка возвратов', JSON.stringify(r))
-    } catch (e) {
-      console.error('Проверка возвратов', e)
+    if (every(30)) {
+      try {
+        const r = await settleRefunds(env, shopNotify(env))
+        if (r.checked) console.log('Проверка возвратов', JSON.stringify(r))
+      } catch (e) {
+        console.error('Проверка возвратов', e)
+      }
     }
     // Автопосты в каналы SMM: начавшиеся акции, новая версия лаунчера (ROADMAP 15)
     try {
@@ -441,9 +451,9 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (path === '/api/account/register' && res.ok) {
         const body = (await res.clone().json()) as { user?: { nick?: string } }
         const nick = body.user?.nick?.toLowerCase()
+        // Удаление в KV на бесплатном тарифе — 1000 в сутки: удаляем, только если там что-то есть (чтение дешёвое)
         if (nick) {
-          await env.SKINS.delete(`profile:${nick}`)
-          await env.SKINS.delete(`claim:${nick}`)
+          for (const key of [`profile:${nick}`, `claim:${nick}`]) if ((await env.SKINS.get(key)) !== null) await env.SKINS.delete(key)
         }
       }
       return res
@@ -603,8 +613,8 @@ async function route(request: Request, env: Env): Promise<Response> {
         {
           nick: p?.username ?? real,
           registered,
-          skin: p ? { url: `${url.origin}/textures/${p.hash}`, slim: p.model === 'slim' } : null,
-          cape: cape ? `${url.origin}/textures/${cape}` : null,
+          skin: p ? { url: `${publicBase(request, env)}/textures/${p.hash}`, slim: p.model === 'slim' } : null,
+          cape: cape ? `${publicBase(request, env)}/textures/${cape}` : null,
           worn: (await nickBanned(env, real)) ? [] : cleanSelection(cos ? JSON.parse(cos) : [], own, real),
           owned: own.length,
           plus: await publicPlus(env, real),
@@ -722,13 +732,21 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (!NAME_RE.test(name)) return error('bad name', 400)
       const key = `cos:${name.toLowerCase()}`
       if (request.method === 'GET') {
+        // Мод спрашивает того же игрока снова и снова — повтор за полминуты из памяти (modcache.ts)
+        const memo = isModRequest(request) ? name.toLowerCase() : null
+        const hit = memo ? modCosmetics.get(memo) : undefined
+        if (hit) return json(hit, 200, 'public, max-age=30')
         // Ник лицензии, привязанной к аккаунту Hytpotchi с другим ником, — показываем косметику этого аккаунта
         const real = await cosmeticsNick(env, name)
         // Заблокированный: косметику не показываем (купленное остаётся — вернётся после разблокировки)
-        if (await nickBanned(env, real)) return json({ items: [], owned: [] }, 200, 'public, max-age=30')
-        const raw = await env.SKINS.get(`cos:${real.toLowerCase()}`)
-        const own = await owned(env, real)
-        return json({ items: cleanSelection(raw ? JSON.parse(raw) : [], own, real), owned: own }, 200, 'public, max-age=30')
+        let body: { items: string[]; owned: string[] } = { items: [], owned: [] }
+        if (!(await nickBanned(env, real))) {
+          const raw = await env.SKINS.get(`cos:${real.toLowerCase()}`)
+          const own = await owned(env, real)
+          body = { items: cleanSelection(raw ? JSON.parse(raw) : [], own, real), owned: own }
+        }
+        if (memo) modCosmetics.set(memo, body)
+        return json(body, 200, 'public, max-age=30')
       }
       if (request.method === 'PUT') {
         if ((await nickAccess(request, env, name)) !== 'owner') {
@@ -742,6 +760,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         const keep = prev.filter((id) => typeof id === 'string' && isDraft(id) && !sent.includes(id))
         const items = cleanSelection([...keep, ...sent], own, name)
         await env.SKINS.put(key, JSON.stringify(items))
+        modCosmetics.forget(name.toLowerCase())
         return json({ items, owned: own })
       }
     }
@@ -796,7 +815,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         if (await nickBanned(env, to)) return error(`Аккаунт ${raw} заблокирован — подарить нельзя`, 403)
       }
       try {
-        return json(await createPayment(env, nick, item, url.origin, await currentSales(env), to))
+        return json(await createPayment(env, nick, item, url.origin, await currentSales(env), to, publicBase(request, env)))
       } catch (e) {
         if (e instanceof ShopError) return error(e.message, e.status)
         throw e
@@ -814,7 +833,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         return cors(error('Такого игрока нет в Hytpotchi. Проверьте ник или зарегистрируйтесь на сайте (кнопка «Войти» → «Регистрация») или в лаунчере', 404))
       }
       try {
-        return cors(json(await createPayment(env, nick, item, url.origin, await currentSales(env))))
+        return cors(json(await createPayment(env, nick, item, url.origin, await currentSales(env), undefined, publicBase(request, env))))
       } catch (e) {
         if (e instanceof ShopError) return cors(error(e.message, e.status))
         throw e

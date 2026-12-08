@@ -138,7 +138,8 @@ export function Support() {
       }
     }
     void tick()
-    const t = setInterval(tick, open ? 15_000 : 120_000)
+    // Закрытое окно — раз в 10 минут: об ответе поддержки и так сообщит колокольчик (синхронизация друзей)
+    const t = setInterval(tick, open ? 15_000 : 10 * 60_000)
     return () => {
       alive = false
       clearInterval(t)

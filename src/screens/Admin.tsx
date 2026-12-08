@@ -476,9 +476,9 @@ function SupportPanel({ accountId, staff, onOpenPlayer }: { accountId: string; s
   const [busy, setBusy] = useState(false)
   const [crash, setCrash] = useState<{ id: string; cause: string; log: string } | null>(null)
 
-  // Новые сообщения подтягиваем сами
+  // Новые сообщения подтягиваем сами (раз в минуту: каждый запрос — несколько обращений к хранилищу сервера)
   useEffect(() => {
-    const t = setInterval(() => void load(), 30_000)
+    const t = setInterval(() => void load(), 60_000)
     return () => clearInterval(t)
   }, [load])
 

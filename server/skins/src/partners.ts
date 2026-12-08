@@ -374,13 +374,18 @@ export async function health(env: PartnersEnv): Promise<HealthItem[]> {
     }
   }
   items.push({ key: 'telegram', name: 'Telegram-бот', ok: tgOk, text: tgText })
-  // Последняя ошибка — запоминаем при каждой красной проверке
+  // Последняя ошибка — запоминаем при красной проверке. Запись в KV на бесплатном тарифе — 1000 в сутки,
+  // поэтому ту же ошибку переписываем не чаще раза в час (панель открывают часто)
   const out: HealthItem[] = []
   for (const it of items) {
     const k = `health:${it.key}`
-    if (!it.ok) await env.SKINS.put(k, JSON.stringify({ at: now, text: it.text }))
-    const last = await env.SKINS.get(k)
-    out.push({ ...it, lastError: last ? (JSON.parse(last) as { at: number; text: string }) : null })
+    const raw = await env.SKINS.get(k)
+    let last = raw ? (JSON.parse(raw) as { at: number; text: string }) : null
+    if (!it.ok && (!last || last.text !== it.text || now - last.at > 3_600_000)) {
+      last = { at: now, text: it.text }
+      await env.SKINS.put(k, JSON.stringify(last))
+    }
+    out.push({ ...it, lastError: last })
   }
   return out
 }

@@ -589,15 +589,16 @@ export const useStore = create<State>((set, get) => ({
     void get().loadAnnouncement()
     void get().loadHoliday()
     void referralHello(get().accounts.find((a) => a.active))
-    // Объявление — раз в 5 минут, праздник — раз в 30; новые сообщения админам — раз в минуту
-    setInterval(() => void get().loadAnnouncement(), 5 * 60_000)
+    // Объявление и праздник — раз в 30 минут; админам — раз в 3 минуты (новые обращения).
+    // Реже нельзя без ущерба, чаще — дорого: бесплатный Cloudflare даёт 100 тыс. запросов в сутки на всех
+    setInterval(() => void get().loadAnnouncement(), 30 * 60_000)
     setInterval(() => void get().loadHoliday(), 30 * 60_000)
-    // Админам — раз в минуту (новые обращения); остальным — раз в 10 минут, чтобы выданная роль
-    // (например, 3D-модельера) появилась без перезапуска лаунчера
+    // Админам — раз в 3 минуты (новые обращения; один такой запрос — 9 обращений к хранилищу сервера);
+    // остальным — раз в час, чтобы выданная роль (например, 3D-модельера) появилась без перезапуска
     let adminTicks = 0
     setInterval(() => {
       adminTicks++
-      if (get().admin || adminTicks % 10 === 0) void get().checkAdmin()
+      if (get().admin ? adminTicks % 3 === 0 : adminTicks % 60 === 0) void get().checkAdmin()
     }, 60_000)
     api.systemInfo().then((system) => set({ system })).catch(() => {})
     api

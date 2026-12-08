@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::engine::core::http::HttpClient;
-use crate::engine::core::settings;
+use crate::engine::core::{route, settings};
 use crate::secrets::SecretsVault;
 
 use super::session::{Account, AccountKind};
@@ -104,7 +104,8 @@ pub async fn send_json_with(
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(500 * attempt)).await;
         }
-        let resp = match build().timeout(timeout).send().await {
+        // Напрямую или, без VPN, через сайт (route.rs)
+        let resp = match route::send(http, build().timeout(timeout), retry_sent).await {
             Ok(r) => r,
             Err(e) => {
                 log::warn!("Сервер Hytpotchi (попытка {}): {}", attempt + 1, error_chain(&e));
@@ -119,6 +120,7 @@ pub async fn send_json_with(
         if !resp.status().is_success() {
             return Err(server_error(resp).await);
         }
+        let from = resp.url().clone();
         match resp.json::<Value>().await {
             Ok(v) => return Ok(v),
             Err(e) if e.is_decode() && !e.is_timeout() && e.status().is_none() && !is_body_error(&e) => {
@@ -126,6 +128,8 @@ pub async fn send_json_with(
             }
             Err(e) => {
                 log::warn!("Сервер Hytpotchi: ответ оборвался (попытка {}): {}", attempt + 1, error_chain(&e));
+                // Ответ Cloudflare «замёрз» на середине — следующая попытка пойдёт через сайт
+                route::body_failed(&from);
                 http.network_failed();
                 if !retry_sent {
                     bail!(UNSURE);

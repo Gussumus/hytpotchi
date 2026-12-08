@@ -16,6 +16,7 @@
  */
 
 import { md5 } from './md5.ts'
+import { publicBase, siteApiBase } from './sitelink.ts'
 
 export interface YggEnv {
   SKINS: KVNamespace
@@ -146,7 +147,8 @@ async function profileJson(env: YggEnv, origin: string, nick: string, uuid: stri
 
 export async function handleYggdrasil(request: Request, env: YggEnv, hub: YggHub): Promise<Response> {
   const url = new URL(request.url)
-  const origin = url.origin
+  // Без VPN игра ходит сюда через сайт (https://<сайт>/hyt-api) — и скины берёт оттуда же
+  const origin = publicBase(request, env as Parameters<typeof publicBase>[1])
   const path = url.pathname.replace(/^\/yggdrasil/, '') || '/'
 
   if (request.method === 'GET' && path === '/') {
@@ -159,7 +161,8 @@ export async function handleYggdrasil(request: Request, env: YggEnv, hub: YggHub
         'feature.non_email_login': true,
         'feature.no_mojang_namespace': true,
       },
-      skinDomains: [url.hostname],
+      // Оба адреса: в мире друга скины приходят от хозяина — с VPN или без, ссылки разные
+      skinDomains: [...new Set([url.hostname, new URL(siteApiBase(env as Parameters<typeof siteApiBase>[0])).hostname])],
       ...(k ? { signaturePublickey: (await k).publicPem } : {}),
     })
   }

@@ -242,6 +242,8 @@ export async function createPayment(
   origin: string,
   sales: ActiveSale[] = [],
   to?: string,
+  /** Куда LAVA вернёт игрока после оплаты (без VPN — через сайт, sitelink.ts publicBase); вебхук — всегда origin */
+  back: string = origin,
 ) {
   if (!shopEnabled(env)) throw new ShopError('Магазин пока не работает', 503)
   if (to !== undefined && item.startsWith(BUNDLE_PREFIX)) throw new ShopError('Наборы пока нельзя дарить — подарите предметы по одному', 400)
@@ -301,8 +303,8 @@ export async function createPayment(
     orderId,
     shopId: env.LAVA_SHOP_ID,
     hookUrl: `${origin}/api/shop/lava`,
-    successUrl: `${origin}/shop/return`,
-    failUrl: `${origin}/shop/return?fail=1`,
+    successUrl: `${back}/shop/return`,
+    failUrl: `${back}/shop/return?fail=1`,
     comment: (to !== undefined ? `Подарок Hytpotchi ${name} от ${nick} для ${to}` : item === PLUS_ITEM ? `${name} для ${nick}` : `Косметика Hytpotchi ${name} для ${nick}`).slice(0, 128),
     customFields: JSON.stringify(to !== undefined ? { nick: record.nick, item, to: record.to } : { nick: record.nick, item }),
   })
@@ -312,7 +314,42 @@ export async function createPayment(
   // Счёт ждёт оплаты — крон будет перепроверять его, даже если вебхук LAVA не дойдёт,
   // а игрок закроет лаунчер или купил на сайте (там статус никто не спрашивает)
   await env.SKINS.put(`${PENDING_PREFIX}${orderId}`, '1', { expirationTtl: PENDING_TTL })
+  await raiseFlag(env, PENDING_FLAG)
   return { paymentId: orderId, url: invoice.url }
+}
+
+/**
+ * Флаги очередей крона: flag:pend — есть неоплаченные счета, flag:rfd — есть начатые возвраты.
+ * Список ключей KV на бесплатном тарифе Cloudflare — всего 1000 в сутки, а чтение — 100 000,
+ * поэтому крон сначала читает флаг и смотрит список, только если в очереди что-то есть.
+ * Значение — время последней постановки в очередь; 'idle' — очередь пуста.
+ * Флага нет вовсе (сервер только что обновился) — крон один раз смотрит список и заводит флаг.
+ */
+export const PENDING_FLAG = 'flag:pend'
+export const REFUND_FLAG = 'flag:rfd'
+/** Флаг поднят недавно — не переписываем на каждом счёте (запись в KV — 1000 в сутки) */
+const FLAG_REFRESH_MS = 5 * 60_000
+/**
+ * Опустить флаг, только если в очередь давно никто не вставал: новый ключ появляется в списке KV
+ * с задержкой до минуты, и пустой список сразу после нового счёта ещё ничего не значит
+ */
+const FLAG_QUIET_MS = 10 * 60_000
+
+async function raiseFlag(env: ShopEnv, flag: string, now = Date.now()) {
+  const raw = await env.SKINS.get(flag)
+  const at = raw === null || raw === 'idle' ? NaN : Number(raw)
+  if (Number.isFinite(at) && now - at >= 0 && now - at < FLAG_REFRESH_MS) return
+  await env.SKINS.put(flag, String(now))
+}
+
+/** Очередь пуста: опустить флаг, если за это время никто не встал в очередь */
+async function lowerFlag(env: ShopEnv, flag: string, seen: string | null, now = Date.now()) {
+  if (seen === 'idle') return
+  const at = Number(seen)
+  if (seen !== null && Number.isFinite(at) && now - at < FLAG_QUIET_MS) return
+  // Пока смотрели список, могли выставить новый счёт — тогда флаг не трогаем
+  if ((await env.SKINS.get(flag)) !== seen) return
+  await env.SKINS.put(flag, 'idle')
 }
 
 /** pend:<orderId> — счёт ещё не оплачен и не отменён; сам исчезает через PENDING_TTL */
@@ -322,13 +359,16 @@ export const PENDING_TTL = 2 * 86_400
 export const PENDING_PER_RUN = 20
 
 /**
- * Крон раз в 5 минут: перепроверить у LAVA счета, которые ещё ждут оплаты, и выдать оплаченное.
+ * Крон раз в 10 минут: перепроверить у LAVA счета, которые ещё ждут оплаты, и выдать оплаченное.
  * Страховка на случай, если вебхук LAVA не дошёл (у части провайдеров соединения с Cloudflare
  * обрываются). Возвращает, сколько счетов проверено и сколько завершилось.
  */
 export async function settlePending(env: ShopEnv, notify?: Notify): Promise<{ checked: number; done: number }> {
   if (!shopEnabled(env)) return { checked: 0, done: 0 }
+  const flag = await env.SKINS.get(PENDING_FLAG)
+  if (flag === 'idle') return { checked: 0, done: 0 }
   const page = await env.SKINS.list({ prefix: PENDING_PREFIX, limit: PENDING_PER_RUN })
+  if (page.keys.length === 0) await lowerFlag(env, PENDING_FLAG, flag)
   let done = 0
   for (const { name } of page.keys) {
     const id = name.slice(PENDING_PREFIX.length)
@@ -446,6 +486,7 @@ export async function startRefund(env: ShopEnv, id: string, by: string, reason: 
   record.refund = { reason: why, by, at: new Date().toISOString() }
   await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
   await env.SKINS.put(`${REFUND_PREFIX}${id}`, '1', { expirationTtl: REFUND_TTL })
+  await raiseFlag(env, REFUND_FLAG)
   await syncLedger(env, id, record)
   return record
 }
@@ -517,7 +558,10 @@ async function recordRefund(env: ShopEnv, sum: number, orderId: string) {
 /** Крон: счета с начатым возвратом — спросить LAVA, вернули ли деньги */
 export async function settleRefunds(env: ShopEnv, notify?: Notify): Promise<{ checked: number; done: number }> {
   if (!shopEnabled(env)) return { checked: 0, done: 0 }
+  const flag = await env.SKINS.get(REFUND_FLAG)
+  if (flag === 'idle') return { checked: 0, done: 0 }
   const page = await env.SKINS.list({ prefix: REFUND_PREFIX, limit: PENDING_PER_RUN })
+  if (page.keys.length === 0) await lowerFlag(env, REFUND_FLAG, flag)
   let done = 0
   for (const { name } of page.keys) {
     const id = name.slice(REFUND_PREFIX.length)

@@ -193,6 +193,9 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
             .shared_skins
             .then(crate::engine::core::settings::skin_server)
             .flatten();
+        // Без VPN игра ходит к серверу через сайт (route.rs): Cloudflare у игрока закрыт
+        crate::engine::core::route::ensure_known(&http).await;
+        let server = server.map(|s| crate::engine::core::route::public_server(&s));
         if let (AccountKind::Hytpotchi, Some(server)) = (account.kind, server.as_deref()) {
             let api = crate::engine::skins::authlib::api_root(server);
             let ready = async {
@@ -263,6 +266,9 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
             .shared_skins
             .then(crate::engine::core::settings::skin_server)
             .flatten();
+        // Без VPN игра ходит к серверу через сайт (route.rs): Cloudflare у игрока закрыт
+        crate::engine::core::route::ensure_known(&http).await;
+        let server = server.map(|s| crate::engine::core::route::public_server(&s));
         let cosmetics = crate::engine::skins::cosmetics::supported(&instance);
         match server.as_deref() {
             Some(server) if cosmetics => match crate::engine::skins::cosmetics::install(&http, &instance).await {

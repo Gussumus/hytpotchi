@@ -16,6 +16,8 @@
 export interface SiteLinkEnv {
   SITE_LINK_URL?: string
   RELAY_KEY?: string
+  /** Версия выложенного кода (wrangler.toml, [version_metadata]) */
+  CF_VERSION_METADATA?: { id?: string }
   SITE_LINK?: {
     idFromName(name: string): unknown
     get(id: unknown): { fetch(input: string | Request, init?: RequestInit): Promise<Response> }
@@ -42,6 +44,29 @@ export function siteLinkUrl(env: SiteLinkEnv): string | null {
   return url
 }
 
+/**
+ * Адрес этого сервера для игроков без VPN: https://<сайт>/hyt-api — nginx → релей → SiteLink
+ * (server/relay/link.ts, parseApi). Лаунчер и мод переходят на него сами, когда Cloudflare закрыт.
+ */
+export function siteApiBase(env: SiteLinkEnv): string {
+  const raw = env.SITE_LINK_URL?.trim() || DEFAULT_URL
+  try {
+    return new URL(raw).origin + '/hyt-api'
+  } catch {
+    return new URL(DEFAULT_URL).origin + '/hyt-api'
+  }
+}
+
+/**
+ * Начало ссылок в ответе (скины, страница после оплаты). Запрос пришёл через VPS — значит,
+ * у игрока Cloudflare закрыт, и ссылки на workers.dev у него не откроются: даём ссылки через сайт.
+ * Подделать x-hyt-via можно, но так получишь только ссылки на наш же сайт.
+ */
+export function publicBase(request: Request, env: SiteLinkEnv): string {
+  if (request.headers.get('x-hyt-via') === 'site-link') return siteApiBase(env)
+  return new URL(request.url).origin
+}
+
 function toBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf)
   let s = ''
@@ -63,9 +88,10 @@ type ReqMsg = {
 /** Запрос сайта → Request для обработчика сервера */
 export function toRequest(m: ReqMsg): Request {
   const headers = new Headers()
-  for (const name of ['content-type', 'authorization']) {
+  // user-agent — от лаунчера и мода (relay: /hyt-api): мод получает каталог с черновиками модельеров
+  for (const name of ['content-type', 'authorization', 'user-agent']) {
     const v = m.headers?.[name]
-    if (typeof v === 'string') headers.set(name, v)
+    if (typeof v === 'string' && v.length < 400) headers.set(name, v)
   }
   // Адрес игрока (передал api.php) — для ограничения попыток входа и частоты запросов
   if (m.ip) headers.set('cf-connecting-ip', m.ip)
@@ -256,6 +282,14 @@ export abstract class SiteLinkCore {
 }
 
 /**
+ * Имя объекта связи — свое у каждой выложенной версии. Объект с открытой связью Cloudflare при выкладке
+ * не перезапускает, а крон будит его каждую минуту: со старым именем запросы с VPS так и шли бы в старый
+ * код. Новая версия подключается новым объектом, релей отдаёт запросы самой свежей связи, а старый
+ * объект без запросов сам закрывает связь через IDLE_MS.
+ */
+export const siteLinkName = (env: SiteLinkEnv) => `site:${env.CF_VERSION_METADATA?.id || 'local'}`
+
+/**
  * Крон раз в минуту: были ли посетители на сайте (спрашиваем VPS) — если да, будим SiteLink.
  * Возвращает true, если VPS ответил: для сторожа (monitor.ts) это тоже «VPS на связи».
  */
@@ -274,7 +308,7 @@ export async function siteLinkTick(env: SiteLinkEnv): Promise<{ vps: boolean; ac
   }
   if (!st) return { vps: false, active: false, relay: false }
   if (st.active) {
-    const stub = env.SITE_LINK.get(env.SITE_LINK.idFromName('site'))
+    const stub = env.SITE_LINK.get(env.SITE_LINK.idFromName(siteLinkName(env)))
     await stub.fetch('https://site-link/start', { method: 'POST' }).catch((e) => console.error('Связь с сайтом', e))
   }
   return { vps: true, active: !!st.active, relay: true }

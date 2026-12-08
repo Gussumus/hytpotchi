@@ -105,7 +105,9 @@ pub async fn ensure_jar(http: &HttpClient) -> Result<PathBuf> {
 
 /// Метаданные API заранее (передаются в игру, чтобы она не ждала сервер при запуске)
 pub async fn prefetch(http: &HttpClient, api: &str) -> Option<String> {
-    let resp = http.oneshot.get(format!("{api}/")).timeout(Duration::from_secs(10)).send().await.ok()?;
+    // Через сайт (без VPN) первый запрос может ждать, пока сервер подключится к VPS
+    let wait = if api.starts_with(crate::engine::core::route::SITE_API) { crate::engine::core::route::SITE_TIMEOUT } else { Duration::from_secs(10) };
+    let resp = http.oneshot.get(format!("{api}/")).timeout(wait).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }

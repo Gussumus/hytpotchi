@@ -7,7 +7,6 @@
 //! умеет рисовать на игроке только скин и плащ.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -18,11 +17,12 @@ use url::Url;
 use crate::engine::accounts::hytpotchi;
 use crate::engine::accounts::session::Account;
 use crate::engine::core::http::HttpClient;
+use crate::engine::core::route::{self, direct_down};
 use crate::engine::core::paths::instance_mods_dir;
 use crate::engine::profiles::store::Instance;
 use crate::secrets::SecretsVault;
 
-const DEFAULT_COSMETICS_SERVER: &str = "https://hytpotchi-skins.akiom31.workers.dev";
+const DEFAULT_COSMETICS_SERVER: &str = route::MAIN_SERVER;
 
 /// Сборка мода под загрузчик и версии игры. Загрузчик не запустит игру с модом не той версии
 /// (`depends.minecraft` в fabric.mod.json, `versionRange` в mods.toml), поэтому versions — ровно
@@ -151,14 +151,8 @@ async fn get_bytes(http: &HttpClient, url: &str) -> Result<bytes::Bytes> {
         if attempt > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(500 * attempt)).await;
         }
-        let resp = match http
-            .oneshot
-            .get(url)
-            .header(reqwest::header::CONNECTION, "close")
-            .timeout(hytpotchi::GET_TIMEOUT)
-            .send()
-            .await
-        {
+        let request = http.oneshot.get(url).header(reqwest::header::CONNECTION, "close").timeout(hytpotchi::GET_TIMEOUT);
+        let resp = match route::send(http, request, true).await {
             Ok(r) => r,
             Err(e) => {
                 log::warn!("Сервер Hytpotchi, файл (попытка {}): {e}", attempt + 1);
@@ -169,10 +163,12 @@ async fn get_bytes(http: &HttpClient, url: &str) -> Result<bytes::Bytes> {
         if !resp.status().is_success() {
             return Err(hytpotchi::server_error(resp).await);
         }
+        let from = resp.url().clone();
         match resp.bytes().await {
             Ok(b) => return Ok(b),
             Err(e) => {
                 log::warn!("Сервер Hytpotchi, файл оборвался (попытка {}): {e}", attempt + 1);
+                route::body_failed(&from);
                 http.network_failed();
             }
         }
@@ -280,23 +276,6 @@ async fn cache_relay_config(http: &HttpClient, server: &str) {
 /// Релей на VPS, если workers.dev ни разу не отвечал (без VPN адрес у Cloudflare не узнать)
 const FALLBACK_RELAY: &str = "http://95.170.127.194:8443";
 
-/// До какого момента (unix, с) прямой путь к workers.dev считаем закрытым: тогда сразу идём
-/// через релей, а не ждём три попытки по 10 с на каждый файл
-static DIRECT_DOWN_UNTIL: AtomicU64 = AtomicU64::new(0);
-const DIRECT_DOWN_SECS: u64 = 300;
-
-fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
-}
-
-fn direct_down() -> bool {
-    DIRECT_DOWN_UNTIL.load(Ordering::Relaxed) > now_secs()
-}
-
-fn mark_direct(ok: bool) {
-    DIRECT_DOWN_UNTIL.store(if ok { 0 } else { now_secs() + DIRECT_DOWN_SECS }, Ordering::Relaxed);
-}
-
 fn relay_file_url(server: &str, path: &str) -> Option<Url> {
     if server.trim_end_matches('/') != DEFAULT_COSMETICS_SERVER {
         return None;
@@ -326,8 +305,8 @@ async fn via_relay(http: &HttpClient, server: &str, path: &str) -> Result<bytes:
     Ok(bytes)
 }
 
-/// Прямой запрос к workers.dev, при сбое — через релей. Если прямой путь недавно не работал,
-/// сначала релей (без VPN Cloudflare закрыт, и каждая прямая попытка — это 30 с ожидания)
+/// Запрос к серверу (напрямую или, без VPN, через сайт — route.rs); не вышло — последняя попытка
+/// через старый путь релея для файлов косметики (http://<VPS>:8443/cosmetics/file)
 async fn with_fallback<T>(
     http: &HttpClient,
     server: &str,
@@ -335,22 +314,10 @@ async fn with_fallback<T>(
     direct: impl std::future::Future<Output = Result<T>>,
     parse: impl Fn(bytes::Bytes) -> Result<T>,
 ) -> Result<T> {
-    let has_relay = relay_file_url(server, path).is_some();
-    let relay_first = has_relay && direct_down();
-    if relay_first {
-        match via_relay(http, server, path).await.and_then(&parse) {
-            Ok(v) => return Ok(v),
-            Err(e) => log::warn!("{e:#}"),
-        }
-    }
     match direct.await {
-        Ok(v) => {
-            mark_direct(true);
-            Ok(v)
-        }
+        Ok(v) => Ok(v),
         Err(direct_error) => {
-            mark_direct(false);
-            if has_relay && !relay_first {
+            if relay_file_url(server, path).is_some() {
                 match via_relay(http, server, path).await.and_then(&parse) {
                     Ok(v) => return Ok(v),
                     Err(e) => log::warn!("{e:#}"),
@@ -494,29 +461,12 @@ pub async fn partner_server_image(http: &HttpClient, server: &str, id: &str) -> 
     get_cosmetic_json(http, server, &format!("/cosmetics/srvimg/{id}.json")).await
 }
 
-/// «Играть» на партнёрском сервере — для статистики партнёра. Без VPN может не дойти: не страшно
+/// «Играть» на партнёрском сервере — для статистики партнёра. Без VPN — через сайт; не дошло — не страшно
 pub async fn partner_server_play(http: &HttpClient, server: &str, id: &str) {
     let url = format!("{}/api/servers/play", server.trim_end_matches('/'));
-    let sent = http
-        .client
-        .post(url)
-        .json(&serde_json::json!({ "id": id }))
-        .timeout(Duration::from_secs(5))
-        .send()
-        .await;
-    if let Err(e) = sent {
-        // Без VPN workers.dev закрыт — тот же запрос через сайт
-        let via = Url::parse(&format!("{SITE_PROXY}?p=/api/servers/play")).expect("адрес сайта");
-        let sent = http
-            .long
-            .post(via)
-            .json(&serde_json::json!({ "id": id }))
-            .timeout(Duration::from_secs(60))
-            .send()
-            .await;
-        if let Err(e2) = sent {
-            log::info!("«Играть» на сервере {id} не отправлено: {e}; через сайт: {e2}");
-        }
+    let request = http.client.post(url).json(&serde_json::json!({ "id": id })).timeout(Duration::from_secs(5));
+    if let Err(e) = route::send(http, request, true).await {
+        log::info!("«Играть» на сервере {id} не отправлено: {e}");
     }
 }
 
@@ -626,46 +576,9 @@ pub async fn selection(http: &HttpClient, server: &str, nick: &str) -> Result<Co
     Ok(state(&v))
 }
 
-/// Запрос к серверу от имени аккаунта Hytpotchi (с его токеном).
+/// Запрос к серверу от имени аккаунта Hytpotchi (с его токеном). Без VPN — через сайт (route.rs).
 /// GET и PUT (статус оплаты, что надето) повторяются при сбое сети; POST — один раз, но с
 /// ограниченным ожиданием: повтор мог бы, например, дважды отправить ответ в поддержке.
-/// Сайт на VPS в России: его api.php пересылает запросы магазина серверу через SiteLink
-const SITE_PROXY: &str = "https://hytpotchi.hugitorch.ru/api.php";
-
-/// Адрес того же запроса через сайт — только для путей, которые api.php пропускает
-fn site_proxy_url(url: &Url) -> Option<Url> {
-    if !url.as_str().starts_with(DEFAULT_COSMETICS_SERVER) {
-        return None;
-    }
-    let path = url.path();
-    let nick = path.strip_prefix("/api/cosmetics/").filter(|n| !n.is_empty() && !n.contains('/'));
-    let allowed = matches!(path, "/api/shop/buy" | "/api/shop/mine" | "/api/events/going" | "/api/servers/play" | "/api/servers/report")
-        || path.starts_with("/api/shop/payment/")
-        || matches!(path, "/api/plus/me" | "/api/plus/cape" | "/api/plus/profile" | "/api/plus/vote" | "/api/plus/claim" | "/api/plus/trial")
-        || nick.is_some();
-    if !allowed || url.query().is_some() {
-        return None;
-    }
-    let mut out = Url::parse(SITE_PROXY).ok()?;
-    out.query_pairs_mut().append_pair("p", path);
-    Some(out)
-}
-
-/// Тот же запрос (с токеном и телом) через сайт; первый может ждать, пока поднимется связь
-async fn via_site(http: &HttpClient, build: impl Fn() -> reqwest::RequestBuilder) -> Result<Value> {
-    let mut request = build().build()?;
-    let url = site_proxy_url(request.url()).context("Этот запрос через сайт не пройдёт")?;
-    *request.url_mut() = url;
-    *request.timeout_mut() = Some(Duration::from_secs(60));
-    let resp = http.long.execute(request).await.context("Сайт Hytpotchi не ответил")?;
-    if !resp.status().is_success() {
-        return Err(hytpotchi::server_error(resp).await);
-    }
-    let v = resp.json().await.context("Ответ сайта Hytpotchi оборвался")?;
-    log::info!("Запрос магазина прошёл через сайт");
-    Ok(v)
-}
-
 async fn authed(
     http: &HttpClient,
     vault: &SecretsVault,
@@ -674,47 +587,29 @@ async fn authed(
 ) -> Result<Value> {
     let token = hytpotchi::token(vault, account).await?;
     let build = || req(&http.oneshot).bearer_auth(&token);
-    let probe = build().build().ok();
-    let method = probe.as_ref().map(|r| r.method().clone()).unwrap_or(reqwest::Method::POST);
-    let via_site_ok = probe.as_ref().and_then(|r| site_proxy_url(r.url())).is_some();
-    // Без VPN workers.dev закрыт: если прямой путь недавно не работал, сразу через сайт
-    if via_site_ok && direct_down() {
-        match via_site(http, build).await {
-            Ok(v) => return Ok(v),
-            Err(e) => log::warn!("Через сайт не вышло: {e:#}"),
-        }
-    }
+    let method = build().build().map(|r| r.method().clone()).unwrap_or(reqwest::Method::POST);
     if method == reqwest::Method::GET || method == reqwest::Method::PUT {
-        return match hytpotchi::send_json(http, hytpotchi::GET_TIMEOUT, build).await {
-            Ok(v) => {
-                mark_direct(true);
-                Ok(v)
-            }
-            Err(e) if via_site_ok && e.to_string() == hytpotchi::UNREACHABLE => {
-                mark_direct(false);
-                via_site(http, build).await
-            }
-            Err(e) => Err(e),
-        };
+        return hytpotchi::send_json(http, hytpotchi::GET_TIMEOUT, build).await;
     }
-    let resp = match build().timeout(std::time::Duration::from_secs(30)).send().await {
+    let resp = match route::send(http, build().timeout(std::time::Duration::from_secs(30)), false).await {
         Ok(r) => r,
         Err(e) => {
             http.network_failed();
-            // Счёт оплаты, если вдруг создался дважды, безвреден: оплачивают по одной ссылке
-            if via_site_ok {
-                log::warn!("Сервер Hytpotchi напрямую не ответил ({e}), пробую через сайт");
-                mark_direct(false);
-                return via_site(http, build).await;
-            }
+            log::warn!("Сервер Hytpotchi не ответил: {e}");
             bail!("Сервер Hytpotchi не ответил — проверьте интернет и попробуйте ещё раз");
         }
     };
-    mark_direct(true);
     if !resp.status().is_success() {
         return Err(hytpotchi::server_error(resp).await);
     }
-    Ok(resp.json().await?)
+    let from = resp.url().clone();
+    match resp.json().await {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            route::body_failed(&from);
+            Err(anyhow::Error::from(e).context("Ответ сервера Hytpotchi оборвался — попробуйте ещё раз"))
+        }
+    }
 }
 
 /// Надеть набор косметики (только владелец аккаунта; платное — только купленное)
@@ -859,12 +754,8 @@ pub async fn support_call_anon(http: &HttpClient, server: &str, action: &str, bo
     if !matches!(action, "status" | "send" | "history") {
         bail!("Неизвестное действие поддержки");
     }
-    let resp = http
-        .oneshot
-        .post(format!("{server}/api/support/{action}"))
-        .json(&body)
-        .timeout(std::time::Duration::from_secs(30))
-        .send()
+    let request = http.oneshot.post(format!("{server}/api/support/{action}")).json(&body).timeout(std::time::Duration::from_secs(30));
+    let resp = route::send(http, request, action != "send")
         .await
         .map_err(|_| {
             http.network_failed();

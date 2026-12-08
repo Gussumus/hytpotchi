@@ -62,7 +62,7 @@ const post = async (path, body) => {
 // Метаданные и открытый ключ
 const root = (await get('/yggdrasil/')).body
 assert.equal(root.meta.serverName, 'Hytpotchi')
-assert.deepEqual(root.skinDomains, ['srv.test'])
+assert.deepEqual(root.skinDomains, ['srv.test', 'hytpotchi.hugitorch.ru'], 'скины и с Cloudflare, и через сайт (без VPN)')
 assert.match(root.signaturePublickey, /^-----BEGIN PUBLIC KEY-----\n/)
 const pubDer = Buffer.from(root.signaturePublickey.replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''), 'base64')
 const pub = await crypto.subtle.importKey('spki', pubDer, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-1' }, false, ['verify'])
@@ -92,6 +92,12 @@ assert.equal(decoded.textures.SKIN.metadata.model, 'slim')
 assert.equal(decoded.textures.CAPE.url, `${S}/textures/${'c'.repeat(64)}`)
 // Подпись проверяется открытым ключом из метаданных (так делает authlib-injector)
 assert.ok(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', pub, Buffer.from(tex.signature, 'base64'), enc(tex.value)))
+
+// Без VPN игра ходит через сайт (релей → SiteLink): ссылки на скины — тоже через сайт, подпись на месте
+const viaSite = await handleYggdrasil(new Request(S + `/yggdrasil/sessionserver/session/minecraft/profile/${aliceUuid}?unsigned=false`, { headers: { 'x-hyt-via': 'site-link' } }), env, hub)
+const siteTex = (await viaSite.json()).properties.find((p) => p.name === 'textures')
+assert.equal(JSON.parse(Buffer.from(siteTex.value, 'base64').toString()).textures.SKIN.url, `https://hytpotchi.hugitorch.ru/hyt-api/textures/${'a'.repeat(64)}`)
+assert.ok(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', pub, Buffer.from(siteTex.signature, 'base64'), enc(siteTex.value)))
 
 // Профиль по UUID: без подписи по умолчанию, с подписью по unsigned=false; с дефисами тоже
 const unsigned = (await get(`/yggdrasil/sessionserver/session/minecraft/profile/${aliceUuid}`)).body

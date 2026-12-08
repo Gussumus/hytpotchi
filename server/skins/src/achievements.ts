@@ -116,7 +116,9 @@ export async function achievements(env: AdminEnv, nick: string, launcherIds: str
       changed = true
     }
   }
-  if (changed) await env.SKINS.put(`ach:${nick.toLowerCase()}`, JSON.stringify(earned))
+  // Не записалось (кончился суточный лимит записей KV) — достижения всё равно показываем,
+  // серверные пересчитаются, а лаунчер пришлёт свои снова при следующем отчёте
+  if (changed) await env.SKINS.put(`ach:${nick.toLowerCase()}`, JSON.stringify(earned)).catch((e) => console.error('Достижения: запись', nick, e))
   return {
     achievements: ACHIEVEMENTS.filter((a) => earned[a.id]).map(({ src: _src, ...a }) => ({ ...a, at: earned[a.id] })),
     /** Ещё не полученные — кабинет на сайте показывает их серыми, чтобы было к чему стремиться */

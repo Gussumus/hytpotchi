@@ -36,8 +36,19 @@ const STUN_TIMEOUT: Duration = Duration::from_millis(1500);
 const ALPN: &[u8] = b"hytpotchi/1";
 const SERVER_NAME: &str = "hytpotchi";
 const PUNCH_PACKET: &[u8] = b"hytpotchi-punch";
-/// Опрос хаба хозяином, пока мир открыт
-const POLL_EVERY: Duration = Duration::from_secs(2);
+/// Опрос хаба хозяином, пока мир открыт и кто-то из друзей в сети. Был 2 с — это 1800 запросов
+/// в час с одного открытого мира и половина дневного лимита бесплатного Cloudflare. Гость ждёт
+/// ответа [`ANSWER_WAIT`] — 8 с хватает; не успели — гость заходит через релей
+const POLL_EVERY: Duration = Duration::from_secs(8);
+/// Никого из друзей нет в сети — прямое соединение некому просить, спрашиваем редко
+const POLL_IDLE: Duration = Duration::from_secs(60);
+
+/// Кто-то из друзей в сети (ставит синхронизация друзей)
+static FRIENDS_ONLINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_friends_online(any: bool) {
+    FRIENDS_ONLINE.store(any, std::sync::atomic::Ordering::Relaxed);
+}
 /// Сколько гость ждёт ответа хозяина
 const ANSWER_WAIT: Duration = Duration::from_secs(15);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -356,8 +367,13 @@ async fn answer(http: &HttpClient, token: &str, nonce: &str, guest: SocketAddrV4
 /// Пока мир открыт — опрашивать хаб и отвечать гостям
 async fn host_loop(http: HttpClient, token: String, port: u16) {
     let mut seen = HashSet::new();
+    let mut last_poll = std::time::Instant::now() - POLL_IDLE;
     loop {
         tokio::time::sleep(POLL_EVERY).await;
+        if !FRIENDS_ONLINE.load(std::sync::atomic::Ordering::Relaxed) && last_poll.elapsed() < POLL_IDLE {
+            continue;
+        }
+        last_poll = std::time::Instant::now();
         let Ok(reply) = hytpotchi::post(&http, "/api/friends/punch/poll", Some(&token), json!({})).await else {
             continue;
         };

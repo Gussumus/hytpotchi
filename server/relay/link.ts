@@ -216,6 +216,69 @@ export class LinkHub {
   }
 }
 
+/**
+ * Лаунчер и мод без VPN: https://<сайт>/hyt-api/<путь сервера> → nginx (TLS) → релей → SiteLink → сервер.
+ * Токен аккаунта идёт только по https (nginx), поэтому сюда пускаем лишь запросы от nginx.
+ */
+export const API_PREFIX = '/hyt-api'
+/** Первый запрос после тишины ждёт, пока сервер подключится (крон раз в минуту) */
+export const API_WAIT_LINK_MS = 65_000
+/** Долгие запросы лаунчера (ожидание друга при входе в мир) — до 60 с */
+export const API_ANSWER_MS = 60_000
+/** Тело запроса лаунчера (загрузка скина, модели, темы) */
+export const API_MAX_BODY = 6 * 1024 * 1024
+
+/** Пути сервера, которые лаунчер и мод могут звать через VPS: всё, кроме вебхуков и служебного */
+export function apiPathAllowed(path: string): boolean {
+  if (!PATH_RE.test(path)) return false
+  let url: URL
+  try {
+    url = new URL(path, 'https://api.invalid')
+  } catch {
+    return false
+  }
+  if (url.origin !== 'https://api.invalid' || url.hash) return false
+  const p = url.pathname
+  if (p.includes('..') || p.includes('//')) return false
+  // Вебхуки LAVA и Telegram, сигнал сторожа — только с серверов этих служб
+  if (p.startsWith('/api/shop/lava') || p.startsWith('/api/telegram/') || p.startsWith('/api/tg/') || p.startsWith('/api/monitor/')) return false
+  // Туннель игры — WebSocket к самому релею, не сюда
+  if (p.startsWith('/api/tunnel/')) return false
+  return p.startsWith('/api/') || p.startsWith('/cosmetics/') || p === '/yggdrasil' || p.startsWith('/yggdrasil/')
+    || /^\/textures\/[0-9a-f]{8,128}$/.test(p) || p === '/shop/return'
+}
+
+/** Запрос лаунчера (пришёл через nginx) → запрос по связи. ip — адрес игрока от nginx (X-Real-IP) */
+export async function parseApi(req: Request): Promise<FwdRequest> {
+  const url = new URL(req.url)
+  if (!url.pathname.startsWith(API_PREFIX + '/')) throw new LinkError(404, 'Нет такого адреса')
+  const path = url.pathname.slice(API_PREFIX.length) + url.search
+  if (!apiPathAllowed(path)) throw new LinkError(404, 'Нет такого адреса')
+  const method = req.method === 'HEAD' ? 'GET' : req.method
+  if (!['GET', 'POST', 'PUT', 'DELETE'].includes(method)) throw new LinkError(405, 'Метод не поддерживается')
+  const headers: Record<string, string> = { 'x-hyt-api': '1' }
+  // user-agent: мод получает каталог с черновиками модельеров (сервер узнаёт его по User-Agent)
+  for (const name of ['content-type', 'authorization', 'user-agent']) {
+    const v = req.headers.get(name)
+    if (v && v.length < 400) headers[name] = v
+  }
+  let body: string | null = null
+  if (method !== 'GET') {
+    const len = Number(req.headers.get('content-length') ?? 0)
+    if (len > API_MAX_BODY) throw new LinkError(413, 'Слишком большой запрос')
+    const buf = new Uint8Array(await req.arrayBuffer())
+    if (buf.byteLength > API_MAX_BODY) throw new LinkError(413, 'Слишком большой запрос')
+    if (buf.byteLength) {
+      let s = ''
+      for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000))
+      body = btoa(s)
+    }
+  }
+  const real = req.headers.get('x-real-ip') ?? ''
+  const ip = /^[0-9a-fA-F:.]{2,45}$/.test(real) ? real : ''
+  return { method, path, headers, body, ip }
+}
+
 /** Разбор тела POST /fwd от api.php */
 export function parseFwd(raw: unknown): FwdRequest {
   const b = (raw ?? {}) as Record<string, unknown>
@@ -231,5 +294,68 @@ export function parseFwd(raw: unknown): FwdRequest {
   const body = typeof b.body === 'string' && b.body ? b.body : null
   if (body && body.length > 90_000) throw new LinkError(413, 'Слишком большой запрос')
   const ip = typeof b.ip === 'string' && /^[0-9a-fA-F:.]{2,45}$/.test(b.ip) ? b.ip : ''
+  // Пометку «запрос лаунчера» (x-hyt-api) ставит только parseApi
   return { method, path, headers, body, ip }
+}
+
+/**
+ * Кэш ответов моду: что надето у игрока и каталог (GET /api/cosmetics/…). Мод в игре спрашивает
+ * каждого видимого игрока раз в 1–3 минуты — на людном сервере это сотни запросов в час с одного
+ * игрока, и бесплатный тариф Cloudflare (100 000 запросов в сутки) кончился бы. Одинаковые вопросы
+ * разных игроков за минуту — один запрос к серверу, одновременные — тоже один.
+ * Только мод (его User-Agent) и только без токена: лаунчер после покупки должен видеть свежее.
+ */
+export const MOD_CACHE_MS = 60_000
+const MOD_CACHE_MAX = 5000
+const MOD_UA = 'HytpotchiCosmetics/'
+const MOD_PATH_RE = /^\/api\/cosmetics\/[^/?#]{1,64}$/
+/** Ответы, которые не зависят от времени запроса: есть косметика, нет такого ника, неверный ник */
+const MOD_CACHE_STATUS = new Set([200, 400, 404])
+
+/** Ключ кэша для запроса мода; null — этот запрос не кэшируем */
+export function modCacheKey(req: FwdRequest, userAgent: string | null): string | null {
+  if (req.method !== 'GET' || req.headers.authorization || !userAgent?.startsWith(MOD_UA)) return null
+  return MOD_PATH_RE.test(req.path) ? req.path.toLowerCase() : null
+}
+
+export class ModCache {
+  private readonly saved = new Map<string, { at: number; res: FwdResponse }>()
+  private readonly loading = new Map<string, Promise<FwdResponse>>()
+
+  private readonly ttl: number
+  private readonly max: number
+
+  constructor(ttl = MOD_CACHE_MS, max = MOD_CACHE_MAX) {
+    this.ttl = ttl
+    this.max = max
+  }
+
+  get size() {
+    return this.saved.size
+  }
+
+  async fetch(key: string, load: () => Promise<FwdResponse>, now = Date.now): Promise<FwdResponse> {
+    const hit = this.saved.get(key)
+    if (hit && now() - hit.at < this.ttl) return hit.res
+    const running = this.loading.get(key)
+    if (running) return running
+    const p = load()
+      .then((res) => {
+        if (MOD_CACHE_STATUS.has(res.status)) this.put(key, res, now())
+        return res
+      })
+      .finally(() => this.loading.delete(key))
+    this.loading.set(key, p)
+    return p
+  }
+
+  private put(key: string, res: FwdResponse, at: number) {
+    this.saved.delete(key)
+    this.saved.set(key, { at, res })
+    // Самые старые — первыми в Map: убираем их, пока не влезем в предел
+    for (const old of this.saved.keys()) {
+      if (this.saved.size <= this.max) break
+      this.saved.delete(old)
+    }
+  }
 }

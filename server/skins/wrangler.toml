@@ -15,7 +15,7 @@ binding = "BACKUP"
 id = "0879827460fc4a62ba92aaab225f7279"
 
 # Крон: копия данных в 03:30 по Москве (00:30 UTC); раз в минуту — связь с сайтом на VPS (src/sitelink.ts),
-# из них раз в 5 минут — счета, автопосты и проверка VPS с релеем (src/monitor.ts).
+# из них раз в 5 минут — автопосты и проверка VPS с релеем (src/monitor.ts), раз в 10 — счета, раз в 30 — возвраты.
 # Оповещения в Telegram: npx wrangler secret put TELEGRAM_TOKEN
 [triggers]
 crons = ["30 0 * * *", "* * * * *"]
@@ -44,6 +44,10 @@ new_sqlite_classes = ["TunnelRelay"]
 [[durable_objects.bindings]]
 name = "SITE_LINK"
 class_name = "SiteLink"
+
+# Версия выложенного кода: у каждой версии свой объект связи с сайтом (src/sitelink.ts, siteLinkName)
+[version_metadata]
+binding = "CF_VERSION_METADATA"
 
 [[migrations]]
 tag = "v3-site-link"

@@ -1,6 +1,7 @@
 /**
  * Значки у ника (ROADMAP 39): Основатель, Ветеран, Спонсор, Plus. Считает сервер (server/skins/src/badges.ts);
- * здесь — запрос главных значков для списка ников (друзья, обращения) с общим кэшем на 5 минут.
+ * здесь — запрос главных значков для списка ников (друзья, обращения) с общим кэшем на 30 минут
+ * (значки меняются редко, а у сервера на бесплатном тарифе Cloudflare лимит запросов и чтений).
  */
 import { useEffect, useState } from 'react'
 import { api } from './ipc'
@@ -28,7 +29,7 @@ export interface PlayerBadges {
   revoke: string[]
 }
 
-const TTL = 5 * 60_000
+const TTL = 30 * 60_000
 const cache = new Map<string, { badge: Badge | null; plus?: boolean; at: number }>()
 
 /** Подписчик ли Plus (золотой ник, ROADMAP 26) — из того же запроса, что и значки */

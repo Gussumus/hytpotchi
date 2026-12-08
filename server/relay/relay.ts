@@ -9,7 +9,7 @@
 
 import { RelayHub, TunnelError, type Accepted } from './core.ts'
 import { MojangCheck } from './mojang.ts'
-import { LinkError, LinkHub, parseFwd, type LinkSocket } from './link.ts'
+import { API_ANSWER_MS, API_PREFIX, API_WAIT_LINK_MS, LinkError, LinkHub, ModCache, modCacheKey, parseApi, parseFwd, type FwdResponse, type LinkSocket } from './link.ts'
 
 declare const Bun: {
   serve<T>(options: Record<string, unknown>): { port: number; upgrade(req: Request, opts: { data: T }): boolean }
@@ -31,11 +31,19 @@ const hub = new RelayHub(key)
 setInterval(() => hub.sweep(), 60_000)
 const mojang = new MojangCheck(key)
 const link = new LinkHub(key)
+/** Мод спрашивает, что надето у игроков, — повторы за минуту отвечаем сами (link.ts) */
+const modCache = new ModCache()
 const isLink = (d: WsData): d is { link: true } => 'link' in d
 /** Запрос с этой же машины: api.php напрямую или nginx (тот ставит X-Hyt-Nginx) */
 const loopback = (ip: string) => ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1'
 const viaNginx = (req: Request) => req.headers.get('x-hyt-nginx') === '1'
 const fromBase64 = (b: string) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0))
+/** Ответ сервера по связи → ответ клиенту (только безопасные заголовки) */
+const linkResponse = (r: FwdResponse) => {
+  const headers: Record<string, string> = { 'x-hyt-link': '1' }
+  for (const name of ['content-type', 'cache-control']) if (r.headers[name]) headers[name] = r.headers[name]
+  return new Response(r.body ? fromBase64(r.body) : null, { status: r.status, headers })
+}
 /** Адрес клиента (Bun: server.requestIP) — для ограничения частоты */
 const srvIp = (srv: unknown, req: Request): string =>
   (srv as { requestIP?(r: Request): { address: string } | null }).requestIP?.(req)?.address ?? 'unknown'
@@ -52,7 +60,7 @@ const server = Bun.serve<WsData>({
   port: Number(env.PORT ?? 8443),
   tls,
   // HTTP-запрос через SiteLink может ждать до 65 секунд, пока Worker свяжется с VPS.
-  idleTimeout: 120,
+  idleTimeout: 180,
   async fetch(req: Request, srv: { upgrade(req: Request, opts: { data: WsData }): boolean }) {
     const url = new URL(req.url)
     if (url.pathname === '/') {
@@ -100,6 +108,25 @@ const server = Bun.serve<WsData>({
       if (req.method !== 'POST') return jsonError(405, 'Только POST')
       const [status, body] = await mojang.byName(await req.json().catch(() => null), srvIp(srv, req))
       return Response.json(body, { status })
+    }
+    // Лаунчер и мод без VPN (link.ts, parseApi): https://<сайт>/hyt-api/… → nginx → сюда → SiteLink.
+    // Только через nginx: там TLS, а в запросах — токены аккаунтов
+    if (url.pathname.startsWith(API_PREFIX + '/')) {
+      if (!loopback(srvIp(srv, req)) || !viaNginx(req)) return jsonError(404, 'Нет такого адреса')
+      try {
+        const fwd = await parseApi(req)
+        const send = () => link.forward(fwd, API_WAIT_LINK_MS, API_ANSWER_MS)
+        const cacheKey = modCacheKey(fwd, req.headers.get('user-agent'))
+        return linkResponse(cacheKey ? await modCache.fetch(cacheKey, send) : await send())
+      } catch (e) {
+        if (e instanceof LinkError) {
+          const res = jsonError(e.status, e.message)
+          res.headers.set('x-hyt-link-error', '1')
+          return res
+        }
+        console.error('Запрос лаунчера по SiteLink', e)
+        return jsonError(500, 'Ошибка релея')
+      }
     }
     // Открытые файлы косметики для лаунчера: запрос идёт по SiteLink к Worker.
     // LinkHub проверяет путь и разрешает только каталог, публичный выбор и файлы моделей.

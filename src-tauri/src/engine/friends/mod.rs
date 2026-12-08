@@ -35,7 +35,9 @@ use crate::engine::game::GameWatcher;
 use crate::engine::profiles::store;
 use crate::secrets::SecretsVault;
 
-const SYNC_EVERY: Duration = Duration::from_secs(45);
+/// Раз в 90 с (было 45): сервер считает игрока в сети 150 с после синхронизации, а запросов
+/// вдвое меньше — бесплатный Cloudflare даёт 100 тыс. в сутки на всех. Свои изменения шлём сразу
+const SYNC_EVERY: Duration = Duration::from_secs(90);
 /// Мод, который открывает мир через свой сервер (запасной вариант к туннелю лаунчера)
 pub const E4MC_PROJECT: &str = "e4mc";
 
@@ -333,6 +335,11 @@ impl FriendsService {
         .await;
         self.state.lock().hosted = hosts.clone();
 
+        // Прямые соединения просят только друзья в сети: нет их — хозяин опрашивает хаб реже
+        if let Ok(snap) = &result {
+            let any = snap["friends"].as_array().is_some_and(|f| f.iter().any(|f| f["online"] == true));
+            punch::set_friends_online(any);
+        }
         // Туннель хозяина: сервер выдал hostId/secret — держим мир открытым
         // на релее в России (если он есть) и на сервере Hytpotchi
         if let Ok(snap) = &result {

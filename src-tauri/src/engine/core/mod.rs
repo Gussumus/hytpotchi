@@ -20,6 +20,7 @@ pub mod paths;
 pub mod prefs;
 pub mod proc;
 pub mod proxy;
+pub mod route;
 // pub mod pulse;
 pub mod safepath;
 // pub mod selfdelta;

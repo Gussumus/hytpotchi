@@ -6,7 +6,7 @@ import { Modal } from './Modal'
 import { IconGift } from './Icons'
 
 /** Как часто спрашивать сервер о новых подарках, пока лаунчер открыт */
-const CHECK_MS = 10 * 60_000
+const CHECK_MS = 30 * 60_000
 
 /** «Вам подарок!» (ROADMAP 15): кто и что подарил — один раз, при запуске и потом раз в 10 минут */
 export function GiftNotices() {

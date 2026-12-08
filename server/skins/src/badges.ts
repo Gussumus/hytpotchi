@@ -102,12 +102,19 @@ async function spentFromHistory(env: ShopEnv, nick: string): Promise<number> {
   return sum
 }
 
-/** Сумма покупок: из записи значков, а если её ещё нет — собрать из истории и запомнить */
+/**
+ * Сумма покупок: из записи значков, а если её ещё нет — собрать из истории и запомнить.
+ * Ноль не запоминаем: иначе список друзей писал бы в KV по записи на каждого нового игрока
+ * (запись на бесплатном тарифе — 1000 в сутки), а пересчёт без покупок — одно чтение.
+ */
 async function spentOf(env: ShopEnv, nick: string, s: Stored): Promise<number> {
   if (typeof s.spent === 'number') return s.spent
-  s.spent = await spentFromHistory(env, nick)
-  await save(env, nick, s)
-  return s.spent
+  const spent = await spentFromHistory(env, nick)
+  if (spent > 0) {
+    s.spent = spent
+    await save(env, nick, s)
+  }
+  return spent
 }
 
 /**
