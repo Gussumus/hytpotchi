@@ -1,6 +1,6 @@
 [package]
 name = "hytpotchi"
-version = "2.11.0"
+version = "2.11.1"
 description = "Hytpotchi Minecraft Launcher"
 authors = ["Hytpotchi Team"]
 license = "GPL-3.0-only"
