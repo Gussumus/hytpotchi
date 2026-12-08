@@ -2,7 +2,7 @@ import { activeAccount, useStore, type Screen } from '../store'
 import { loaderName } from '../lib/format'
 import { Avatar } from './Avatar'
 import { InstanceArt } from './InstanceArt'
-import { IconCompass, IconCrown, IconHome, IconPlus, IconSearch, IconSettings, IconShield, IconShirt, IconUser, IconUsers } from './Icons'
+import { IconCompass, IconCrown, IconHome, IconPlus, IconSearch, IconSettings, IconShield, IconShirt, IconStar, IconUser, IconUsers } from './Icons'
 import { openQuickSearch } from './QuickSearch'
 import type { Instance } from '../lib/types'
 
@@ -13,6 +13,7 @@ const NAV: { id: Screen; label: string; icon: typeof IconHome }[] = [
   { id: 'skins', label: 'Скины', icon: IconShirt },
   { id: 'cosmetics', label: 'Косметика', icon: IconCrown },
   { id: 'accounts', label: 'Аккаунты', icon: IconUser },
+  { id: 'plus', label: 'Plus', icon: IconStar },
   { id: 'settings', label: 'Настройки', icon: IconSettings },
   { id: 'admin', label: 'Админ', icon: IconShield },
 ]
@@ -45,7 +46,7 @@ export function Sidebar() {
             key={id}
             className={`nav-item ${screen === id ? 'on' : ''}`}
             onClick={() => setScreen(id)}
-            title={`${label} · Ctrl+${i + 1}`}
+            title={i < 9 ? `${label} · Ctrl+${i + 1}` : label}
           >
             <Icon size={18} />
             <span>{label}</span>

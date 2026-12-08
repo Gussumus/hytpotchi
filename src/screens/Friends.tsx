@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { activeAccount, useStore } from '../store'
-import { useMainBadges, type Badge } from '../lib/badges'
+import { isPlusNick, useMainBadges, type Badge } from '../lib/badges'
 import { BadgeMark } from '../components/Badges'
 import { api } from '../lib/ipc'
 import { hashString, ACCENTS, loaderName } from '../lib/format'
@@ -551,7 +551,7 @@ function FriendRow({
     <div className={`friend-row ${f.online ? 'online' : ''} ${f.host ? 'hosting' : ''}`} style={{ animationDelay: `${Math.min(index, 10) * 30}ms` }}>
       <Initial name={f.nick} status={f.status} />
       <div className="friend-text">
-        <strong className="friend-nick">
+        <strong className={`friend-nick ${isPlusNick(f.nick) ? 'plus-nick' : ''}`} title={isPlusNick(f.nick) ? 'Подписчик Hytpotchi Plus' : undefined}>
           {f.nick}
           <BadgeMark badge={badge} />
         </strong>

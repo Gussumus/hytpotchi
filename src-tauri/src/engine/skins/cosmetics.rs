@@ -414,7 +414,7 @@ pub async fn achievements(http: &HttpClient, vault: &SecretsVault, server: &str,
 
 /// «Пригласи друга»: me | enter {code} | device {device, played}; код блогера: promo/me | promo/enter {code}; оценка: rate/me | rate/vote
 pub async fn referral(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, action: &str, body: Value) -> Result<Value> {
-    let path = if action.starts_with("promo/") || action.starts_with("rate/") || action.starts_with("badges/") || action.starts_with("events/") || action.starts_with("servers/") { action.to_string() } else { format!("referral/{action}") };
+    let path = if action.starts_with("promo/") || action.starts_with("rate/") || action.starts_with("badges/") || action.starts_with("events/") || action.starts_with("servers/") || action.starts_with("plus/") { action.to_string() } else { format!("referral/{action}") };
     authed(http, vault, account, |c| c.post(format!("{server}/api/{path}")).json(&body)).await
 }
 
@@ -641,6 +641,7 @@ fn site_proxy_url(url: &Url) -> Option<Url> {
     let nick = path.strip_prefix("/api/cosmetics/").filter(|n| !n.is_empty() && !n.contains('/'));
     let allowed = matches!(path, "/api/shop/buy" | "/api/shop/mine" | "/api/events/going" | "/api/servers/play" | "/api/servers/report")
         || path.starts_with("/api/shop/payment/")
+        || matches!(path, "/api/plus/me" | "/api/plus/cape" | "/api/plus/profile" | "/api/plus/vote" | "/api/plus/claim" | "/api/plus/trial")
         || nick.is_some();
     if !allowed || url.query().is_some() {
         return None;

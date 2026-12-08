@@ -42,6 +42,8 @@ jobs:
           node --experimental-strip-types server/skins/test/events.test.mjs
           node --experimental-strip-types server/skins/test/servers.test.mjs
           node --experimental-strip-types server/skins/test/themes.test.mjs
+          node --experimental-strip-types server/skins/test/plus.test.mjs
+          node --experimental-strip-types server/skins/test/makers.test.mjs
           node --experimental-strip-types server/skins/test/shots.test.mjs
           node --experimental-strip-types server/skins/test/badges.test.mjs
           node --experimental-strip-types server/skins/test/cosmetics.test.mjs

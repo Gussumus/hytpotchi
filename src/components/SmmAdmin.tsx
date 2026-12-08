@@ -89,7 +89,7 @@ export function SmmAdmin({ accountId, staff, owner }: { accountId: string; staff
     <>
       <PostsPanel accountId={accountId} staff={staff} />
       {staff && <ChannelsPanel accountId={accountId} owner={owner} />}
-      <BloggersPanel accountId={accountId} owner={owner} />
+      <BloggersPanel accountId={accountId} owner={owner} mode="manage" />
     </>
   )
 }
@@ -489,8 +489,12 @@ function ChannelsPanel({ accountId, owner }: { accountId: string; owner: boolean
 
 // ---------- Блогеры ----------
 
-/** payOnly — бухгалтер (ROADMAP 35): видит начисления и отмечает выплаты, но не меняет процент и состав */
-export function BloggersPanel({ accountId, owner, payOnly = false }: { accountId: string; owner: boolean; payOnly?: boolean }) {
+/**
+ * Блогеры. mode 'manage' — SMM: состав, код и процент (процент и код меняет владелец), без денег.
+ * mode 'pay' — «Выплаты»: только те, кому начислено, сколько должны и «Отметить выплату» (canPay — владелец и бухгалтер).
+ */
+export function BloggersPanel({ accountId, owner, mode, canPay = false }: { accountId: string; owner: boolean; mode: 'manage' | 'pay'; canPay?: boolean }) {
+  const payOnly = mode === 'pay'
   const toast = useStore((s) => s.toast)
   const { data, error, busy, load } = useCall<{ bloggers: BloggerView[] }>(accountId, 'smm/bloggers')
   const [nick, setNick] = useState('')
@@ -512,7 +516,9 @@ export function BloggersPanel({ accountId, owner, payOnly = false }: { accountId
     }
   }
 
-  const list = data?.bloggers ?? []
+  const all = data?.bloggers ?? []
+  // В «Выплатах» — только те, кому что-то начислено или уже платили
+  const list = payOnly ? all.filter((b) => b.owed > 0 || b.payouts.length > 0) : all
   const owedAll = list.reduce((n, b) => n + b.owed, 0)
 
   return (
@@ -520,15 +526,23 @@ export function BloggersPanel({ accountId, owner, payOnly = false }: { accountId
       <PanelHead
         icon={<IconUsers size={18} />}
         title="Блогеры"
-        hint="Блогер продвигает Hytpotchi на своём канале. Его зрители вводят код в «Аккаунтах» (первые 30 дней после регистрации) — с их покупок блогеру начисляется процент. Деньги платите вы сами, а здесь отмечаете выплату."
+        hint={
+          payOnly
+            ? 'Процент с покупок зрителей, которые ввели код блогера. Деньги переводите сами, здесь отмечаете выплату.'
+            : 'Блогер продвигает Hytpotchi на своём канале. Его зрители вводят код в «Аккаунтах» (первые 30 дней после регистрации) — с их покупок блогеру начисляется процент. Начисления и выплаты — в разделе «Выплаты».'
+        }
       >
-        {(owner || payOnly) && owedAll > 0 && <span className="tag strong">к выплате {money(owedAll)}</span>}
+        {payOnly && owedAll > 0 && <span className="tag strong">к выплате {money(owedAll)}</span>}
         <RefreshButton busy={busy} onClick={() => void load()} />
       </PanelHead>
       {!data ? (
         error ? <Failed error={error} onRetry={() => void load()} /> : <Loading />
       ) : !list.length ? (
-        <Empty icon={<IconUsers size={20} />} title="Блогеров пока нет" text="Добавьте ник блогера ниже — у него появится свой код." />
+        payOnly ? (
+          <Empty icon={<IconUsers size={20} />} title="Блогерам пока ничего не начислено" />
+        ) : (
+          <Empty icon={<IconUsers size={20} />} title="Блогеров пока нет" text="Добавьте ник блогера ниже — у него появится свой код." />
+        )
       ) : (
         <div className="admin-list">
           {list.map((b) => (
@@ -537,6 +551,7 @@ export function BloggersPanel({ accountId, owner, payOnly = false }: { accountId
               b={b}
               owner={owner}
               payOnly={payOnly}
+              canPay={canPay}
               open={open === b.nick}
               saving={saving}
               onToggle={() => setOpen(open === b.nick ? null : b.nick)}
@@ -561,6 +576,7 @@ function BloggerRow({
   b,
   owner,
   payOnly,
+  canPay,
   open,
   saving,
   onToggle,
@@ -569,6 +585,7 @@ function BloggerRow({
   b: BloggerView
   owner: boolean
   payOnly: boolean
+  canPay: boolean
   open: boolean
   saving: boolean
   onToggle: () => void
@@ -593,7 +610,7 @@ function BloggerRow({
         </div>
       </button>
       {!b.active && <span className="tag">роль снята</span>}
-      {b.owed > 0 && <span className="tag strong">должны {money(b.owed)}</span>}
+      {payOnly && b.owed > 0 && <span className="tag strong">должны {money(b.owed)}</span>}
       {b.active && !payOnly && (
         <div className="admin-item-actions">
           <ConfirmButton question={`Убрать ${b.nick} из блогеров? Код перестанет работать, статистика останется.`} yes="Убрать" disabled={saving} onConfirm={() => void run('admins', { remove: b.nick.toLowerCase(), role: 'promoter' }, `${b.nick} больше не блогер`)}>
@@ -604,9 +621,9 @@ function BloggerRow({
       {open && (
         <div className="smm-blogger-details">
           <BloggerStats b={b} />
-          {(owner || payOnly) && (
+          {((owner && !payOnly) || (payOnly && canPay && b.owed > 0)) && (
             <div className="smm-blogger-owner">
-              {owner && <div className="smm-channel-form">
+              {owner && !payOnly && <div className="smm-channel-form">
                 <label className="field">
                   <span>Процент с покупок</span>
                   <input type="number" min={0} max={50} step={0.5} value={percent} onChange={(e) => setPercent(e.target.value)} />
@@ -623,7 +640,7 @@ function BloggerRow({
                   Сохранить
                 </button>
               </div>}
-              {b.owed > 0 && (
+              {payOnly && canPay && b.owed > 0 && (
                 <div className="smm-channel-form">
                   <label className="field">
                     <span>Выплачено, ₽</span>

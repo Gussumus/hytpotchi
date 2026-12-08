@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { api } from '../lib/ipc'
 import { ConfirmButton, Empty, Failed, Loading, PanelHead, RefreshButton } from './AdminUi'
-import { IconCheck, IconImage, IconPlus, IconReceipt, IconTrash, IconX } from './Icons'
+import { IconCheck, IconImage, IconPlus, IconTrash, IconX } from './Icons'
 import { ThemeSwatch } from './ThemesShop'
 import { Slider } from './AppearanceSettings'
 
@@ -84,7 +84,7 @@ const NEW: Omit<Theme, 'id' | 'author' | 'authorName' | 'status' | 'price' | 'sa
 }
 
 /** «Темы» (ROADMAP 20, 36): дизайнер делает, админ ставит цену и публикует */
-export function ThemesAdmin({ accountId, staff, owner, me }: { accountId: string; staff: boolean; owner: boolean; me: string }) {
+export function ThemesAdmin({ accountId, staff, me }: { accountId: string; staff: boolean; me: string }) {
   const toast = useStore((s) => s.toast)
   const [themes, setThemes] = useState<Theme[] | null>(null)
   const [designers, setDesigners] = useState<Designer[]>([])
@@ -212,7 +212,6 @@ export function ThemesAdmin({ accountId, staff, owner, me }: { accountId: string
           </div>
         )}
       </section>
-      {staff && <DesignersPanel accountId={accountId} owner={owner} canPay={owner} />}
     </>
   )
 }
@@ -443,113 +442,3 @@ function ThemePreview({ t, image, video }: { t: typeof NEW; image: string | null
   )
 }
 
-/** Дизайнеры: процент с продаж (владелец), начисления и выплаты (владелец, бухгалтер) */
-export function DesignersPanel({ accountId, owner, canPay }: { accountId: string; owner: boolean; canPay: boolean }) {
-  const toast = useStore((s) => s.toast)
-  const [list, setList] = useState<Designer[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [nick, setNick] = useState('')
-  const [percent, setPercent] = useState('20')
-  const [pay, setPay] = useState<{ nick: string; sum: string; note: string } | null>(null)
-
-  const load = useCallback(async () => {
-    try {
-      setList((await api.adminCall<{ designers: Designer[] }>(accountId, 'themes/designers')).designers)
-      setError(null)
-    } catch (e) {
-      setError((e as Error).message)
-    }
-  }, [accountId])
-  useEffect(() => void load(), [load])
-
-  const run = async (op: string, body: Record<string, unknown>, done: string) => {
-    setBusy(true)
-    try {
-      await api.adminCall(accountId, op, body)
-      toast('success', done)
-      await load()
-      return true
-    } catch (e) {
-      toast('error', (e as Error).message)
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <section className="admin-panel">
-      <PanelHead icon={<IconReceipt size={16} />} title="Дизайнеры тем" hint="Процент с каждой продажи темы. Выплаты — вручную, здесь только отмечаются" />
-      {owner && (
-        <form
-          className="row theme-percent"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void run('themes/percent', { nick: nick.trim(), percent: Number(percent) }, `${nick.trim()}: ${percent}% с продаж`).then((ok) => ok && setNick(''))
-          }}
-        >
-          <input value={nick} placeholder="Ник дизайнера" maxLength={16} onChange={(e) => setNick(e.target.value)} />
-          <input type="number" min={0} max={90} step={0.5} value={percent} onChange={(e) => setPercent(e.target.value)} aria-label="Процент" />
-          <span>%</span>
-          <button className="btn sm" disabled={busy || !/^[A-Za-z0-9_]{3,16}$/.test(nick.trim())}>
-            Задать процент
-          </button>
-        </form>
-      )}
-      {error ? (
-        <Failed error={error} onRetry={() => void load()} />
-      ) : list === null ? (
-        <Loading />
-      ) : list.length === 0 ? (
-        <p className="muted small">Пока никому не задан процент — продажи тем дизайнерам не начисляются.</p>
-      ) : (
-        <div className="admin-list">
-          {list.map((d) => {
-            const owed = d.earned - d.paid
-            return (
-              <div key={d.nick} className="admin-item">
-                <div className="admin-item-main">
-                  <div className="admin-item-title">
-                    <strong>{d.nick}</strong> <span className="muted small">{d.percent}% с продаж</span>
-                  </div>
-                  <div className="muted small">
-                    продаж: {d.sales} · начислено {rub(d.earned)} · выплачено {rub(d.paid)} · <strong>к выплате {rub(owed)}</strong>
-                  </div>
-                  {d.payouts.slice(0, 3).map((p) => (
-                    <div key={p.at} className="muted small">
-                      {new Date(p.at).toLocaleDateString('ru-RU')} — {rub(p.sum)} ({p.by}){p.note ? `: ${p.note}` : ''}
-                    </div>
-                  ))}
-                  {pay?.nick === d.nick && (
-                    <form
-                      className="row mod-actions"
-                      onSubmit={(e) => {
-                        e.preventDefault()
-                        void run('themes/payout', { nick: d.nick, sum: Number(pay.sum), note: pay.note }, `Выплата ${d.nick} отмечена`).then((ok) => ok && setPay(null))
-                      }}
-                    >
-                      <input type="number" min={0.01} step={0.01} value={pay.sum} onChange={(e) => setPay({ ...pay, sum: e.target.value })} aria-label="Сумма, ₽" />
-                      <input value={pay.note} maxLength={200} placeholder="Как выплачено" onChange={(e) => setPay({ ...pay, note: e.target.value })} />
-                      <button type="button" className="btn ghost sm" onClick={() => setPay(null)}>
-                        Отмена
-                      </button>
-                      <button className="btn sm" disabled={busy || !(Number(pay.sum) > 0) || Number(pay.sum) * 100 > owed + 0.5}>
-                        Отметить
-                      </button>
-                    </form>
-                  )}
-                </div>
-                {canPay && owed > 0 && pay?.nick !== d.nick && (
-                  <button className="btn ghost sm" onClick={() => setPay({ nick: d.nick, sum: String(owed / 100), note: '' })}>
-                    Выплатить…
-                  </button>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      )}
-    </section>
-  )
-}

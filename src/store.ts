@@ -24,7 +24,7 @@ import {
 import { festive, themeOf, type HolidayInfo } from './lib/holiday'
 import { referralHello, referralPlayed } from './lib/referral'
 
-export type Screen = 'home' | 'instance' | 'content' | 'friends' | 'skins' | 'cosmetics' | 'accounts' | 'settings' | 'admin'
+export type Screen = 'home' | 'instance' | 'content' | 'friends' | 'skins' | 'cosmetics' | 'accounts' | 'settings' | 'plus' | 'admin'
 
 export type Modal =
   | { type: 'create' }

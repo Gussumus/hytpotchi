@@ -16,7 +16,7 @@ import { IconPlus, IconTrash } from './Icons'
 
 type Target = 'all' | Screen
 
-const TARGETS: Target[] = ['all', 'home', 'instance', 'content', 'friends', 'skins', 'cosmetics', 'accounts', 'settings', 'admin']
+const TARGETS: Target[] = ['all', 'home', 'instance', 'content', 'friends', 'skins', 'cosmetics', 'accounts', 'plus', 'settings', 'admin']
 
 export function Slider({
   label,

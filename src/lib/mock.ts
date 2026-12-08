@@ -285,7 +285,7 @@ function pickBrowserFile(accept: string): Promise<File | null> {
 let demoCosmetics: string[] = ['top_hat']
 // Демо-магазин: «оплата» проходит на второй проверке статуса
 let demoOwned: string[] = []
-const demoPayments = new Map<string, { item: string; checks: number; to?: string }>()
+const demoPayments = new Map<string, { item: string; checks: number; to?: string; done?: boolean }>()
 /** Демо: колокольчик прочитан до этого времени */
 let demoNoticesRead = 0
 /** Демо: подарок от Alex уже показали */
@@ -610,7 +610,8 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
             : c,
       )
       const sale = { id: 'newyear', name: 'Новый год', discount: 20, items: saleItems, until: Date.now() + 5 * 86_400_000, bundle: 'bundle_newyear' }
-      return r({ ...cosmeticsDemo, items, shop: true, sales: [sale], sale })
+      const monthItem = demoPlusConfig.monthItem
+      return r({ ...cosmeticsDemo, items: items.map((c) => (c.id === monthItem ? { ...c, plusOnly: true } : c)), shop: true, sales: [sale], sale, plusPrice: 499, plusDiscount: 20 })
     }
     case 'holiday_get':
       return r({ holiday: demoHoliday() })
@@ -623,6 +624,22 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'referral_call': {
       await sleep(250)
       const body = (args.body ?? {}) as Record<string, unknown>
+      // Hytpotchi Plus (ROADMAP 26)
+      if (String(args.action).startsWith('plus/')) {
+        const a = String(args.action)
+        if (a === 'plus/cape') demoPlus.capeMode = body.mode === 'own' ? 'own' : 'plus'
+        if (a === 'plus/profile') demoPlus.profile = { bg: String(body.bg), caption: String(body.caption ?? '').slice(0, 60) }
+        if (a === 'plus/vote' && demoPlus.vote) demoPlus.vote.my = String(body.item)
+        if (a === 'plus/claim') {
+          demoPlus.until = Date.now() + 3 * 86_400_000
+          demoPlus.trial.pending = null
+        }
+        if (a === 'plus/trial') {
+          if (String(body.to).toLowerCase() === 'steve') throw new Error('У Steve уже был Plus или пробник — пробник только для новых')
+          demoPlus.trial.canGive = false
+        }
+        return r(demoPlusView())
+      }
       // «Пожаловаться» на партнёрский сервер (ROADMAP 38)
       if (args.action === 'servers/report') {
         if (String(body.reason ?? '').trim().length < 3) throw new Error('Напишите, что не так, — хотя бы пару слов')
@@ -786,7 +803,12 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       const p = demoPayments.get(String(args.paymentId))
       if (!p) throw new Error('Платёж не найден')
       p.checks++
-      if (p.checks >= 2 && !p.to && !demoOwned.includes(p.item)) demoOwned = [...demoOwned, p.item]
+      if (p.checks >= 2 && p.item === 'plus_30d' && !p.to && !p.done) {
+        p.done = true
+        demoPlus.until = Math.max(demoPlus.until, Date.now()) + 30 * 86_400_000
+        demoPlus.paidUntil = demoPlus.until
+        if (!demoOwned.includes(demoPlusConfig.monthItem)) demoOwned = [...demoOwned, demoPlusConfig.monthItem]
+      } else if (p.checks >= 2 && !p.to && p.item !== 'plus_30d' && !demoOwned.includes(p.item)) demoOwned = [...demoOwned, p.item]
       return r({ status: p.checks >= 2 ? 'succeeded' : 'pending', item: p.item, owned: demoOwned, to: p.to ?? null, gift: p.to && p.checks >= 2 ? 'to' : null })
     }
     case 'hytpotchi_cape_upload':
@@ -1301,6 +1323,9 @@ function demoThemesOp(action: string, body: Record<string, unknown>): unknown {
   }
   return null
 }
+const demoMakers: { nick: string; percent: number; earned: number; paid: number; sales: number; payouts: { sum: number; note: string; by: string; at: number }[] }[] = [
+  { nick: 'blockmaster', percent: 25, earned: 74_250, paid: 30_000, sales: 12, payouts: [{ sum: 30_000, note: 'перевод на карту', by: 'Hytpotchi', at: Date.now() - 6 * 86_400_000 }] },
+]
 const demoTeam: Record<string, string[]> = {
   admins: ['helper'], support: ['answerer'], modelers: ['blockmaster'], smm: ['smmqueen'], promoters: ['streamer'],
   moderators: ['answerer'], serveradmins: [], accountants: [], designers: [], organizers: [], partners: [],
@@ -1328,6 +1353,41 @@ let demoPosts: DemoPost[] = [
   { id: 'p1', author: 'smmqueen', text: 'Hytpotchi 2.8.0 вышел: подарки друзьям, уведомления и режимы «Ускорить».', link: '', channels: ['telegram', 'discord'], status: 'published', created: Date.now() - 2 * 86_400_000, updated: Date.now() - 2 * 86_400_000, publishedAt: Date.now() - 2 * 86_400_000, results: { telegram: { ok: true, url: 'https://t.me/hytpotchi/12' }, discord: { ok: true } } },
 ]
 let demoRate: { vote: string | null; text: string } = { vote: null, text: '' }
+
+// Hytpotchi Plus в демо: подписки нет, но друг Alex подарил пробник
+const demoPlusAdmin = { price: 499, discount: 20, cape: 'demo' as string | null }
+const demoPlusConfig = { monthItem: 'halo', options: ['crown', 'santa_hat'] }
+const demoPlus = {
+  until: 0,
+  paidUntil: 0,
+  capeMode: 'plus' as 'plus' | 'own',
+  profile: null as { bg: string; caption: string } | null,
+  trial: { canGive: true, pending: { from: 'Alex', at: Date.now() - 3_600_000 } as { from: string; at: number } | null },
+  vote: { my: null as string | null },
+}
+function demoPlusView() {
+  const now = Date.now()
+  const d = new Date()
+  const next = `${d.getMonth() === 11 ? d.getFullYear() + 1 : d.getFullYear()}-${String((d.getMonth() + 1) % 12 + 1).padStart(2, '0')}`
+  const paid = demoPlus.paidUntil > now
+  return {
+    active: demoPlus.until > now,
+    until: demoPlus.until || null,
+    paid,
+    trialOnly: demoPlus.until > now && !paid,
+    price: 499,
+    discount: 20,
+    monthItem: demoPlusConfig.monthItem,
+    months: paid ? [`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`] : [],
+    capeMode: demoPlus.capeMode,
+    cape: true,
+    everHad: demoPlus.until > 0,
+    trial: { canGive: paid && demoPlus.trial.canGive, pending: demoPlus.until > 0 ? null : demoPlus.trial.pending },
+    vote: { month: next, open: true, options: demoPlusConfig.options, my: demoPlus.vote.my },
+    profile: demoPlus.profile,
+    bgs: ['aurora', 'sunset', 'night', 'forest', 'nether', 'end'],
+  }
+}
 let demoAuto = { announce: true, release: true, sale: true, link: '' }
 let demoChannels: { telegram: { chat: string } | null; discord: { webhook: string } | null; vk: { group: string; token: string } | null } = { telegram: { chat: '@hytpotchi' }, discord: { webhook: '…x9Qa' }, vk: null }
 const demoBlogger = {
@@ -1474,6 +1534,54 @@ function demoAdmin(action: string, body: Record<string, unknown>): unknown {
   if (action === 'shots/delete') return { shots: demoFriendShots().filter((x) => x.id !== body.id) }
   if (action.startsWith('smm/')) return demoSmm(action, body)
   if (action === 'themes' || action.startsWith('themes/')) return demoThemesOp(action, body)
+  if (action === 'makers' || action.startsWith('makers/')) {
+    if (action === 'makers/me') return { maker: demoMakers.find((m) => m.nick === 'blockmaster') ?? null }
+    if (action === 'makers/percent') {
+      const nick = String(body.nick).toLowerCase()
+      let m = demoMakers.find((x) => x.nick === nick)
+      if (!m) demoMakers.push((m = { nick, percent: 0, earned: 0, paid: 0, sales: 0, payouts: [] }))
+      m.percent = Number(body.percent)
+      return { maker: m }
+    }
+    if (action === 'makers/payout') {
+      const m = demoMakers.find((x) => x.nick === String(body.nick).toLowerCase())!
+      const sum = Math.round(Number(body.sum) * 100)
+      if (sum > m.earned - m.paid) throw new Error('Это больше, чем начислено')
+      m.paid += sum
+      m.payouts.unshift({ sum, note: String(body.note ?? ''), by: 'Hytpotchi', at: Date.now() })
+      return { maker: m }
+    }
+    return { makers: demoMakers }
+  }
+  if (action === 'plus' || action.startsWith('plus/')) {
+    if (action === 'plus/config') {
+      if (body.price !== undefined) demoPlusAdmin.price = Number(body.price)
+      if (body.discount !== undefined) demoPlusAdmin.discount = Number(body.discount)
+    }
+    if (action === 'plus/cape') demoPlusAdmin.cape = body.data ? 'demo' : null
+    if (action === 'plus/grant') return { nick: body.nick, until: Date.now() + Number(body.days) * 86_400_000 }
+    const d = new Date()
+    const m = (k: number) => {
+      const x = new Date(d.getFullYear(), d.getMonth() + k, 1)
+      return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`
+    }
+    const day = 86_400_000
+    return {
+      subs: [
+        { nick: 'Alex', until: Date.now() + 12 * day, paidUntil: Date.now() + 12 * day, active: true, trialOnly: false, months: 3, periods: 3 },
+        { nick: 'Kira_mc', until: Date.now() + 2 * day, paidUntil: 0, active: true, trialOnly: true, months: 0, periods: 0 },
+        { nick: 'Steve', until: Date.now() - 9 * day, paidUntil: Date.now() - 9 * day, active: false, trialOnly: false, months: 1, periods: 1 },
+      ],
+      stats: { active: 2, renewed: 1, lapsed: 1, total: 3 },
+      config: { price: demoPlusAdmin.price, discount: demoPlusAdmin.discount, cape: demoPlusAdmin.cape },
+      months: [
+        { month: m(0), item: 'halo', winner: null, vote: null },
+        { month: m(1), item: null, winner: 'crown', vote: { options: ['crown', 'santa_hat'], counts: { crown: 4, santa_hat: 2 } } },
+        { month: m(2), item: null, winner: null, vote: null },
+      ],
+      income: { month: 149_700, year: 898_200, count: 3 },
+    }
+  }
   if (action === 'referral' || action === 'referral/set') {
     if (action === 'referral/set') demoRefConfig = { friend: (body.friend as string) || null, three: (body.three as string) || null }
     return { config: demoRefConfig, stats: { entered: 14, rewarded: 9, blocked: 2 } }
@@ -1540,13 +1648,13 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
   switch (action) {
     case 'me': {
       const access = demoStaff()
-        ? ['support', 'stats', 'sales', 'models', 'themes', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'money', 'servers', 'partner', 'events', ...(role === 'owner' ? ['server'] : []), 'telegram']
+        ? ['support', 'stats', 'sales', 'models', 'themes', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'money', 'payouts', 'servers', 'partner', 'events', 'plus', ...(role === 'owner' ? ['server'] : []), 'telegram']
         : role === 'support'
           ? ['support', 'players', 'telegram']
           : role === 'designer'
           ? ['themes', 'telegram']
           : role === 'accountant'
-            ? ['money', 'telegram']
+            ? ['money', 'payouts', 'telegram']
             : role === 'smm'
             ? ['smm']
             : role === 'promoter'

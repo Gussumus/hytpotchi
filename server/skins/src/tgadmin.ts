@@ -60,6 +60,17 @@ export const TG_OPS = [
   'models',
   'models/approve',
   'models/reject',
+  // Новые разделы (2026-12-08): заявки серверов, одобрение событий и постов SMM, сводка денег
+  'servers',
+  'servers/approve',
+  'servers/reject',
+  'events',
+  'events/publish',
+  'events/reject',
+  'smm/posts',
+  'smm/publish',
+  'smm/reject',
+  'money',
 ]
 
 const enc = new TextEncoder()
@@ -307,7 +318,15 @@ function json(body: unknown, status = 200): Response {
 }
 
 /** Какие разделы мини-приложения видны роли */
-export const tgAccess = (role: StaffRole) => (role.staff ? ['support', 'models'] : ['support'])
+export function tgAccess(role: StaffRole): string[] {
+  const out: string[] = []
+  if (mayRun(role, 'support', {})) out.push('support')
+  if (mayRun(role, 'servers', {})) out.push('servers')
+  // Одобряют события и посты SMM — владелец и админы
+  if (role.staff) out.push('review', 'models')
+  if (mayRun(role, 'money', {})) out.push('money')
+  return out
+}
 
 /** Сеанс мини-приложения → роль (проверяется заново на каждом действии: могли снять роль) */
 async function sessionRole(env: AdminEnv, request: Request): Promise<StaffRole | null> {
@@ -316,8 +335,8 @@ async function sessionRole(env: AdminEnv, request: Request): Promise<StaffRole |
   const nick = await tgGet<string>(env, `tgs:${session}`)
   if (!nick) return null
   const role = await roleOfNick(env, nick)
-  // Модельеры — только в лаунчере
-  return role && role.support ? role : null
+  // Пускаем, если хоть один раздел мини-приложения роли положен (модельеры, SMM, блогеры — только в лаунчере)
+  return role && tgAccess(role).length ? role : null
 }
 
 /** Маршруты Telegram; null — путь не наш */
@@ -334,7 +353,7 @@ export async function handleTelegram(request: Request, env: AdminEnv, path: stri
     const nick = await tgGet<string>(env, `tg:${user.id}`)
     if (!nick) return json({ error: 'Этот Telegram не привязан. В лаунчере: «Админ» → «Telegram» → «Привязать».' }, 403)
     const role = await roleOfNick(env, nick)
-    if (!role?.support) return json({ error: 'Админка в Telegram — для владельца, админов и «Поддержки».' }, 403)
+    if (!role || !tgAccess(role).length) return json({ error: 'Для вашей роли в Telegram-админке разделов нет — всё в лаунчере.' }, 403)
     const session = hex(crypto.getRandomValues(new Uint8Array(24)).buffer)
     await tgPut(env, `tgs:${session}`, role.nick, SESSION_TTL)
     return json({ session, nick: role.nick, role: role.role, access: tgAccess(role) })

@@ -120,6 +120,27 @@ export interface CosmeticDef {
   meshes?: CosmeticMeshPart[]
   /** Снят с продажи: не купить, но у кого он есть — носят (виден только им) */
   retired?: boolean
+  /** Эксклюзив месяца Plus: не продаётся, его получают подписчики */
+  plusOnly?: boolean
+}
+
+/** Hytpotchi Plus (ROADMAP 26): ответ /api/plus/me */
+export interface PlusView {
+  active: boolean
+  until: number | null
+  paid: boolean
+  trialOnly: boolean
+  price: number
+  discount: number
+  monthItem: string | null
+  months: string[]
+  capeMode: 'plus' | 'own'
+  cape: boolean
+  everHad: boolean
+  trial: { canGive: boolean; pending: { from: string; at: number } | null }
+  vote: { month: string; open: boolean; options: string[]; my: string | null } | null
+  profile: { bg: string; caption: string } | null
+  bgs: string[]
 }
 
 export interface SkinProfile {

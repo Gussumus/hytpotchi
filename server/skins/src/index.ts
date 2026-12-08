@@ -56,6 +56,9 @@ import { BadgeError, badgesOf, BADGES, MAX_BATCH, mainBadges, setMain } from './
 import { beatAllowed, cronCheck, onBeat, telegramDiag } from './monitor.ts'
 import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
+import {
+  capeFor, claimTrial, giveTrial, monthItemFor, plusConfig, plusOf, PlusError, plusReminders, plusView, publicPlus, setCapeMode, setProfile, votePlus,
+} from './plus.ts'
 import { autoCron } from './smm-auto.ts'
 import {
   ShopError,
@@ -315,6 +318,16 @@ const worker = {
     } catch (e) {
       console.error('События и объявления', e)
     }
+    // Plus: напомнить за 3 дня и в последний день (раз в час достаточно)
+    if (minute === 0 && env.FRIENDS) {
+      try {
+        await plusReminders(env, async (nick, text) => {
+          await hubOf(env).fetch(new Request('https://hub/internal/admin/notify', { method: 'POST', body: JSON.stringify({ nick, kind: 'gift', text }) }))
+        })
+      } catch (e) {
+        console.error('Plus: напоминания', e)
+      }
+    }
     // Партнёрские серверы: опросить, упавшие больше суток — скрыть (ROADMAP 34)
     try {
       const { connect } = await import('cloudflare:sockets')
@@ -479,7 +492,8 @@ async function route(request: Request, env: Env): Promise<Response> {
       const raw = await env.SKINS.get(`profile:${name.toLowerCase()}`)
       if (!raw) return error('not found', 404)
       const p = JSON.parse(raw) as Profile
-      const cape = await env.SKINS.get(`cape:${name.toLowerCase()}`)
+      // Плащ Plus вместо своего, если подписка активна и игрок не выбрал «мой плащ» (ROADMAP 26)
+      const cape = await capeFor(env, name, await env.SKINS.get(`cape:${name.toLowerCase()}`))
       return json({ username: p.username, skins: { [p.model]: p.hash }, ...(cape ? { cape } : {}) }, 200, 'public, max-age=60')
     }
 
@@ -563,8 +577,12 @@ async function route(request: Request, env: Env): Promise<Response> {
       // Мод в игре получает и черновики модельеров — чтобы автор увидел свой на себе (и другие на нём)
       const forMod = (request.headers.get('user-agent') ?? '').startsWith('HytpotchiCosmetics/')
       // ?retired=1 — с предметами, снятыми с продажи (пометка retired): новый лаунчер и сайт показывают их купившим
-      const { items, sales, sale } = catalogWithSales(await currentSales(env), forMod, url.searchParams.get('retired') === '1')
-      const res = json({ version: CATALOG_VERSION, shop: shopEnabled(env), items, sales, sale }, 200, 'public, max-age=60')
+      const { items: all, sales, sale } = catalogWithSales(await currentSales(env), forMod, url.searchParams.get('retired') === '1')
+      // Предметы месяца Plus: в магазине не продаются (лаунчер показывает «только Plus»)
+      const pc = await plusConfig(env)
+      const exclusive = new Set([...Object.values(pc.monthItems), ...Object.keys(pc.vote).map((m) => monthItemFor(pc, m))].filter(Boolean))
+      const items = exclusive.size ? all.map((i) => (exclusive.has(i.id) ? { ...i, plusOnly: true } : i)) : all
+      const res = json({ version: CATALOG_VERSION, shop: shopEnabled(env), items, sales, sale, plusPrice: pc.price, plusDiscount: pc.discount }, 200, 'public, max-age=60')
       res.headers.set('vary', 'user-agent')
       return cors(res)
     }
@@ -576,7 +594,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       const real = await cosmeticsNick(env, name)
       const raw = (await env.SKINS.get(`profile:${real.toLowerCase()}`)) ?? (await env.SKINS.get(`profile:${name.toLowerCase()}`))
       const p = raw ? (JSON.parse(raw) as Profile) : null
-      const cape = await env.SKINS.get(`cape:${real.toLowerCase()}`)
+      const cape = await capeFor(env, real, await env.SKINS.get(`cape:${real.toLowerCase()}`))
       const cos = await env.SKINS.get(`cos:${real.toLowerCase()}`)
       const own = await owned(env, real)
       const registered = (await nickAccess(request, env, real)) !== 'free'
@@ -589,6 +607,7 @@ async function route(request: Request, env: Env): Promise<Response> {
           cape: cape ? `${url.origin}/textures/${cape}` : null,
           worn: (await nickBanned(env, real)) ? [] : cleanSelection(cos ? JSON.parse(cos) : [], own, real),
           owned: own.length,
+          plus: await publicPlus(env, real),
         },
         200,
         'public, max-age=30',
@@ -612,6 +631,37 @@ async function route(request: Request, env: Env): Promise<Response> {
       return json(await achievements(env, nick, ids))
     }
     // Значки у ника (badges.ts, ROADMAP 39): свои, выбрать главный, главные значки списка ников
+    // Подписка Plus (ROADMAP 26): экран «Plus» в «Косметике»
+    if (path.startsWith('/api/plus/') && request.method === 'POST') {
+      const nick = await tokenNick(request, env)
+      if (!nick) return error('Войдите в аккаунт Hytpotchi', 401)
+      const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+      try {
+        if (path === '/api/plus/me') return json(await plusView(env, nick))
+        if (path === '/api/plus/cape') return json(await setCapeMode(env, nick, body.mode))
+        if (path === '/api/plus/profile') return json(await setProfile(env, nick, body.bg, body.caption))
+        if (path === '/api/plus/vote') return json(await votePlus(env, nick, body.item))
+        if (path === '/api/plus/claim') {
+          const r = await claimTrial(env, nick, body.device)
+          await hubOf(env).fetch(new Request('https://hub/internal/admin/notify', { method: 'POST', body: JSON.stringify({ nick: r.from, kind: 'gift', text: `${nick} принял(а) ваш пробник Plus — спасибо, что зовёте друзей ⭐` }) })).catch(() => {})
+          return json(await plusView(env, nick))
+        }
+        if (path === '/api/plus/trial') {
+          const raw = typeof body.to === 'string' ? body.to.trim() : ''
+          if (!NAME_RE.test(raw)) return error('Ник друга — от 3 до 16 латинских букв, цифр или _', 400)
+          const to = await cosmeticsNick(env, raw)
+          if ((await nickAccess(new Request(url), env, to)) === 'free') return error(`Игрока ${raw} нет в Hytpotchi — проверьте ник`, 404)
+          if (await nickBanned(env, to)) return error(`Аккаунт ${raw} заблокирован`, 403)
+          await giveTrial(env, nick, to)
+          await hubOf(env).fetch(new Request('https://hub/internal/admin/notify', { method: 'POST', body: JSON.stringify({ nick: to, kind: 'gift', text: `${nick} дарит вам пробник Hytpotchi Plus на 3 дня ⭐ Принять — «Косметика» → «Plus»`, from: nick }) })).catch(() => {})
+          return json(await plusView(env, nick))
+        }
+      } catch (e) {
+        if (e instanceof PlusError) return error(e.message, e.status)
+        throw e
+      }
+      return error('not found', 404)
+    }
     if (path.startsWith('/api/badges/') && request.method === 'POST') {
       const nick = await tokenNick(request, env)
       if (!nick) return error('Войдите в аккаунт Hytpotchi', 401)
@@ -621,7 +671,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         if (path === '/api/badges/main') return json({ ...(await setMain(env, nick, body.id)) })
         if (path === '/api/badges/of') {
           const nicks = Array.isArray(body.nicks) ? body.nicks.filter((n): n is string => typeof n === 'string' && NAME_RE.test(n)).slice(0, MAX_BATCH) : []
-          return json({ players: await mainBadges(env, nicks) })
+          return json({ players: await mainBadges(env, nicks), plus: await plusOf(env, nicks) })
         }
       } catch (e) {
         if (e instanceof BadgeError) return error(e.message, e.status)

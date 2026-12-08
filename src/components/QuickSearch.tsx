@@ -5,7 +5,7 @@ import { loaderName } from '../lib/format'
 import { IconPlay, IconPlus, IconSearch } from './Icons'
 
 /** Вкладки по порядку бокового меню — для Ctrl+1…8 */
-const SCREENS: Screen[] = ['home', 'content', 'friends', 'skins', 'cosmetics', 'accounts', 'settings', 'admin']
+const SCREENS: Screen[] = ['home', 'content', 'friends', 'skins', 'cosmetics', 'accounts', 'plus', 'settings', 'admin']
 
 /** Открыть поиск из любого места (кнопка в боковом меню) */
 const OPEN_EVENT = 'hyt-quick-search'
@@ -45,7 +45,7 @@ export function QuickSearch() {
         setOpen((v) => !v)
         return
       }
-      const n = /^Digit([1-8])$/.exec(e.code)
+      const n = /^Digit([1-9])$/.exec(e.code)
       // Пока открыто окно (настройки сборки, вход и т.п.), вкладку под ним не меняем
       if (n && !document.querySelector('.modal-backdrop')) {
         const screen = SCREENS[Number(n[1]) - 1]
@@ -82,7 +82,7 @@ export function QuickSearch() {
     const screens: Item[] = SCREENS.filter((s) => s !== 'admin' || staff).map((s, i) => ({
       id: `screen:${s}`,
       title: SCREEN_LABELS[s],
-      hint: `Ctrl+${i + 1}`,
+      hint: i < 9 ? `Ctrl+${i + 1}` : '',
       kind: 'screen',
       run: close(() => st.setScreen(s)),
     }))

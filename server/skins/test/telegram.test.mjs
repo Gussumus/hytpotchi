@@ -153,7 +153,7 @@ assert.equal((await call('POST', '/api/tg/session', { body: { initData: initData
 r = await call('POST', '/api/tg/session', { body: { initData: initData(owner) } })
 assert.equal(r.status, 200, JSON.stringify(r.body))
 assert.equal(r.body.role, 'owner')
-assert.deepEqual(r.body.access, ['support', 'models'])
+assert.deepEqual(r.body.access, ['support', 'servers', 'review', 'models', 'money'])
 const ses = { 'x-tg-session': r.body.session }
 
 // Игрок пишет в поддержку — уведомление в Telegram с кнопкой
@@ -186,6 +186,30 @@ assert.deepEqual(r.body.access, ['support'])
 const hs = { 'x-tg-session': r.body.session }
 assert.equal((await call('POST', '/api/tg/admin/support', { headers: hs, body: {} })).status, 200)
 assert.equal((await call('POST', '/api/tg/admin/models/approve', { headers: hs, body: { id: 'x' } })).status, 403)
+// Бухгалтер и админ серверов: в Telegram — только свои разделы
+for (const [nick, roleKey, tgUser, access, okOp, noOp] of [
+  ['Counter', 'accountant', { id: 444, username: 'counter_tg' }, ['money'], 'money', 'servers'],
+  ['SrvAdmin', 'serveradmin', { id: 555, username: 'srv_tg' }, ['servers'], 'servers', 'money'],
+]) {
+  const token = await register(nick)
+  assert.equal((await call('POST', '/api/admin/admins', { token: boss, body: { add: nick, role: roleKey } })).status, 200)
+  const c = await call('POST', '/api/admin/telegram/code', { token, body: {} })
+  assert.equal(c.status, 200, JSON.stringify(c.body))
+  await hookCall(update(`/start ${c.body.code}`, tgUser), secret)
+  const sr = await call('POST', '/api/tg/session', { body: { initData: initData(tgUser) } })
+  assert.equal(sr.status, 200, `${nick}: ${JSON.stringify(sr.body)}`)
+  assert.deepEqual(sr.body.access, access)
+  const h = { 'x-tg-session': sr.body.session }
+  assert.equal((await call('POST', `/api/tg/admin/${okOp}`, { headers: h, body: {} })).status, 200, `${nick}: ${okOp}`)
+  assert.equal((await call('POST', `/api/tg/admin/${noOp}`, { headers: h, body: {} })).status, 403, `${nick}: ${noOp}`)
+  assert.equal((await call('POST', '/api/tg/admin/support', { headers: h, body: {} })).status, 403)
+  assert.equal((await call('POST', '/api/tg/admin/events/publish', { headers: h, body: { id: 'x' } })).status, 403)
+}
+// Владелец: новые разделы открываются
+for (const op of ['servers', 'events', 'smm/posts', 'money']) {
+  const x = await call('POST', `/api/tg/admin/${op}`, { headers: ses, body: {} })
+  assert.equal(x.status, 200, `${op}: ${JSON.stringify(x.body)}`)
+}
 // Новое обращение — и «Поддержке» тоже
 sent.length = 0
 await call('POST', '/api/support/send', { token: await register('Second'), body: { text: 'Помогите' } })

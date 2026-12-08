@@ -29,7 +29,10 @@ export interface PlayerBadges {
 }
 
 const TTL = 5 * 60_000
-const cache = new Map<string, { badge: Badge | null; at: number }>()
+const cache = new Map<string, { badge: Badge | null; plus?: boolean; at: number }>()
+
+/** Подписчик ли Plus (золотой ник, ROADMAP 26) — из того же запроса, что и значки */
+export const isPlusNick = (nick: string) => !!cache.get(nick.toLowerCase())?.plus
 
 /** Забыть значки — например, после того как игрок выбрал главный или владелец выдал значок */
 export function forgetBadges(nick?: string) {
@@ -53,9 +56,10 @@ export function useMainBadges(accountId: string | null | undefined, nicks: strin
     if (missing.length === 0) return
     let alive = true
     api
-      .referral<{ players: Record<string, Badge | null> }>(accountId, 'badges/of', { nicks: missing })
-      .then(({ players }) => {
-        for (const n of missing) cache.set(n, { badge: players[n] ?? null, at: Date.now() })
+      .referral<{ players: Record<string, Badge | null>; plus?: string[] }>(accountId, 'badges/of', { nicks: missing })
+      .then(({ players, plus }) => {
+        const gold = new Set((plus ?? []).map((n) => n.toLowerCase()))
+        for (const n of missing) cache.set(n, { badge: players[n] ?? null, plus: gold.has(n), at: Date.now() })
         if (alive) setState(fromCache(key))
       })
       .catch(() => {

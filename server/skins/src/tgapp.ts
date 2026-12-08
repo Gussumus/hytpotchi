@@ -1,8 +1,8 @@
 /**
  * Страница мини-приложения «Админка Hytpotchi» в Telegram (отдаёт воркер: GET /tg/app).
  * Без сборки и зависимостей — один HTML; цвета — из темы Telegram (светлая и тёмная), акцент Hytpotchi.
- * Вход и действия — tgadmin.ts. Разделы: «Обращения» (все, кто отвечает игрокам) и «Модели»
- * на рассмотрении (владелец и админы).
+ * Вход и действия — tgadmin.ts. Разделы (по роли, tgAccess): «Обращения», «Серверы» (заявки),
+ * «Одобрить» (события и посты SMM), «Модели» на рассмотрении, «Деньги» (сводка).
  *
  * Скрипт страницы без обратных кавычек и ${…} — он целиком лежит внутри шаблонной строки TypeScript.
  */
@@ -37,8 +37,9 @@ header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 86
 .brand-title{font-weight:700;font-size:16px;letter-spacing:-.01em}
 .brand-sub{color:var(--hint);font-size:12.5px}
 .role{font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:99px;background:var(--soft);color:var(--accent)}
-.seg{display:flex;margin-top:11px;padding:3px;border-radius:12px;background:var(--bg2)}
-.seg button{flex:1;padding:8px 6px;border-radius:9px;font-size:14px;font-weight:600;color:var(--hint);transition:.18s}
+.seg{display:flex;margin-top:11px;padding:3px;border-radius:12px;background:var(--bg2);overflow-x:auto;scrollbar-width:none}
+.seg::-webkit-scrollbar{display:none}
+.seg button{flex:1 0 auto;white-space:nowrap;padding:8px 10px;border-radius:9px;font-size:14px;font-weight:600;color:var(--hint);transition:.18s}
 .seg button.on{background:var(--card);color:var(--text);box-shadow:0 1px 6px rgba(0,0,0,.18)}
 .seg .count{display:inline-block;min-width:18px;margin-left:5px;padding:0 6px;border-radius:99px;font-size:11.5px;background:var(--accent);color:var(--accent-text)}
 
@@ -116,6 +117,13 @@ textarea.input{width:100%;background:var(--bg2);border-radius:12px;padding:10px 
 @keyframes fade{from{opacity:0}}@keyframes up{from{transform:translateY(100%)}}
 pre{white-space:pre-wrap;word-break:break-word;font:11.5px/1.45 ui-monospace,Menlo,Consolas,monospace;max-height:46vh;overflow:auto;background:var(--bg2);padding:10px;border-radius:12px;margin:8px 0 12px}
 .hint{color:var(--hint);font-size:13px}
+.text{white-space:pre-wrap;word-break:break-word;margin:8px 0 10px;font-size:14.5px}
+.link{color:var(--accent);word-break:break-all;font-size:13.5px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.stat{background:var(--card);border-radius:14px;padding:10px}
+.stat .hint{font-size:12px}
+.stat b{display:block;font-size:19px;margin:2px 0}
+.row-sum{font-weight:700;flex:none}
 .toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:20;background:var(--text);color:var(--bg);padding:9px 16px;border-radius:99px;font-size:14px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.25);animation:pop .2s}
 </style>
 </head>
@@ -138,7 +146,8 @@ if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('bg_color'); tg.setBa
 var main = document.getElementById('main');
 var nav = document.getElementById('nav');
 var layer = document.getElementById('layer');
-var session = null, me = null, tab = 'support', back = null, counts = {support: 0, models: 0};
+var session = null, me = null, tab = 'support', back = null, counts = {support: 0, servers: 0, review: 0, models: 0};
+var TABS = {support: 'Обращения', servers: 'Серверы', review: 'Одобрить', models: 'Модели', money: 'Деньги'};
 var ROLES = {owner: 'владелец', admin: 'админ', support: 'поддержка'};
 var COLORS = ['#e17076', '#7bc862', '#65aadd', '#a695e7', '#ee7aae', '#6ec9cb', '#faa774', '#5ec8ff'];
 
@@ -211,8 +220,7 @@ function fail(e){
 }
 
 function renderNav(){
-  var tabs = [['support', 'Обращения']];
-  if (me.access.indexOf('models') >= 0) tabs.push(['models', 'Модели']);
+  var tabs = me.access.filter(function(k){ return TABS[k]; }).map(function(k){ return [k, TABS[k]]; });
   nav.hidden = tabs.length < 2;
   nav.innerHTML = tabs.map(function(t){
     return '<button data-tab="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '">' + t[1] + (counts[t[0]] ? '<span class="count">' + counts[t[0]] + '</span>' : '') + '</button>';
@@ -220,7 +228,10 @@ function renderNav(){
   nav.querySelectorAll('button').forEach(function(b){ b.onclick = function(){ haptic(); show(b.dataset.tab); }; });
 }
 
-function show(t){ tab = t; renderNav(); setBack(null); closeSheet(); main.className = ''; if (t === 'models') models(); else threads(); }
+function show(t){
+  tab = t; renderNav(); setBack(null); closeSheet(); main.className = '';
+  if (t === 'models') models(); else if (t === 'servers') serverApps(); else if (t === 'review') review(); else if (t === 'money') money(); else threads();
+}
 
 // Нижняя шторка: отчёт о вылете, блокировка
 function sheet(html){
@@ -391,6 +402,128 @@ function rejectSheet(id){
   };
 }
 
+// Шторка «вернуть с причиной» — общая для заявок, событий и постов
+function noteSheet(title, placeholder, okText, send){
+  var s = sheet('<h3>' + esc(title) + '</h3><textarea class="input" id="note" maxlength="300" placeholder="' + esc(placeholder) + '"></textarea>' +
+    '<div class="btns"><button class="btn" id="cancel">Отмена</button><button class="btn primary" id="ok">' + esc(okText) + '</button></div>');
+  s.querySelector('#note').focus();
+  s.querySelector('#cancel').onclick = closeSheet;
+  s.querySelector('#ok').onclick = async function(){
+    var note = s.querySelector('#note').value.trim();
+    if (note.length < 3) return toast('Напишите причину — хотя бы пару слов', 'error');
+    this.disabled = true;
+    try { await send(note); closeSheet(); } catch (e) { this.disabled = false; toast(e.message, 'error'); }
+  };
+}
+function dt(ms){ return new Date(ms).toLocaleString('ru-RU', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}); }
+var LOADERS = {vanilla: 'без модов', fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', quilt: 'Quilt'};
+
+// ── Заявки серверов ──
+async function serverApps(){
+  skeleton(3);
+  try {
+    var r = await api('servers');
+    var apps = (r.apps || []).filter(function(a){ return a.status === 'open'; });
+    var byId = {}; (r.servers || []).forEach(function(x){ byId[x.id] = x; });
+    counts.servers = apps.length; renderNav();
+    if (!apps.length) return empty('🖥️', 'Заявок нет', 'Новые заявки из бота придут сюда и уведомлением');
+    main.innerHTML = '<div class="section-title">Ждут решения · ' + apps.length + '</div>' + apps.map(function(a){
+      var d = a.data || {};
+      var who = a.from && (a.from.nick || (a.from.tg && a.from.tg.name)) || '?';
+      if (a.kind === 'address') {
+        var srv = byId[a.serverId] || {};
+        return '<div class="card" data-id="' + esc(a.id) + '" data-kind="address"><h4>Смена адреса: ' + esc(srv.name || '?') + '</h4>' +
+          '<div class="hint">от ' + esc(who) + ' · ' + ago(a.at) + '</div>' +
+          '<div class="kv"><span class="chip bad">' + esc(srv.address || '—') + '</span><span class="chip ok">→ ' + esc(d.address) + '</span></div>' +
+          '<div class="btns"><button class="btn danger reject">Отклонить</button><button class="btn primary approve">Сменить</button></div></div>';
+      }
+      return '<div class="card" data-id="' + esc(a.id) + '" data-kind="new"><h4>' + esc(d.name) + '</h4>' +
+        '<div class="hint">от ' + esc(who) + ' · ' + ago(a.at) + '</div>' +
+        '<div class="kv"><span class="chip ok">' + esc(d.address) + '</span><span class="chip warn">Minecraft ' + esc(d.version) + ' · ' + esc(LOADERS[d.loader] || d.loader || '') + '</span></div>' +
+        (d.description ? '<div class="text">' + esc(d.description) + '</div>' : '') +
+        (d.discord ? '<div class="link" style="margin-bottom:10px">' + esc(d.discord) + '</div>' : '') +
+        '<div class="btns"><button class="btn danger reject">Отклонить</button><button class="btn primary approve">Добавить</button></div></div>';
+    }).join('');
+    main.querySelectorAll('.card').forEach(function(card){
+      var id = card.dataset.id, isNew = card.dataset.kind === 'new';
+      card.querySelector('.approve').onclick = async function(){
+        if (!(await confirmBox(isNew ? 'Добавить сервер в список на «Главной»?' : 'Сменить адрес сервера?'))) return;
+        try { await api('servers/approve', {id: id}, true); toast(isNew ? 'Сервер добавлен' : 'Адрес сменён', 'ok'); serverApps(); } catch (e) { toast(e.message, 'error'); }
+      };
+      card.querySelector('.reject').onclick = function(){
+        haptic();
+        noteSheet('Отклонить заявку', 'Почему: например, сервер не отвечает', 'Отклонить', async function(note){
+          await api('servers/reject', {id: id, note: note}, true); toast('Заявка отклонена', 'ok'); serverApps();
+        });
+      };
+    });
+  } catch (e) { fail(e); }
+}
+
+// ── Одобрить: события организаторов и посты SMM ──
+async function review(){
+  skeleton(3);
+  try {
+    var both = await Promise.all([api('events'), api('smm/posts')]);
+    var events = (both[0].events || []).filter(function(e){ return e.status === 'review'; });
+    var posts = (both[1].posts || []).filter(function(p){ return p.status === 'review'; });
+    counts.review = events.length + posts.length; renderNav();
+    if (!counts.review) return empty('✅', 'Всё одобрено', 'События организаторов и посты SMM на одобрение появятся здесь');
+    var html = '';
+    if (events.length) html += '<div class="section-title">🎉 События · ' + events.length + '</div>' + events.map(function(e){
+      return '<div class="card" data-type="event" data-id="' + esc(e.id) + '"><h4>' + esc(e.title) + '</h4>' +
+        '<div class="hint">от ' + esc(e.authorName || e.author) + ' · ' + dt(e.start) + ' — ' + dt(e.end) + '</div>' +
+        '<div class="text">' + esc(e.description) + '</div>' +
+        ((e.prizes || []).length ? '<div class="kv"><span class="chip ok">🏆 призов: ' + e.prizes.length + '</span></div>' : '') +
+        '<div class="btns"><button class="btn danger reject">Вернуть</button><button class="btn primary approve">Опубликовать</button></div></div>';
+    }).join('');
+    if (posts.length) html += '<div class="section-title" style="margin-top:14px">📣 Посты SMM · ' + posts.length + '</div>' + posts.map(function(p){
+      return '<div class="card" data-type="post" data-id="' + esc(p.id) + '"><div class="hint">от ' + esc(p.author) + ' · ' + ago(p.updated) + '</div>' +
+        '<div class="text">' + esc(p.text) + '</div>' + (p.link ? '<div class="link">' + esc(p.link) + '</div>' : '') +
+        '<div class="kv">' + (p.channels || []).map(function(c){ return '<span class="chip warn">' + esc(c) + '</span>'; }).join('') + '</div>' +
+        '<div class="btns"><button class="btn danger reject">Вернуть</button><button class="btn primary approve">Опубликовать</button></div></div>';
+    }).join('');
+    main.innerHTML = html;
+    main.querySelectorAll('.card').forEach(function(card){
+      var id = card.dataset.id, ev = card.dataset.type === 'event';
+      card.querySelector('.approve').onclick = async function(){
+        if (!(await confirmBox(ev ? 'Опубликовать событие? Оно появится у игроков на «Главной».' : 'Опубликовать пост во всех выбранных каналах?'))) return;
+        this.disabled = true;
+        try { await api(ev ? 'events/publish' : 'smm/publish', {id: id}, true); toast('Опубликовано', 'ok'); review(); } catch (e) { this.disabled = false; toast(e.message, 'error'); }
+      };
+      card.querySelector('.reject').onclick = function(){
+        haptic();
+        noteSheet('↩️ Вернуть на доработку', 'Что поправить — автор увидит', 'Вернуть', async function(note){
+          await api(ev ? 'events/reject' : 'smm/reject', {id: id, note: note}, true); toast('Вернули автору', 'ok'); review();
+        });
+      };
+    });
+  } catch (e) { fail(e); }
+}
+
+// ── Деньги: сводка (только просмотр) ──
+var PAY = {succeeded: ['ok', 'оплачен'], refunding: ['warn', 'возврат'], refunded: ['bad', 'возвращён']};
+function rub(n){ return Number(n || 0).toLocaleString('ru-RU') + ' ₽'; }
+async function money(){
+  skeleton(4);
+  try {
+    var r = await api('money');
+    var t = r.totals || {};
+    var stat = function(title, p){ p = p || {}; return '<div class="stat"><div class="hint">' + title + '</div><b>' + rub(p.net) + '</b><div class="hint">оплат ' + (p.count || 0) + (p.refunds ? ' · возвр. ' + p.refunds : '') + '</div></div>'; };
+    var rows = (r.rows || []).slice(0, 20);
+    var html = '<div class="stats">' + stat('Сегодня', t.day) + stat('Месяц', t.month) + stat('Год', t.year) + '</div>';
+    if (t.filtered && t.filtered.pending) html += '<div class="notice info">⏳ Ждут возврата в LAVA: ' + t.filtered.pending + '</div>';
+    if (!rows.length) html += '<div class="empty"><div class="big">💳</div><b>Оплат пока нет</b></div>';
+    else html += '<div class="section-title">Последние оплаты</div><div class="list">' + rows.map(function(x){
+      var st = PAY[x.status] || ['', x.status];
+      return '<div class="item">' + ava(x.nick) + '<div class="item-main"><div class="item-top"><span class="item-name">' + esc(x.nick) + (x.to ? ' → ' + esc(x.to) : '') + '</span>' +
+        '<span class="item-time">' + ago(Date.parse(x.at)) + '</span></div><div class="item-last">' + esc((x.items || [x.item]).join(', ')) + '</div></div>' +
+        '<div style="text-align:right"><div class="row-sum">' + rub(x.sum) + '</div><span class="chip ' + st[0] + '">' + st[1] + '</span></div></div>';
+    }).join('') + '</div><div class="hint" style="margin:10px 6px">Возвраты, фильтры и выгрузка CSV — в лаунчере: «Админ» → «Деньги».</div>';
+    main.innerHTML = html;
+  } catch (e) { fail(e); }
+}
+
 // ── Вход ──
 (async function(){
   try {
@@ -401,7 +534,7 @@ function rejectSheet(id){
     document.getElementById('who').textContent = r.nick;
     var role = document.getElementById('role');
     role.textContent = ROLES[r.role] || r.role; role.hidden = false;
-    show('support');
+    show(r.access[0] || 'support');
   } catch (e) {
     document.getElementById('who').textContent = 'Нет доступа';
     main.innerHTML = '<div class="empty"><div class="big">🔒</div><b>Вход не выполнен</b>' + esc(e.message) + '</div>';

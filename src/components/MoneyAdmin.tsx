@@ -4,7 +4,6 @@ import { api } from '../lib/ipc'
 import { Empty, Failed, Loading, PanelHead, RefreshButton } from './AdminUi'
 import { IconDownload, IconGift, IconReceipt, IconRefresh } from './Icons'
 import { RefundBox, STATUS, STATUS_CLS } from './RefundBox'
-import { BloggersPanel } from './SmmAdmin'
 
 /** Строка журнала «Денег» (server/skins/src/money.ts) */
 interface Row {
@@ -72,7 +71,7 @@ async function saveCsv(name: string, csv: string): Promise<string | null> {
 }
 
 /** «Админ» → «Деньги» (ROADMAP 35): все оплаты, итоги, возвраты, CSV для «Мой налог», выплаты блогерам */
-export function MoneyAdmin({ accountId, owner }: { accountId: string; owner: boolean }) {
+export function MoneyAdmin({ accountId }: { accountId: string }) {
   const toast = useStore((s) => s.toast)
   const [names, setNames] = useState(new Map<string, string>())
   useEffect(() => {
@@ -242,7 +241,6 @@ export function MoneyAdmin({ accountId, owner }: { accountId: string; owner: boo
           </button>
         </div>
       </section>
-      <BloggersPanel accountId={accountId} owner={owner} payOnly={!owner} />
     </>
   )
 }

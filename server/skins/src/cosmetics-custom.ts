@@ -368,6 +368,18 @@ async function editable(env: ModelsEnv, id: unknown, actor: ModelActor) {
 }
 
 /** Список загруженных моделей: админу — все, модельеру — свои черновики */
+/** Опубликованные модели: автор и цена — для процента модельеру с продаж (makers.ts) */
+export async function modelAuthors(env: ModelsEnv): Promise<{ authors: Record<string, string>; prices: Record<string, number> }> {
+  const authors: Record<string, string> = {}
+  const prices: Record<string, number> = {}
+  for (const m of await readIndex(env)) {
+    if (m.status) continue
+    prices[m.id] = m.price
+    if (m.author) authors[m.id] = m.author
+  }
+  return { authors, prices }
+}
+
 export async function listModels(env: ModelsEnv, actor: ModelActor = STAFF) {
   const items = await readIndex(env)
   return { items: actor.staff ? items : items.filter((m) => mine(m, actor)) }

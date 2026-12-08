@@ -1,0 +1,456 @@
+/**
+ * Подписка Hytpotchi Plus (ROADMAP 26). 499 ₽ за 30 дней, продление вручную (без автосписаний), можно подарить.
+ * Только косметика и удобство — никаких преимуществ в игре.
+ *
+ * Пока подписка активна: −20% на косметику (с акциями не складывается — берётся бо́льшая скидка), значок ⭐ Plus и
+ * золотой ник, все платные темы лаунчера, плащ Plus (переключатель «Плащ Plus / мой плащ»), красивый профиль на сайте,
+ * сохранённые образы (в лаунчере; без подписки — только первый), голос за предмет следующего месяца, пробник другу.
+ * Предмет месяца: был подписчиком (оплаченным, не пробником) хотя бы день в месяце — предмет остаётся навсегда.
+ *
+ * KV:
+ *   plus:<ник>       → PlusRecord
+ *   plus:config      → PlusConfig (цена, скидка, предметы месяцев, голосование, плащ)
+ *   plus:index       → ники всех, у кого когда-либо был Plus (список подписчиков в админке, напоминания)
+ *   plus:dev:<хеш>   → ник: на этом компьютере уже брали пробник (метка компьютера, как в «Пригласи друга»)
+ *
+ * Покупка — обычный счёт LAVA с товаром plus_30d (shop.ts): после оплаты until = max(until, сейчас) + 30 дней.
+ */
+import { CATALOG } from './cosmetics.ts'
+import { grant, owned, type ShopEnv } from './shop.ts'
+
+export const PLUS_ITEM = 'plus_30d'
+export const PLUS_DAYS = 30
+export const TRIAL_DAYS = 3
+const DAY = 86_400_000
+
+/** Готовые фоны профиля на сайте (id → подпись); картинки — на сайте */
+export const PROFILE_BGS = ['aurora', 'sunset', 'night', 'forest', 'nether', 'end'] as const
+
+export interface PlusPeriod {
+  from: number
+  to: number
+  days: number
+  /** paid — оплата, gift — подарок (кто), admin — выдал админ, trial — пробник, refund — возврат (минус дни) */
+  kind: 'paid' | 'gift' | 'admin' | 'trial' | 'refund'
+  orderId?: string
+  by?: string
+}
+
+export interface PlusRecord {
+  /** До какого момента работает подписка (с пробником) */
+  until: number
+  /** До какого момента оплачена (без пробника) — от неё зависит предмет месяца */
+  paidUntil: number
+  /** Месяцы (YYYY-MM по Москве), в которые был оплаченным подписчиком */
+  months: string[]
+  history: PlusPeriod[]
+  capeMode?: 'plus' | 'own'
+  /** Месяц, в котором подписчик уже дарил пробник */
+  trialGiven?: string
+  /** Пробник от друга ждёт, пока его примут в лаунчере (нужна метка компьютера) */
+  trialPending?: { from: string; at: number }
+  profile?: { bg: string; caption: string }
+  /** Отправленные напоминания: `<until>:3` и `<until>:1` */
+  reminded?: string[]
+}
+
+export interface PlusConfig {
+  price: number
+  discount: number
+  /** Предмет месяца, выбранный админом: YYYY-MM → id предмета */
+  monthItems: Record<string, string>
+  /** Голосование за предмет месяца: YYYY-MM (за какой месяц) → варианты и голоса */
+  vote: Record<string, { options: string[]; votes: Record<string, string> }>
+  /** Плащ Plus: хеш текстуры (tex:<хеш>) */
+  cape?: string
+}
+
+export class PlusError extends Error {
+  status: number
+  constructor(message: string, status = 400) {
+    super(message)
+    this.status = status
+  }
+}
+
+/** Месяц по Москве: YYYY-MM */
+export const monthOf = (ms: number) => new Date(ms + 3 * 3_600_000).toISOString().slice(0, 7)
+/** Следующий месяц после YYYY-MM */
+export function nextMonth(m: string): string {
+  const [y, mo] = m.split('-').map(Number)
+  return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`
+}
+/** Голосование за следующий месяц открыто в последние 14 дней месяца (по Москве) */
+export function voteOpen(now: number): boolean {
+  const d = new Date(now + 3 * 3_600_000)
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()
+  return d.getUTCDate() > last - 14
+}
+
+const emptyRecord = (): PlusRecord => ({ until: 0, paidUntil: 0, months: [], history: [] })
+
+export async function plusRecord(env: ShopEnv, nick: string): Promise<PlusRecord> {
+  const raw = await env.SKINS.get(`plus:${nick.toLowerCase()}`)
+  return raw ? { ...emptyRecord(), ...(JSON.parse(raw) as Partial<PlusRecord>) } : emptyRecord()
+}
+
+async function saveRecord(env: ShopEnv, nick: string, rec: PlusRecord) {
+  rec.history = rec.history.slice(-60)
+  await env.SKINS.put(`plus:${nick.toLowerCase()}`, JSON.stringify(rec))
+}
+
+export async function plusConfig(env: ShopEnv): Promise<PlusConfig> {
+  const raw = await env.SKINS.get('plus:config')
+  const c = raw ? (JSON.parse(raw) as Partial<PlusConfig>) : {}
+  return { price: c.price ?? 499, discount: c.discount ?? 20, monthItems: c.monthItems ?? {}, vote: c.vote ?? {}, cape: c.cape }
+}
+
+async function saveConfig(env: ShopEnv, c: PlusConfig) {
+  await env.SKINS.put('plus:config', JSON.stringify(c))
+}
+
+async function addToIndex(env: ShopEnv, nick: string) {
+  const list = JSON.parse((await env.SKINS.get('plus:index')) ?? '[]') as string[]
+  const n = nick.toLowerCase()
+  if (!list.includes(n)) await env.SKINS.put('plus:index', JSON.stringify([...list, n]))
+}
+
+export async function plusIndex(env: ShopEnv): Promise<string[]> {
+  return JSON.parse((await env.SKINS.get('plus:index')) ?? '[]') as string[]
+}
+
+/** Предмет месяца: выбранный админом, иначе победитель голосования (при равенстве — первый вариант) */
+export function monthItemFor(c: PlusConfig, month: string): string | null {
+  if (c.monthItems[month]) return c.monthItems[month]
+  const v = c.vote[month]
+  if (!v || !v.options.length || !Object.keys(v.votes).length) return null
+  const count = new Map(v.options.map((o) => [o, 0]))
+  for (const id of Object.values(v.votes)) if (count.has(id)) count.set(id, count.get(id)! + 1)
+  return [...count.entries()].sort((a, b) => b[1] - a[1])[0][0]
+}
+
+export const plusActive = (rec: PlusRecord, now = Date.now()) => rec.until > now
+
+/** Скидка подписчика в % (0 — подписки нет) */
+export async function plusDiscountFor(env: ShopEnv, nick: string, now = Date.now()): Promise<number> {
+  const rec = await plusRecord(env, nick)
+  return plusActive(rec, now) ? (await plusConfig(env)).discount : 0
+}
+
+/** Цена для подписчика: бо́льшая из скидок (акция или Plus), не складывая */
+export function plusPrice(base: number, sale: number, discount: number): number {
+  if (discount <= 0 || base <= 0) return sale
+  return Math.min(sale, Math.max(1, Math.round((base * (100 - discount)) / 100)))
+}
+
+/** Выдать предметы месяцев, в которые игрок был оплаченным подписчиком (если у месяца уже есть предмет) */
+async function grantMonthItems(env: ShopEnv, nick: string, rec: PlusRecord, c: PlusConfig): Promise<string[]> {
+  const have = await owned(env, nick)
+  const add = rec.months.map((m) => monthItemFor(c, m)).filter((id): id is string => !!id && !have.includes(id) && CATALOG.some((x) => x.id === id))
+  if (add.length) await grant(env, nick, [...new Set(add)])
+  return add
+}
+
+/**
+ * Месяцы, которые покрыты оплаченными периодами (покупка, подарок, выдача админом) до «сейчас».
+ * Считаем по истории, а не по входам: игрок мог не открывать лаунчер весь оплаченный месяц, но предмет ему положен.
+ * Конец периода — не позже paidUntil (возврат укорачивает его).
+ */
+function paidMonths(rec: PlusRecord, now: number): string[] {
+  const out = new Set<string>()
+  for (const h of rec.history) {
+    if (h.kind !== 'paid' && h.kind !== 'gift' && h.kind !== 'admin') continue
+    const end = Math.min(h.to, rec.paidUntil, now)
+    if (end <= h.from) continue
+    const last = monthOf(end)
+    for (let m = monthOf(h.from); m <= last; m = nextMonth(m)) out.add(m)
+  }
+  return [...out]
+}
+
+/** Отметить оплаченные месяцы, которых ещё нет в списке, и выдать их предметы */
+export async function ensureMonth(env: ShopEnv, nick: string, now = Date.now()): Promise<PlusRecord> {
+  const rec = await plusRecord(env, nick)
+  const missing = paidMonths(rec, now).filter((m) => !rec.months.includes(m))
+  if (missing.length) {
+    rec.months = [...rec.months, ...missing].sort()
+    await saveRecord(env, nick, rec)
+  }
+  if (rec.months.length) await grantMonthItems(env, nick, rec, await plusConfig(env))
+  return rec
+}
+
+/** Продлить подписку на days дней. Продление раньше срока не сгорает: от max(until, сейчас) */
+export async function extendPlus(
+  env: ShopEnv,
+  nick: string,
+  days: number,
+  info: { kind: PlusPeriod['kind']; orderId?: string; by?: string },
+  now = Date.now(),
+): Promise<PlusRecord> {
+  const rec = await plusRecord(env, nick)
+  if (info.orderId && rec.history.some((h) => h.orderId === info.orderId && h.kind !== 'refund')) return rec
+  const from = Math.max(rec.until, now)
+  rec.until = from + days * DAY
+  if (info.kind !== 'trial') {
+    rec.paidUntil = Math.max(rec.paidUntil, now) + days * DAY
+    const cur = monthOf(now)
+    if (!rec.months.includes(cur)) rec.months.push(cur)
+  }
+  rec.history.push({ from, to: rec.until, days, kind: info.kind, ...(info.orderId && { orderId: info.orderId }), ...(info.by && { by: info.by }) })
+  await saveRecord(env, nick, rec)
+  await addToIndex(env, nick)
+  if (info.kind !== 'trial') await grantMonthItems(env, nick, rec, await plusConfig(env))
+  return rec
+}
+
+/** Возврат денег за подписку: укоротить на оплаченные дни (не раньше «сейчас»). Предметы месяцев остаются */
+export async function shortenPlus(env: ShopEnv, nick: string, days: number, orderId: string, now = Date.now()): Promise<PlusRecord> {
+  const rec = await plusRecord(env, nick)
+  if (rec.history.some((h) => h.orderId === orderId && h.kind === 'refund')) return rec
+  rec.until = Math.max(now, rec.until - days * DAY)
+  rec.paidUntil = Math.max(now, rec.paidUntil - days * DAY)
+  rec.history.push({ from: now, to: rec.until, days: -days, kind: 'refund', orderId })
+  await saveRecord(env, nick, rec)
+  return rec
+}
+
+/** Что видит игрок на экране «Plus» */
+export async function plusView(env: ShopEnv, nick: string, now = Date.now()) {
+  const rec = await ensureMonth(env, nick, now)
+  const c = await plusConfig(env)
+  const cur = monthOf(now)
+  const next = nextMonth(cur)
+  const active = plusActive(rec, now)
+  const paid = rec.paidUntil > now
+  const vote = c.vote[next]
+  return {
+    active,
+    until: rec.until || null,
+    paid,
+    trialOnly: active && !paid,
+    price: c.price,
+    discount: c.discount,
+    monthItem: monthItemFor(c, cur),
+    months: rec.months,
+    capeMode: rec.capeMode ?? 'plus',
+    cape: !!c.cape,
+    everHad: rec.history.length > 0,
+    trial: {
+      canGive: paid && rec.trialGiven !== cur,
+      pending: rec.trialPending ?? null,
+    },
+    vote: vote && vote.options.length ? { month: next, open: voteOpen(now), options: vote.options, my: vote.votes[nick.toLowerCase()] ?? null } : null,
+    profile: rec.profile ?? null,
+    bgs: PROFILE_BGS,
+  }
+}
+
+/** Подписчик дарит другу пробник на 3 дня: раз в месяц, только тем, у кого Plus никогда не было */
+export async function giveTrial(env: ShopEnv, nick: string, to: string, now = Date.now()) {
+  if (nick.toLowerCase() === to.toLowerCase()) throw new PlusError('Себе пробник подарить нельзя')
+  const me = await plusRecord(env, nick)
+  if (me.paidUntil <= now) throw new PlusError('Дарить пробник могут подписчики Plus', 403)
+  const cur = monthOf(now)
+  if (me.trialGiven === cur) throw new PlusError('В этом месяце вы уже дарили пробник — следующий в начале месяца', 409)
+  const them = await plusRecord(env, to)
+  if (them.history.length || them.trialPending) throw new PlusError(`У ${to} уже был Plus или пробник — пробник только для новых`, 409)
+  them.trialPending = { from: nick, at: now }
+  me.trialGiven = cur
+  await saveRecord(env, to, them)
+  await saveRecord(env, nick, me)
+  return { ok: true }
+}
+
+/** Принять пробник: одна на аккаунт и на компьютер (хеш метки компьютера) */
+export async function claimTrial(env: ShopEnv, nick: string, device: unknown, now = Date.now()) {
+  if (typeof device !== 'string' || !/^[0-9a-f]{32}$/.test(device)) throw new PlusError('Обновите лаунчер, чтобы принять пробник')
+  const rec = await plusRecord(env, nick)
+  if (!rec.trialPending) throw new PlusError('Пробника нет', 404)
+  if (rec.history.length) throw new PlusError('Пробник — только для тех, у кого Plus ещё не было', 409)
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`plus:${device}`))), (b) => b.toString(16).padStart(2, '0')).join('')
+  const used = await env.SKINS.get(`plus:dev:${hash}`)
+  if (used && used !== nick.toLowerCase()) throw new PlusError('На этом компьютере пробник уже брали', 409)
+  await env.SKINS.put(`plus:dev:${hash}`, nick.toLowerCase())
+  const from = rec.trialPending.from
+  const r = await plusRecord(env, nick)
+  delete r.trialPending
+  await saveRecord(env, nick, r)
+  await extendPlus(env, nick, TRIAL_DAYS, { kind: 'trial', by: from }, now)
+  return { ok: true, from }
+}
+
+/** Голос подписчика за предмет следующего месяца */
+export async function votePlus(env: ShopEnv, nick: string, item: unknown, now = Date.now()) {
+  const rec = await plusRecord(env, nick)
+  if (rec.paidUntil <= now) throw new PlusError('Голосуют подписчики Plus', 403)
+  if (!voteOpen(now)) throw new PlusError('Голосование открывается за две недели до конца месяца')
+  const c = await plusConfig(env)
+  const month = nextMonth(monthOf(now))
+  const v = c.vote[month]
+  if (!v || typeof item !== 'string' || !v.options.includes(item)) throw new PlusError('Нет такого варианта')
+  if (c.monthItems[month]) throw new PlusError('Предмет этого месяца уже выбран')
+  v.votes[nick.toLowerCase()] = item
+  await saveConfig(env, c)
+  return { ok: true, my: item }
+}
+
+export async function setCapeMode(env: ShopEnv, nick: string, mode: unknown) {
+  if (mode !== 'plus' && mode !== 'own') throw new PlusError('Плащ: plus или own')
+  const rec = await plusRecord(env, nick)
+  rec.capeMode = mode
+  await saveRecord(env, nick, rec)
+  return { capeMode: mode }
+}
+
+export async function setProfile(env: ShopEnv, nick: string, bg: unknown, caption: unknown, now = Date.now()) {
+  const rec = await plusRecord(env, nick)
+  if (!plusActive(rec, now)) throw new PlusError('Красивый профиль — для подписчиков Plus', 403)
+  if (typeof bg !== 'string' || !(PROFILE_BGS as readonly string[]).includes(bg)) throw new PlusError('Нет такого фона')
+  const text = (typeof caption === 'string' ? caption : '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60)
+  rec.profile = { bg, caption: text }
+  await saveRecord(env, nick, rec)
+  return { profile: rec.profile }
+}
+
+/** Плащ для игры и сайта: Plus-плащ, если подписка активна и игрок его не выключил; иначе свой */
+export async function capeFor(env: ShopEnv, nick: string, own: string | null, now = Date.now()): Promise<string | null> {
+  const rec = await plusRecord(env, nick)
+  if (!plusActive(rec, now) || rec.capeMode === 'own') return own
+  return (await plusConfig(env)).cape ?? own
+}
+
+/** Для сайта: золотой ник и красивый профиль */
+export async function publicPlus(env: ShopEnv, nick: string, now = Date.now()) {
+  const rec = await plusRecord(env, nick)
+  if (!plusActive(rec, now)) return null
+  return { bg: rec.profile?.bg ?? null, caption: rec.profile?.caption ?? '' }
+}
+
+/** Из списка ников — у кого Plus сейчас (золотой ник в друзьях и в поддержке) */
+export async function plusOf(env: ShopEnv, nicks: string[], now = Date.now()): Promise<string[]> {
+  const out: string[] = []
+  for (const n of nicks) if (plusActive(await plusRecord(env, n), now)) out.push(n)
+  return out
+}
+
+/**
+ * Крон раз в день: напомнить за 3 дня и в последний день — «Plus заканчивается».
+ * notify(nick, text) — колокольчик и Windows в лаунчере.
+ */
+export async function plusReminders(env: ShopEnv, notify: (nick: string, text: string) => Promise<void>, now = Date.now()) {
+  let sent = 0
+  // Раз в сутки (в 03:00 МСК) — выдать предметы месяцев тем, кто был оплаченным подписчиком, даже если они не заходили
+  const daily = new Date(now).getUTCHours() === 0
+  for (const nick of await plusIndex(env)) {
+    let rec = await plusRecord(env, nick)
+    if (daily && rec.paidUntil > now - 40 * DAY) {
+      try {
+        rec = await ensureMonth(env, nick, now)
+      } catch (e) {
+        console.error('Plus: предметы месяца', nick, e)
+      }
+    }
+    if (!plusActive(rec, now)) continue
+    const left = rec.until - now
+    const key = left <= DAY ? `${rec.until}:1` : left <= 3 * DAY ? `${rec.until}:3` : null
+    if (!key || rec.reminded?.includes(key)) continue
+    const what = rec.paidUntil > now ? 'Plus' : 'Пробник Plus'
+    const act = rec.paidUntil > now ? 'продлить' : 'оформить подписку'
+    const text = `⭐ ${what} ${left <= DAY ? 'заканчивается сегодня' : 'закончится через 3 дня'} — ${act} можно во вкладке «Plus» в лаунчере`
+    try {
+      await notify(nick, text)
+      rec.reminded = [...(rec.reminded ?? []), key].slice(-6)
+      await saveRecord(env, nick, rec)
+      sent++
+    } catch (e) {
+      console.error('Plus: напоминание', nick, e)
+    }
+  }
+  return { sent }
+}
+
+// ── Админка ─────────────────────────────────────────────────────────────────
+
+export async function plusAdminList(env: ShopEnv, now = Date.now()) {
+  const subs = []
+  let active = 0
+  let renewed = 0
+  let lapsed = 0
+  for (const nick of await plusIndex(env)) {
+    const rec = await plusRecord(env, nick)
+    const on = plusActive(rec, now)
+    const paidPeriods = rec.history.filter((h) => h.kind === 'paid' || h.kind === 'gift' || h.kind === 'admin').length
+    if (on) active++
+    if (on && paidPeriods > 1) renewed++
+    if (!on && paidPeriods > 0) lapsed++
+    subs.push({ nick, until: rec.until, paidUntil: rec.paidUntil, active: on, trialOnly: on && rec.paidUntil <= now, months: rec.months.length, periods: paidPeriods })
+  }
+  subs.sort((a, b) => Number(b.active) - Number(a.active) || b.until - a.until)
+  const c = await plusConfig(env)
+  const cur = monthOf(now)
+  const months = [cur, nextMonth(cur), nextMonth(nextMonth(cur))]
+  return {
+    subs,
+    stats: { active, renewed, lapsed, total: subs.length },
+    config: { price: c.price, discount: c.discount, cape: c.cape ?? null },
+    months: months.map((m) => ({
+      month: m,
+      item: c.monthItems[m] ?? null,
+      winner: c.monthItems[m] ? null : monthItemFor(c, m),
+      vote: c.vote[m] ? { options: c.vote[m].options, counts: Object.fromEntries(c.vote[m].options.map((o) => [o, Object.values(c.vote[m].votes).filter((v) => v === o).length])) } : null,
+    })),
+  }
+}
+
+export async function plusAdminGrant(env: ShopEnv, nick: string, days: unknown, by: string, now = Date.now()) {
+  const d = Number(days)
+  if (!Number.isInteger(d) || d < 1 || d > 365) throw new PlusError('Дней: от 1 до 365')
+  return extendPlus(env, nick, d, { kind: 'admin', by }, now)
+}
+
+export async function plusAdminConfig(env: ShopEnv, body: Record<string, unknown>, now = Date.now()) {
+  const c = await plusConfig(env)
+  if (body.price !== undefined) {
+    const p = Number(body.price)
+    if (!Number.isInteger(p) || p < 49 || p > 5000) throw new PlusError('Цена: от 49 до 5000 ₽')
+    c.price = p
+  }
+  if (body.discount !== undefined) {
+    const d = Number(body.discount)
+    if (!Number.isInteger(d) || d < 0 || d > 50) throw new PlusError('Скидка: от 0 до 50%')
+    c.discount = d
+  }
+  const cur = monthOf(now)
+  const allowed = [cur, nextMonth(cur), nextMonth(nextMonth(cur))]
+  const known = (id: unknown) => typeof id === 'string' && CATALOG.some((x) => x.id === id && !x.draft)
+  if (body.month !== undefined) {
+    const m = String(body.month)
+    if (!allowed.includes(m)) throw new PlusError('Месяц: текущий или два следующих')
+    if (body.item !== undefined) {
+      if (body.item === null || body.item === '') delete c.monthItems[m]
+      else if (!known(body.item)) throw new PlusError('Нет такого предмета')
+      else c.monthItems[m] = String(body.item)
+    }
+    if (body.options !== undefined) {
+      const opts = Array.isArray(body.options) ? [...new Set(body.options.map(String))] : []
+      if (opts.length && (opts.length < 2 || opts.length > 3 || !opts.every(known))) throw new PlusError('Вариантов для голосования: 2 или 3 предмета')
+      if (!opts.length) delete c.vote[m]
+      else c.vote[m] = { options: opts, votes: Object.fromEntries(Object.entries(c.vote[m]?.votes ?? {}).filter(([, v]) => opts.includes(v))) }
+    }
+  }
+  if (typeof body.capeHash === 'string' || body.capeHash === null) c.cape = body.capeHash ?? undefined
+  await saveConfig(env, c)
+  return plusAdminList(env, now)
+}
+
+/** PNG плаща Plus: 64×32 … 512×256 (2:1), до 256 КБ */
+export function validCapePng(bytes: Uint8Array): boolean {
+  if (bytes.length < 33 || bytes.length > 256 * 1024) return false
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  if (!sig.every((b, i) => bytes[i] === b)) return false
+  const v = new DataView(bytes.buffer, bytes.byteOffset)
+  const w = v.getUint32(16)
+  const h = v.getUint32(20)
+  return [64, 128, 256, 512].includes(w) && h * 2 === w
+}

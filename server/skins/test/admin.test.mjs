@@ -130,7 +130,7 @@ globalThis.fetch = async (input, init = {}) => {
 
 // Доступ: не-админу — 403, владельцу — owner
 assert.equal((await call('POST', '/api/admin/me', { token: player, body: {} })).status, 403)
-assert.deepEqual((await call('POST', '/api/admin/me', { token: boss, body: {} })).body, { admin: true, owner: true, role: 'owner', access: ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'servers', 'money', 'themes', 'events', 'server', 'telegram'], roles: [], nick: 'Boss', unread: 0, review: 0, smmReview: 0, reports: 0 })
+assert.deepEqual((await call('POST', '/api/admin/me', { token: boss, body: {} })).body, { admin: true, owner: true, role: 'owner', access: ['support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'servers', 'money', 'payouts', 'themes', 'events', 'plus', 'server', 'telegram'], roles: [], nick: 'Boss', unread: 0, review: 0, smmReview: 0, reports: 0 })
 
 // Админы: добавляет владелец; добавленный — админ, но не владелец и не может добавлять других
 assert.equal((await call('POST', '/api/admin/admins', { token: boss, body: { add: 'NoSuchUser' } })).status, 404)
@@ -382,7 +382,7 @@ me = (await call('POST', '/api/admin/me', { token: maker, body: {} })).body
 assert.equal(me.role, 'modeler')
 assert.deepEqual(me.access, ['models'])
 assert.equal(me.unread, 0)
-assert.equal((await call('POST', '/api/admin/me', { token: helper, body: {} })).body.access.length, 16, 'админу — все разделы (с Telegram, SMM, журналом и разделами новых ролей)')
+assert.equal((await call('POST', '/api/admin/me', { token: helper, body: {} })).body.access.length, 18, 'админу — все разделы (с Telegram, SMM, журналом и разделами новых ролей)')
 // «Поддержка» в сети считается для игрока
 await call('POST', '/api/friends/sync', { token: boss, body: { status: 'invisible' } })
 await call('POST', '/api/friends/sync', { token: supp, body: { status: 'online' } })

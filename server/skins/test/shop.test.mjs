@@ -439,7 +439,7 @@ assert.deepEqual((await (await call('GET', '/api/cosmetics/Steve')).json()).owne
   assert.equal((await admin('money', {}, stranger)).status, 403)
   assert.equal((await admin('admins', { add: 'Counter', role: 'accountant' })).status, 200)
   const me = await (await admin('me', {}, acc)).json()
-  assert.deepEqual(me.access, ['money', 'telegram'])
+  assert.deepEqual(me.access, ['money', 'payouts', 'telegram'])
 
   // Оплаты из блоков выше уже в журнале; возвраты — со статусом refunded
   let m = await (await admin('money', {}, acc)).json()

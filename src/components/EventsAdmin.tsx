@@ -515,7 +515,6 @@ export function EventsAdmin({ accountId, me, staff, owner }: { accountId: string
           />
         </section>
       )}
-      <AnnounceQueue accountId={accountId} />
     </>
   )
 }

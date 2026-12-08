@@ -488,13 +488,13 @@ pub async fn referral_call(
     action: String,
     body: Option<serde_json::Value>,
 ) -> CmdResult<serde_json::Value> {
-    if !matches!(action.as_str(), "me" | "enter" | "device" | "promo/me" | "promo/enter" | "rate/me" | "rate/vote" | "badges/me" | "badges/main" | "badges/of" | "events/going" | "servers/report") {
+    if !matches!(action.as_str(), "me" | "enter" | "device" | "promo/me" | "promo/enter" | "rate/me" | "rate/vote" | "badges/me" | "badges/main" | "badges/of" | "events/going" | "servers/report" | "plus/me" | "plus/cape" | "plus/profile" | "plus/vote" | "plus/claim" | "plus/trial") {
         return Err("Нет такого действия".into());
     }
     let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;
     let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
     let mut body = body.unwrap_or_else(|| serde_json::json!({}));
-    if action == "device" {
+    if action == "device" || action == "plus/claim" {
         body["device"] = serde_json::Value::String(crate::engine::skins::cosmetics::device_id().map_err(err)?);
     }
     crate::engine::skins::cosmetics::referral(&http, &vault, &server, &account, &action, body).await.map_err(err)

@@ -41,6 +41,9 @@
 import { CATALOG } from './cosmetics.ts'
 import { addSpent } from './badges.ts'
 import { BUNDLE_PREFIX, bundleFor, salePrice, type ActiveSale } from './sales.ts'
+import { modelAuthors } from './cosmetics-custom.ts'
+import { makerShares } from './makers.ts'
+import { extendPlus, monthItemFor, PLUS_DAYS, PLUS_ITEM, plusConfig, plusDiscountFor, plusPrice, shortenPlus } from './plus.ts'
 
 /** Durable Object хаба — для статистики продаж (необязателен) */
 interface HubNamespace {
@@ -140,8 +143,17 @@ export function priceOf(id: string, sales: ActiveSale[] = []): number | undefine
 async function recordSale(env: ShopEnv, items: string[], sum: number, nick?: string, orderId?: string) {
   if (!env.FRIENDS) return
   try {
+    // 3D-модельерам — доля их предметов в сумме счёта (процент начислит хаб, makers.ts)
+    let makers: ReturnType<typeof makerShares> = []
+    if (orderId && items.length) {
+      const { authors, prices } = await modelAuthors(env)
+      if (Object.keys(authors).length) {
+        const all = { ...Object.fromEntries(CATALOG.map((c) => [c.id, c.price])), ...prices }
+        makers = makerShares(items, sum, authors, all)
+      }
+    }
     await env.FRIENDS.get(env.FRIENDS.idFromName('hub')).fetch(
-      new Request('https://hub/internal/admin/sale', { method: 'POST', body: JSON.stringify({ items, sum, nick, orderId }) }),
+      new Request('https://hub/internal/admin/sale', { method: 'POST', body: JSON.stringify({ items, sum, nick, orderId, makers }) }),
     )
   } catch (e) {
     console.error('Статистика продаж', e)
@@ -176,7 +188,7 @@ export async function setOwned(env: ShopEnv, nick: string, list: string[]): Prom
   await env.SKINS.put(`own:${nick.toLowerCase()}`, JSON.stringify(list))
 }
 
-async function grant(env: ShopEnv, nick: string, items: string[]): Promise<string[]> {
+export async function grant(env: ShopEnv, nick: string, items: string[]): Promise<string[]> {
   const list = await owned(env, nick)
   const add = items.filter((id) => !list.includes(id))
   if (add.length) {
@@ -246,6 +258,12 @@ export async function createPayment(
     items = bundle.items
     price = bundle.price
     name = `набор «${bundle.name}»`
+  } else if (item === PLUS_ITEM) {
+    // Подписка Plus (ROADMAP 26): предметов нет — после оплаты продлевается подписка (себе или получателю)
+    const c = await plusConfig(env)
+    items = []
+    price = c.price
+    name = 'Hytpotchi Plus на 30 дней'
   } else if (item.startsWith('theme_')) {
     // Тема лаунчера (ROADMAP 20): цену ставит админ при публикации (themes:prices — пишет admin-routes)
     const prices = JSON.parse((await env.SKINS.get('themes:prices')) ?? '{}') as Record<string, { price: number; name: string }>
@@ -256,8 +274,15 @@ export async function createPayment(
     price = t.price
     name = `тему «${t.name}»`
   } else {
-    const p = priceOf(item, sales)
+    let p = priceOf(item, sales)
     if (p === undefined) throw new ShopError('Такого предмета нет', 404)
+    // Предмет месяца Plus в магазине не продаётся
+    const pc = await plusConfig(env)
+    const exclusive = new Set([...Object.values(pc.monthItems), ...Object.keys(pc.vote).map((m) => monthItemFor(pc, m))].filter(Boolean))
+    if (exclusive.has(item)) throw new ShopError('Этот предмет — только для подписчиков Plus (предмет месяца)', 403)
+    // Подписчику Plus — его скидка, если она больше скидки акции (не складываются)
+    const base = CATALOG.find((c) => c.id === item)!.price
+    p = plusPrice(base, p, await plusDiscountFor(env, nick))
     if (p <= 0) throw new ShopError('Этот предмет бесплатный', 400)
     if (have.includes(item)) throw new ShopError(to !== undefined ? `У ${to} уже есть этот предмет` : 'Этот предмет уже куплен', 409)
     items = [item]
@@ -278,7 +303,7 @@ export async function createPayment(
     hookUrl: `${origin}/api/shop/lava`,
     successUrl: `${origin}/shop/return`,
     failUrl: `${origin}/shop/return?fail=1`,
-    comment: (to !== undefined ? `Подарок Hytpotchi ${name} от ${nick} для ${to}` : `Косметика Hytpotchi ${name} для ${nick}`).slice(0, 128),
+    comment: (to !== undefined ? `Подарок Hytpotchi ${name} от ${nick} для ${to}` : item === PLUS_ITEM ? `${name} для ${nick}` : `Косметика Hytpotchi ${name} для ${nick}`).slice(0, 128),
     customFields: JSON.stringify(to !== undefined ? { nick: record.nick, item, to: record.to } : { nick: record.nick, item }),
   })
   if (!invoice.url) throw new ShopError('Платёжный сервис не дал ссылку на оплату', 502)
@@ -355,7 +380,21 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
     record.status = 'canceled'
   } else if (inv.status === 'success' && Number(inv.amount) === record.sum) {
     const items = record.items ?? [record.item]
-    if (record.to) {
+    if (record.item === PLUS_ITEM) {
+      // Plus: продлить себе или получателю подарка
+      const holder = record.to ?? record.nick
+      await extendPlus(env, holder, PLUS_DAYS, { kind: record.to ? 'gift' : 'paid', orderId: id, ...(record.to && { by: record.fromName ?? record.nick }) })
+      if (record.to) {
+        record.gift = 'to'
+        await env.SKINS.put(`gave:${record.nick.toLowerCase()}`, '1')
+        await env.SKINS.put(`gotgift:${record.to}`, '1')
+        const pays = await paymentsOf(env, record.to)
+        if (!pays.includes(id)) await env.SKINS.put(`pays:${record.to}`, JSON.stringify([id, ...pays].slice(0, 50)))
+        await notifyHub(env, record.to, 'gift', `${record.fromName ?? record.nick} подарил(а) вам Hytpotchi Plus на 30 дней ⭐`, record.fromName ?? record.nick)
+      } else {
+        await notifyHub(env, record.nick, 'gift', '⭐ Hytpotchi Plus продлён на 30 дней — спасибо!')
+      }
+    } else if (record.to) {
       await settleGift(env, id, record, items, notify)
     } else {
       await grant(env, record.nick, items)
@@ -392,7 +431,7 @@ export const REFUND_PREFIX = 'rfd:'
 const REFUND_TTL = 60 * 86_400
 
 const itemName = (record: Payment) =>
-  record.item.startsWith(BUNDLE_PREFIX) ? 'набор' : `«${CATALOG.find((c) => c.id === record.item)?.name ?? record.item}»`
+  record.item === PLUS_ITEM ? 'Hytpotchi Plus' : record.item.startsWith(BUNDLE_PREFIX) ? 'набор' : `«${CATALOG.find((c) => c.id === record.item)?.name ?? record.item}»`
 
 /** Начать возврат оплаченного счёта: дальше — вернуть деньги в кабинете LAVA */
 export async function startRefund(env: ShopEnv, id: string, by: string, reason: unknown): Promise<Payment> {
@@ -435,7 +474,10 @@ export async function finishRefund(env: ShopEnv, id: string, how: 'lava' | 'manu
   if (record.status !== 'refunding') throw new ShopError('Сначала начните возврат', 409)
   const items = record.items ?? [record.item]
   const holder = record.to ? (record.gift === 'to' ? record.to : record.gift === 'payer' ? record.nick : null) : record.nick
-  if (holder) {
+  if (record.item === PLUS_ITEM && holder) {
+    // Подписка укорачивается на оплаченные дни; предметы месяцев остаются
+    await shortenPlus(env, holder, PLUS_DAYS, id)
+  } else if (holder) {
     const list = await owned(env, holder)
     const left = list.filter((i) => !items.includes(i))
     if (left.length !== list.length) await setOwned(env, holder, left)
@@ -449,7 +491,7 @@ export async function finishRefund(env: ShopEnv, id: string, how: 'lava' | 'manu
   await syncLedger(env, id, record)
   const name = itemName(record)
   // Вид support: у старых лаунчеров нет своего вида для возвратов, а «Вам подарок» тут не к месту
-  await notifyHub(env, record.nick, 'support', `Деньги за ${name} (${record.sum} ₽) возвращены${holder ? ', предмет убран' : ''}`)
+  await notifyHub(env, record.nick, 'support', `Деньги за ${name} (${record.sum} ₽) возвращены${holder ? (record.item === PLUS_ITEM ? ', подписка укорочена' : ', предмет убран') : ''}`)
   if (holder && holder !== record.nick) await notifyHub(env, holder, 'support', `Подарок ${name} убран: дарителю вернули деньги`)
   try {
     await notify?.(`↩️ Возврат по счёту ${id}: ${name}, ${record.sum} ₽, ${record.fromName ?? record.nick}. ` +

@@ -10,6 +10,7 @@ import {
   Gift,
   Inbox,
   Receipt,
+  Wallet,
   Megaphone,
   MessageSquareText,
   Pencil,
@@ -41,6 +42,7 @@ import {
   Shirt,
   ShieldCheck,
   Crown,
+  Star,
   SlidersHorizontal,
   Square,
   SquareTerminal,
@@ -112,6 +114,8 @@ export const IconShield = icon(ShieldCheck)
 export const IconArrowRight = icon(ArrowRight)
 export const IconShirt = icon(Shirt)
 export const IconCrown = icon(Crown)
+export const IconStar = icon(Star)
+export const IconWallet = icon(Wallet)
 export const IconServer = icon(Server)
 export const IconRefresh = icon(RefreshCw)
 export const IconUsers = icon(Users)

@@ -17,10 +17,12 @@ import { Skins } from './screens/Skins'
 import { Cosmetics } from './screens/Cosmetics'
 import { Friends } from './screens/Friends'
 import { Admin } from './screens/Admin'
+import { Plus } from './screens/Plus'
 import { Support } from './components/Support'
 import { UpdateBar } from './components/UpdateBar'
 import { WhatsNew } from './components/WhatsNew'
 import { GiftNotices } from './components/GiftNotices'
+import { PlusThemeGuard } from './components/PlusPanel'
 import { QuickSearch } from './components/QuickSearch'
 import { DropZone } from './components/DropZone'
 
@@ -49,6 +51,7 @@ export default function App() {
           {screen === 'cosmetics' && <Cosmetics />}
           {screen === 'accounts' && <Accounts />}
           {screen === 'settings' && <Settings />}
+          {screen === 'plus' && <Plus />}
           {screen === 'admin' && <Admin />}
         </main>
       </div>
@@ -58,6 +61,7 @@ export default function App() {
       <PackProgress />
       <WhatsNew />
       <GiftNotices />
+      <PlusThemeGuard />
       <QuickSearch />
       <DropZone />
       <Toasts />

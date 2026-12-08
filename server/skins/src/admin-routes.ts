@@ -94,6 +94,7 @@ import { BG_PART, BG_TYPES, MAX_BG, type Designer, type Theme } from './themes.t
 import { cleanFilter, filterRows, toCsv, totals, type LedgerRow } from './money.ts'
 import { cancelRefund, finishRefund, owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, startRefund, type ShopEnv } from './shop.ts'
 import { publishPost } from './smm-publish.ts'
+import { plusAdminConfig, plusAdminGrant, plusAdminList, PlusError, plusOf, validCapePng } from './plus.ts'
 import { autoShare } from './smm-auto.ts'
 import { BadgeError, badgesOf, setManual } from './badges.ts'
 import type { Channel, ChannelConfig, Post } from './smm.ts'
@@ -316,7 +317,7 @@ export interface StaffRole {
 /** Разделы вкладки «Админ» (у владельца и админов — все) */
 const ALL_TABS = [
   'support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal',
-  'moderation', 'servers', 'money', 'themes', 'events',
+  'moderation', 'servers', 'money', 'payouts', 'themes', 'events', 'plus',
 ]
 /** Действия «Поддержки»: обращения, карточка игрока (смотреть, блокировать) и отчёт о вылете из обращения */
 const SUPPORT_OPS = [
@@ -341,7 +342,7 @@ const SUPPORT_OPS = [
   'shots/get',
 ]
 /** Действия 3D-модельера: только свои черновики */
-const MODELER_OPS = ['models', 'models/save', 'models/delete', 'models/submit', 'models/wear']
+const MODELER_OPS = ['models', 'models/save', 'models/delete', 'models/submit', 'models/wear', 'makers/me']
 /** Действия SMM: свои посты (публикует владелец/админ), блогеры — смотреть и добавлять/убирать (admins с role: promoter) */
 const SMM_OPS = ['smm/posts', 'smm/save', 'smm/submit', 'smm/delete', 'smm/bloggers', 'admins']
 /** Действия блогера: своя статистика */
@@ -369,6 +370,7 @@ const ACCOUNTANT_OPS = [
   'payment/refund', 'payment/refund/done', 'payment/refund/cancel',
   'smm/bloggers', 'smm/payout',
   'themes/designers', 'themes/payout',
+  'makers', 'makers/payout',
 ]
 
 /**
@@ -387,7 +389,7 @@ export interface RoleDef {
 }
 export const ROLE_DEFS: RoleDef[] = [
   { key: 'admin', list: 'admins', name: 'Админ', icon: '🛡️', tabs: [], ops: [], grantBy: 'owner' },
-  { key: 'accountant', list: 'accountants', name: 'Бухгалтер', icon: '🧾', tabs: ['money', 'telegram'], ops: [...TG_OPS, ...ACCOUNTANT_OPS], grantBy: 'owner' },
+  { key: 'accountant', list: 'accountants', name: 'Бухгалтер', icon: '🧾', tabs: ['money', 'payouts', 'telegram'], ops: [...TG_OPS, ...ACCOUNTANT_OPS], grantBy: 'owner' },
   { key: 'moderator', list: 'moderators', name: 'Модератор', icon: '⚖️', tabs: ['moderation', 'telegram'], ops: [...TG_OPS, ...MODERATOR_OPS], grantBy: 'owner' },
   { key: 'support', list: 'support', name: 'Поддержка', icon: '💬', tabs: ['support', 'players', 'telegram'], ops: SUPPORT_OPS, grantBy: 'staff' },
   { key: 'serveradmin', list: 'serveradmins', name: 'Админ серверов', icon: '🖥️', tabs: ['servers', 'telegram'], ops: [...TG_OPS, ...SERVERADMIN_OPS], grantBy: 'owner' },
@@ -581,7 +583,7 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
     if (!mayRun(role, op, body)) return json({ error: 'Этот раздел вашей роли недоступен' }, 403)
     return await journaled(env, role, op, body, 'launcher', () => adminOp(request, env, role, op, body))
   } catch (e) {
-    if (e instanceof AdminError || e instanceof ShopError || e instanceof ModelError) return json({ error: e.message }, e.status)
+    if (e instanceof AdminError || e instanceof ShopError || e instanceof ModelError || e instanceof PlusError) return json({ error: e.message }, e.status)
     throw e
   }
 }
@@ -589,8 +591,11 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
 /** Действия админки, которые только смотрят, — в журнал не пишутся */
 const READ_OPS = new Set([
   'me',
+  'plus',
   'themes',
   'themes/designers',
+  'makers',
+  'makers/me',
   'events',
   'announce/queue',
   'gift/targets',
@@ -705,7 +710,7 @@ export async function journaled(
   try {
     res = await run()
   } catch (e) {
-    const known = e instanceof AdminError || e instanceof ShopError || e instanceof ModelError
+    const known = e instanceof AdminError || e instanceof ShopError || e instanceof ModelError || e instanceof PlusError
     await addJournal(env, {
       at: Date.now(), by: role.nick, role: role.role, op, target: targetOf(body), details: brief(body), before,
       ok: false, error: known ? (e as Error).message : 'Ошибка сервера', source,
@@ -745,8 +750,12 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         return json({ admin: true, owner: role.owner, role: role.role, roles: role.roles, access: accessOf(role), nick: role.nick, unread, review, smmReview, reports })
       }
 
-      case 'support':
-        return json(await hubAdmin(env, 'support/threads'))
+      case 'support': {
+        // Обращения подписчиков Plus — с пометкой (лаунчер и Telegram ставят их выше)
+        const r = await hubAdmin<{ threads: { nick: string }[] }>(env, 'support/threads')
+        const plus = new Set((await plusOf(env, (r.threads ?? []).map((t) => t.nick))).map((n) => n.toLowerCase()))
+        return json({ ...r, threads: (r.threads ?? []).map((t) => (plus.has(t.nick.toLowerCase()) ? { ...t, plus: true } : t)) })
+      }
       case 'support/thread':
         return json(await hubAdmin(env, 'support/thread', { userId: body.userId }))
       case 'support/reply':
@@ -966,6 +975,19 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
       }
       case 'themes/designers':
         return json(await hubAdmin(env, 'themes/designers'))
+      // 3D-модельеры (makers.ts): процент — владелец, выплаты — владелец и бухгалтер, своё — сам модельер
+      case 'makers':
+        return json(await hubAdmin(env, 'makers'))
+      case 'makers/me': {
+        const { makers } = await hubAdmin<{ makers: { nick: string }[] }>(env, 'makers')
+        return json({ maker: makers.find((m) => m.nick === role.nick.toLowerCase()) ?? null })
+      }
+      case 'makers/percent':
+        if (!role.owner) return json({ error: 'Процент модельера задаёт владелец' }, 403)
+        return json(await hubAdmin(env, 'makers/percent', { nick: body.nick, percent: body.percent }))
+      case 'makers/payout':
+        if (!role.owner && !role.roles.includes('accountant')) return json({ error: 'Выплаты отмечают владелец и бухгалтер' }, 403)
+        return json(await hubAdmin(env, 'makers/payout', { nick: body.nick, sum: body.sum, note: body.note, by: role.nick }))
       case 'themes/percent':
         if (!role.owner) return json({ error: 'Процент дизайнера задаёт владелец' }, 403)
         return json(await hubAdmin(env, 'themes/percent', { nick: body.nick, percent: body.percent }))
@@ -1145,6 +1167,33 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
       }
 
       // ---------- «Деньги» (ROADMAP 35) ----------
+      // ---------- Подписка Plus (ROADMAP 26) ----------
+      case 'plus': {
+        const r = await plusAdminList(env)
+        // Доход за месяц — из журнала «Денег»: счета plus_30d, оплаченные в этом месяце, минус возвраты
+        const { rows } = await hubAdmin<{ rows: LedgerRow[] }>(env, 'money')
+        const plusRows = rows.filter((x) => x.item === 'plus_30d')
+        const t = totals(plusRows, plusRows)
+        return json({ ...r, income: { month: t.month.net, year: t.year.net, count: t.month.count } })
+      }
+      case 'plus/grant': {
+        const target = String(body.nick ?? '').trim()
+        if (!NAME_RE.test(target)) return json({ error: 'Ник: 3–16 латинских букв, цифр или _' }, 400)
+        const rec = await plusAdminGrant(env, target, body.days, role.nick)
+        await hubAdmin(env, 'notify', { nick: target, kind: 'gift', text: `⭐ Вам выдан Hytpotchi Plus на ${Number(body.days)} дн.` }).catch(() => {})
+        return json({ nick: target, until: rec.until })
+      }
+      case 'plus/config':
+        return json(await plusAdminConfig(env, body))
+      case 'plus/cape': {
+        if (body.data === null) return json(await plusAdminConfig(env, { capeHash: null }))
+        const bytes = Uint8Array.from(atob(String(body.data ?? '')), (c) => c.charCodeAt(0))
+        if (!validCapePng(bytes)) return json({ error: 'Нужен PNG плаща: 64×32, 128×64, 256×128 или 512×256, до 256 КБ' }, 400)
+        const digest = await crypto.subtle.digest('SHA-256', bytes)
+        const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+        await env.SKINS.put(`tex:${hash}`, bytes)
+        return json(await plusAdminConfig(env, { capeHash: hash }))
+      }
       case 'money':
       case 'money/csv': {
         const { rows } = await hubAdmin<{ rows: LedgerRow[] }>(env, 'money')

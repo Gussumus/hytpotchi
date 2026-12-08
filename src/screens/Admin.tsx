@@ -15,7 +15,9 @@ import { ModerationAdmin } from '../components/ModerationAdmin'
 import { MoneyAdmin } from '../components/MoneyAdmin'
 import { PartnerAdmin, ServersAdmin } from '../components/ServersAdmin'
 import { AnnounceQueue, EventsAdmin, GiftAll } from '../components/EventsAdmin'
-import { DesignersPanel, ThemesAdmin } from '../components/ThemesAdmin'
+import { ThemesAdmin } from '../components/ThemesAdmin'
+import { MyMakerEarnings, PayeesPanel, PayoutsTab } from '../components/PayoutsAdmin'
+import { PlusAdmin } from '../components/PlusAdmin'
 import { RefundBox, STATUS, STATUS_CLS, type AdminPayment } from '../components/RefundBox'
 import { PromoAdmin, SmmAdmin } from '../components/SmmAdmin'
 // Конвертер моделей тяжёлый (glTF + упрощение сетки) — грузим, только когда открыли вкладку
@@ -23,7 +25,7 @@ const ModelsAdmin = lazy(() => import('../components/ModelsAdmin').then((m) => (
 import { Thread, type SupportThread } from '../components/Support'
 import { PageHead } from '../components/PageHead'
 import { BadgeMark, PlayerBadgesAdmin } from '../components/Badges'
-import { useMainBadges, type PlayerBadges } from '../lib/badges'
+import { isPlusNick, useMainBadges, type PlayerBadges } from '../lib/badges'
 import { Avatar, ConfirmButton, Empty, Failed, Loading, NickSearch, PanelHead, RefreshButton } from '../components/AdminUi'
 import {
   IconAlert,
@@ -52,6 +54,8 @@ import {
   IconTrash,
   IconUsers,
   IconX,
+  IconStar,
+  IconWallet,
 } from '../components/Icons'
 
 type Tab =
@@ -74,6 +78,8 @@ type Tab =
   | 'servers'
   | 'events'
   | 'themes'
+  | 'plus'
+  | 'payouts'
   | 'partner'
 
 /** Разделы, сгруппированные по смыслу, — в боковом меню админки */
@@ -91,9 +97,11 @@ const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }
     title: 'Магазин',
     tabs: [
       { id: 'money', label: 'Деньги', icon: <IconReceipt size={15} /> },
-      { id: 'sales', label: 'Скидки', icon: <IconPercent size={15} /> },
+      { id: 'payouts', label: 'Выплаты', icon: <IconWallet size={15} /> },
+      { id: 'sales', label: 'Акции', icon: <IconPercent size={15} /> },
       { id: 'models', label: '3D-модели', icon: <IconPackage size={15} /> },
       { id: 'themes', label: 'Темы', icon: <IconImage size={15} /> },
+      { id: 'plus', label: 'Plus', icon: <IconStar size={15} /> },
     ],
   },
   {
@@ -244,17 +252,21 @@ export function Admin() {
         {tab === 'sales' && <SalesTab accountId={account.id} />}
         {tab === 'models' && (
           <Suspense fallback={<Loading />}>
+            {!staff && <MyMakerEarnings accountId={account.id} />}
             <ModelsAdmin accountId={account.id} staff={staff} />
             {staff && <ItemsStateAdmin accountId={account.id} />}
+            {admin.owner && <PayeesPanel accountId={account.id} kind="makers" mode="manage" />}
           </Suspense>
         )}
         {tab === 'smm' && <SmmAdmin accountId={account.id} staff={staff} owner={admin.owner} />}
         {tab === 'promo' && <PromoAdmin accountId={account.id} />}
         {tab === 'servers' && <ServersAdmin accountId={account.id} />}
         {tab === 'partner' && <PartnerAdmin accountId={account.id} />}
-        {tab === 'money' && <MoneyAdmin accountId={account.id} owner={admin.owner} />}
-        {tab === 'money' && <DesignersPanel accountId={account.id} owner={admin.owner} canPay={admin.owner || admin.role === 'accountant'} />}
-        {tab === 'themes' && <ThemesAdmin accountId={account.id} staff={staff} owner={admin.owner} me={admin.nick} />}
+        {tab === 'money' && <MoneyAdmin accountId={account.id} />}
+        {tab === 'payouts' && <PayoutsTab accountId={account.id} owner={admin.owner} canPay={admin.owner || admin.roles.includes('accountant')} />}
+        {tab === 'plus' && <PlusAdmin accountId={account.id} canEdit={staff} />}
+        {tab === 'themes' && <ThemesAdmin accountId={account.id} staff={staff} me={admin.nick} />}
+        {tab === 'themes' && admin.owner && <PayeesPanel accountId={account.id} kind="designers" mode="manage" />}
         {tab === 'moderation' && <ModerationAdmin accountId={account.id} me={admin.nick} />}
         {tab === 'players' && <PlayersPanel accountId={account.id} open={playerNick} readOnly={!staff} owner={admin.owner} />}
         {tab === 'players' && staff && <GiftAll accountId={account.id} />}
@@ -350,7 +362,7 @@ function Overview({
   )
 }
 
-/** «Скидки»: праздничное оформление, «Пригласи друга» и акции */
+/** «Акции»: праздничное оформление, «Пригласи друга» и скидки */
 function SalesTab({ accountId }: { accountId: string }) {
   const catalog = useCatalog()
   return (
@@ -567,7 +579,10 @@ function SupportPanel({ accountId, staff, onOpenPlayer }: { accountId: string; s
   }
 
   const threads = data?.threads ?? []
-  const live = threads.filter((t) => (inbox === 'escalated' ? t.status === 'escalated' : t.status !== 'escalated'))
+  // Обращения подписчиков Plus — сверху (сервер помечает их plus: true, ROADMAP 26)
+  const live = threads
+    .filter((t) => (inbox === 'escalated' ? t.status === 'escalated' : t.status !== 'escalated'))
+    .sort((a, b) => Number(!!(b as { plus?: boolean }).plus) - Number(!!(a as { plus?: boolean }).plus))
   const count = { open: threads.filter((t) => t.status !== 'escalated').length, escalated: threads.filter((t) => t.status === 'escalated').length }
   const isArchive = inbox === 'resolved' || inbox === 'closed'
   const rows = isArchive ? (archive ?? []) : live
@@ -630,7 +645,7 @@ function SupportPanel({ accountId, staff, onOpenPlayer }: { accountId: string; s
                     <Avatar nick={t.nick} />
                     <span className="admin-inbox-text">
                       <span className="admin-inbox-top">
-                        <strong className="friend-nick">
+                        <strong className={`friend-nick ${isPlusNick(t.nick) ? 'plus-nick' : ''}`}>
                           {t.nick}
                           <BadgeMark badge={badges[t.nick.toLowerCase()]} />
                         </strong>
@@ -652,7 +667,7 @@ function SupportPanel({ accountId, staff, onOpenPlayer }: { accountId: string; s
                     <Avatar nick={t.nick} />
                     <span className="admin-inbox-text">
                       <span className="admin-inbox-top">
-                        <strong className="friend-nick">
+                        <strong className={`friend-nick ${isPlusNick(t.nick) ? 'plus-nick' : ''}`}>
                           {t.nick}
                           <BadgeMark badge={badges[t.nick.toLowerCase()]} />
                         </strong>

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { activeAccount, useStore } from '../store'
 import { api, openExternal, type ThemeCard } from '../lib/ipc'
-import type { ActiveSale, CosmeticDef, Purchase, SkinProfile } from '../lib/types'
+import type { ActiveSale, CosmeticDef, PlusView, Purchase, SkinProfile } from '../lib/types'
+import { dropPlusTheme, PLUS_ITEM, PlusBanner, plusPriceOf } from '../components/PlusPanel'
 import { SkinViewer3D } from '../components/SkinViewer3D'
 import { Modal } from '../components/Modal'
 import { IconCheck, IconCrown, IconExternal, IconGift, IconReceipt, IconRefresh } from '../components/Icons'
@@ -25,18 +26,18 @@ type Filter = (typeof FILTERS)[number]['id']
  * Сколько ждать оплату, опрашивая сервер. Если игрок заплатит позже, предмет выдаст вебхук LAVA
  * или сервер сам (он перепроверяет неоплаченные счета раз в 5 минут)
  */
-const PAY_WAIT_MS = 15 * 60_000
-const PAY_POLL_MS = 3000
+export const PAY_WAIT_MS = 15 * 60_000
+export const PAY_POLL_MS = 3000
 
 /** to — подарок: ник получателя */
-type Paying = { id: string; item: string; url: string; since: number; to?: string }
+export type Paying = { id: string; item: string; url: string; since: number; to?: string }
 
 /**
  * Ожидаемый платёж помним и вне этого экрана: игрок ушёл платить в браузер, переключил вкладку
  * или перезапустил лаунчер — вернётся, и ожидание продолжится
  */
 const payKey = (accountId: string) => `hyt.paying.${accountId}`
-function loadPaying(accountId: string): Paying | null {
+export function loadPaying(accountId: string): Paying | null {
   try {
     const p = JSON.parse(localStorage.getItem(payKey(accountId)) ?? 'null') as Paying | null
     return p && typeof p.id === 'string' && Date.now() - p.since < PAY_WAIT_MS ? p : null
@@ -44,7 +45,7 @@ function loadPaying(accountId: string): Paying | null {
     return null
   }
 }
-function savePaying(accountId: string, p: Paying | null) {
+export function savePaying(accountId: string, p: Paying | null) {
   try {
     if (p) localStorage.setItem(payKey(accountId), JSON.stringify(p))
     else localStorage.removeItem(payKey(accountId))
@@ -65,7 +66,10 @@ export function Cosmetics() {
   const setScreen = useStore((s) => s.setScreen)
   const isHytpotchi = account?.kind === 'hytpotchi' || account?.kind === 'offline' || !!account?.hytpotchi
 
-  const [catalog, setCatalog] = useState<CosmeticDef[]>([])
+  const [rawCatalog, setCatalog] = useState<CosmeticDef[]>([])
+  /** Hytpotchi Plus (ROADMAP 26): статус подписки и цена из каталога */
+  const [plus, setPlus] = useState<PlusView | null>(null)
+  const [plusPrice, setPlusPrice] = useState<number | null>(null)
   const [shopOpen, setShopOpen] = useState(false)
   const [sales, setSales] = useState<ActiveSale[]>([])
   const [themes, setThemes] = useState<ThemeCard[]>([])
@@ -102,6 +106,7 @@ export function Cosmetics() {
     setWornBoth([])
     confirmedRef.current = []
     setOwned([])
+    setPlus(null)
     setError(null)
     // Неоплаченный счёт этого аккаунта — продолжаем ждать (проверка сразу, не через 3 с)
     setPayingState(accountId ? loadPaying(accountId) : null)
@@ -112,6 +117,10 @@ export function Cosmetics() {
       .then((p) => alive && setProfile(p))
       .catch(() => alive && setProfile(null))
     api
+      .referral<PlusView>(accountId, 'plus/me')
+      .then((p) => alive && setPlus(p))
+      .catch(() => {})
+    api
       .themesList()
       .then((r) => alive && setThemes(r.themes))
       .catch(() => {})
@@ -119,6 +128,7 @@ export function Cosmetics() {
       .then(([cat, state]) => {
         if (!alive) return
         setCatalog(cat.items)
+        setPlusPrice(cat.plusPrice ?? null)
         setShopOpen(!!cat.shop)
         setSales(cat.sales ?? [])
         confirmedRef.current = state.items
@@ -129,6 +139,28 @@ export function Cosmetics() {
       .catch((e) => alive && setError((e as Error).message))
     return () => {
       alive = false
+    }
+  }, [accountId])
+
+  // Подписчику — цены со скидкой Plus (бо́льшая из скидок, как считает сервер)
+  const catalog = useMemo(
+    () =>
+      plus?.active
+        ? rawCatalog.map((c) => {
+            const p = plusPriceOf(c, plus.discount)
+            return c.price > 0 && !c.plusOnly && p < c.price ? { ...c, price: p, basePrice: c.basePrice ?? c.price } : c
+          })
+        : rawCatalog,
+    [rawCatalog, plus],
+  )
+  const reloadPlus = useCallback(async () => {
+    if (!accountId) return
+    const p = await api.referral<PlusView>(accountId, 'plus/me')
+    setPlus(p)
+    const state = await api.cosmeticsGet(accountId).catch(() => null)
+    if (state) {
+      setOwned(state.owned ?? [])
+      dropPlusTheme(p, state.owned ?? [])
     }
   }, [accountId])
 
@@ -221,7 +253,7 @@ export function Cosmetics() {
   }
 
   /** Подарить предмет игроку `to`: платит этот аккаунт, предмет получит он после оплаты */
-  async function gift(c: CosmeticDef, to: string) {
+  async function gift(c: { id: string; name: string }, to: string) {
     if (!account) return
     setBusy(true)
     try {
@@ -264,8 +296,11 @@ export function Cosmetics() {
         setPaying(null)
         const bundle = sales.find((s) => s.bundle === p.item)
         const theme = themes.find((t) => t.id === p.item)
-        const itemName = catalog.find((c) => c.id === p.item)?.name ?? (theme ? `Тема «${theme.name}»` : 'Предмет')
-        if (p.to) {
+        const itemName = p.item === PLUS_ITEM ? 'Hytpotchi Plus' : catalog.find((c) => c.id === p.item)?.name ?? (theme ? `Тема «${theme.name}»` : 'Предмет')
+        if (p.item === PLUS_ITEM) {
+          toast('success', p.to ? `Подарок отправлен: ${p.to} получил Plus на 30 дней` : 'Hytpotchi Plus продлён на 30 дней — спасибо! ⭐')
+          void reloadPlus().catch(() => {})
+        } else if (p.to) {
           if (r.gift === 'payer') toast('success', `У ${p.to} «${itemName}» уже был — предмет достался вам`)
           else if (r.gift === 'none') toast('error', `У ${p.to} и у вас «${itemName}» уже есть — напишите админу, деньги вернём`)
           else toast('success', `Подарок отправлен: «${itemName}» теперь у ${p.to}`)
@@ -288,7 +323,7 @@ export function Cosmetics() {
       // Сеть моргнула — спросим ещё раз
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- wear читает свежее состояние сам
-  }, [account, catalog, sales, themes, toast])
+  }, [account, catalog, sales, themes, toast, reloadPlus])
 
   useEffect(() => {
     if (!paying) return
@@ -356,6 +391,10 @@ export function Cosmetics() {
                 <button className={`btn ${wearing ? 'ghost' : 'primary'}`} onClick={() => wear(current.id, !wearing)}>
                   {wearing ? 'Снять' : 'Надеть'}
                 </button>
+              ) : current.plusOnly ? (
+                <button className="btn primary" onClick={() => setScreen('plus')}>
+                  <IconCrown size={16} /> Только с Plus
+                </button>
               ) : paying?.item === current.id ? (
                 <div className="shop-paying">
                   <span className="muted small">{paying.to ? `Ждём оплату подарка для ${paying.to}…` : 'Ждём оплату в браузере…'}</span>
@@ -378,9 +417,10 @@ export function Cosmetics() {
                   <IconCrown size={16} /> {shopOpen ? `Купить за ${current.price} ₽` : 'Скоро в продаже'}
                 </button>
               )}
-              {!owns && paying?.item !== current.id && <span className="muted small">Покупка — навсегда, на аккаунт {account.username}</span>}
+              {!owns && current.plusOnly && <span className="muted small">Эксклюзив месяца: его получают подписчики Plus, купить нельзя</span>}
+              {!owns && !current.plusOnly && paying?.item !== current.id && <span className="muted small">Покупка — навсегда, на аккаунт {account.username}</span>}
               {/* Подарок (ROADMAP 15): любому игроку Hytpotchi, оплата как обычно */}
-              {shopOpen && current.price > 0 && !current.retired && paying?.item !== current.id &&
+              {shopOpen && current.price > 0 && !current.retired && !current.plusOnly && paying?.item !== current.id &&
                 (giftTo === null ? (
                   <button className="btn ghost sm" disabled={busy || paying !== null} onClick={() => setGiftTo('')}>
                     <IconGift size={14} /> Подарить
@@ -446,9 +486,11 @@ export function Cosmetics() {
               </button>
             ))}
           </div>
+          <PlusBanner plus={plus} price={plus?.price ?? plusPrice} onOpen={() => setScreen('plus')} />
           {sales.map((sale) => {
             const left = sale.items.filter((id) => !owned.includes(id))
-            const sum = left.reduce((acc, id) => acc + (catalog.find((c) => c.id === id)?.price ?? 0), 0)
+            // Набор — по цене акции (как считает сервер), скидка Plus к наборам не применяется
+            const sum = left.reduce((acc, id) => acc + (rawCatalog.find((c) => c.id === id)?.price ?? 0), 0)
             const waiting = paying?.item === sale.bundle
             return (
               <div key={sale.id} className="sale-banner">
@@ -503,7 +545,7 @@ export function Cosmetics() {
               )
             })}
           </div>
-          <ThemesShop themes={themes} owned={owned} busy={busy} paying={paying?.item ?? null} onBuy={(t) => void buy(t)} />
+          <ThemesShop themes={themes} owned={plus?.active ? [...owned, ...themes.map((t) => t.id)] : owned} busy={busy} paying={paying?.item ?? null} onBuy={(t) => void buy(t)} />
         </section>
       </div>
     </div>
@@ -544,6 +586,7 @@ function PurchaseHistory({
   useEffect(load, [load])
 
   const name = (p: Purchase) => {
+    if (p.item === PLUS_ITEM) return 'Hytpotchi Plus · 30 дней'
     const bundle = sales.find((s) => s.bundle === p.item)
     if (bundle) return `Набор «${bundle.name}»`
     if (p.item.startsWith('bundle_')) return `Набор: ${p.items.map((id) => catalog.find((c) => c.id === id)?.name ?? id).join(', ')}`
@@ -613,6 +656,7 @@ function PurchaseHistory({
 function Price({ c, owned }: { c: CosmeticDef; owned: boolean }) {
   if (c.price === 0) return <>Бесплатно</>
   if (owned) return <>Куплено</>
+  if (c.plusOnly) return <>Plus</>
   if (c.basePrice && c.basePrice > c.price) {
     return (
       <>

@@ -57,6 +57,7 @@ import { ledgerRow } from './money.ts'
 import { ServerError, Servers, type PingResult } from './servers.ts'
 import { EventError, Events } from './events.ts'
 import { ThemeError, Themes } from './themes.ts'
+import { MakerError, Makers, type MakerShare } from './makers.ts'
 
 export interface StorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>
@@ -405,6 +406,8 @@ export class Hub {
   events: Events
   /** Платные темы лаунчера (ROADMAP 20, 36) */
   themes: Themes
+  /** 3D-модельеры: процент с продаж и выплаты */
+  makers: Makers
 
   constructor(
     storage: StorageLike,
@@ -425,6 +428,7 @@ export class Hub {
     this.servers = new Servers(storage, now)
     this.events = new Events(storage, now)
     this.themes = new Themes(storage, now)
+    this.makers = new Makers(storage, now)
     this.referrals = new Referrals({
       storage,
       now,
@@ -811,6 +815,12 @@ export class Hub {
         return { designers: await this.themes.designers() }
       case 'themes/percent':
         return { designer: await this.themes.setPercent(String(body.nick ?? ''), body.percent) }
+      case 'makers':
+        return { makers: await this.makers.list() }
+      case 'makers/percent':
+        return { maker: await this.makers.setPercent(String(body.nick ?? ''), body.percent) }
+      case 'makers/payout':
+        return { maker: await this.makers.payout(String(body.nick ?? ''), body.sum, body.note, String(body.by ?? '')) }
       case 'themes/payout':
         return { designer: await this.themes.payout(String(body.nick ?? ''), body.sum, body.note, String(body.by ?? '')) }
       // События (ROADMAP 37): права проверяет воркер
@@ -885,11 +895,14 @@ export class Hub {
         if (typeof body.nick === 'string' && typeof body.orderId === 'string') await this.smm.sale(body.nick, Number(body.sum) || 0, body.orderId)
         // Тема — процент дизайнеру (ROADMAP 36)
         if (typeof body.orderId === 'string') await this.themes.sale(Array.isArray(body.items) ? body.items.map(String) : [], Number(body.sum) || 0, body.orderId)
+        // Предмет 3D-модельера — его процент (makers.ts)
+        if (typeof body.orderId === 'string' && Array.isArray(body.makers)) await this.makers.sale(body.orderId, body.makers as MakerShare[])
         return { ok: true }
       // Возврат денег (shop.ts, ROADMAP 5): снять начисление блогеру
       case 'refund':
         if (typeof body.orderId === 'string') await this.smm.refund(body.orderId)
         if (typeof body.orderId === 'string') await this.themes.refund(body.orderId)
+        if (typeof body.orderId === 'string') await this.makers.refund(body.orderId)
         await this.admin.refund(Number(body.sum) || 0)
         return { ok: true }
       // «Деньги» (ROADMAP 35): копия оплаченного счёта; import — пачка старых счетов из KV
@@ -1872,7 +1885,7 @@ export class Hub {
           throw new HttpError(404, 'Нет такого действия')
       }
     } catch (e) {
-      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError || e instanceof ServerError || e instanceof EventError || e instanceof ThemeError) return json({ error: e.message }, e.status)
+      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError || e instanceof ServerError || e instanceof EventError || e instanceof ThemeError || e instanceof MakerError) return json({ error: e.message }, e.status)
       return json({ error: 'Внутренняя ошибка сервера' }, 500)
     }
   }
