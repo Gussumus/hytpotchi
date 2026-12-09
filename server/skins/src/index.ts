@@ -50,7 +50,7 @@ import { checkServers, eventsCron, handlePartners, notifyServerAdmins } from './
 import type { Connect } from './servers.ts'
 import { seasonKey, THEMES } from './holiday.ts'
 import { serveDownload } from './backup.ts'
-import { handleTelegram } from './tgadmin.ts'
+import { handleTelegram, refreshBotAfterDeploy } from './tgadmin.ts'
 import { achievements } from './achievements.ts'
 import { BadgeError, badgesOf, BADGES, MAX_BATCH, mainBadges, setMain } from './badges.ts'
 import { isModRequest, MemoCache } from './modcache.ts'
@@ -58,7 +58,7 @@ import { beatAllowed, cronCheck, onBeat, telegramDiag } from './monitor.ts'
 import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
 import {
-  capeFor, claimTrial, giveTrial, monthItemFor, plusConfig, plusOf, PlusError, plusReminders, plusView, publicPlus, setCapeMode, setProfile, votePlus,
+  capeFor, claimTrial, exclusiveItems, giveTrial, plusConfig, plusOf, PlusError, plusReminders, plusView, publicPlus, setCapeMode, setProfile, votePlus,
 } from './plus.ts'
 import { autoCron } from './smm-auto.ts'
 import {
@@ -300,6 +300,12 @@ const worker = {
     const every = (m: number) => event.cron !== '* * * * *' || minute % m === 0
     // Счета, по которым не дошёл вебхук LAVA, — выдать оплаченное (ошибка не мешает проверке VPS)
     if (every(10)) {
+      // Меню команд Telegram-бота — один раз после каждой выкладки сервера (аудит С4)
+      try {
+        if (await refreshBotAfterDeploy(env, (env as { CF_VERSION_METADATA?: { id?: string } }).CF_VERSION_METADATA?.id)) console.log('Telegram: меню бота обновлено после выкладки')
+      } catch (e) {
+        console.error('Telegram: меню бота', e)
+      }
       try {
         const r = await settlePending(env, shopNotify(env))
         if (r.checked) console.log('Перепроверка счетов', JSON.stringify(r))
@@ -331,8 +337,9 @@ const worker = {
     // Plus: напомнить за 3 дня и в последний день (раз в час достаточно)
     if (minute === 0 && env.FRIENDS) {
       try {
-        await plusReminders(env, async (nick, text) => {
-          await hubOf(env).fetch(new Request('https://hub/internal/admin/notify', { method: 'POST', body: JSON.stringify({ nick, kind: 'gift', text }) }))
+        // kind gift — старые лаунчеры ведут в «Косметику»; новые по action — во вкладку «Plus» с кнопкой «Продлить»
+        await plusReminders(env, async (nick, text, action) => {
+          await hubOf(env).fetch(new Request('https://hub/internal/admin/notify', { method: 'POST', body: JSON.stringify({ nick, kind: 'gift', text, action }) }))
         })
       } catch (e) {
         console.error('Plus: напоминания', e)
@@ -590,7 +597,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       const { items: all, sales, sale } = catalogWithSales(await currentSales(env), forMod, url.searchParams.get('retired') === '1')
       // Предметы месяца Plus: в магазине не продаются (лаунчер показывает «только Plus»)
       const pc = await plusConfig(env)
-      const exclusive = new Set([...Object.values(pc.monthItems), ...Object.keys(pc.vote).map((m) => monthItemFor(pc, m))].filter(Boolean))
+      const exclusive = exclusiveItems(pc)
       const items = exclusive.size ? all.map((i) => (exclusive.has(i.id) ? { ...i, plusOnly: true } : i)) : all
       const res = json({ version: CATALOG_VERSION, shop: shopEnabled(env), items, sales, sale, plusPrice: pc.price, plusDiscount: pc.discount }, 200, 'public, max-age=60')
       res.headers.set('vary', 'user-agent')

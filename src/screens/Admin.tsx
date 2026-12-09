@@ -694,7 +694,7 @@ function SupportPanel({ accountId, staff, onOpenPlayer }: { accountId: string; s
               <>
                 <div className="admin-thread-head">
                   <Avatar nick={archived.nick} />
-                  <strong>{archived.nick}</strong>
+                  <strong className={isPlusNick(archived.nick) ? 'plus-nick' : ''}>{archived.nick}</strong>
                   <span className={`admin-status ${archived.status === 'resolved' ? 'succeeded' : 'canceled'}`}>{CLOSED_LABEL[archived.status]}</span>
                   <span className="muted small">
                     {archived.by}, {date(archived.at)}
@@ -707,7 +707,7 @@ function SupportPanel({ accountId, staff, onOpenPlayer }: { accountId: string; s
               <>
                 <div className="admin-thread-head">
                   <Avatar nick={thread.nick} />
-                  <strong>{thread.nick}</strong>
+                  <strong className={isPlusNick(thread.nick) ? 'plus-nick' : ''}>{thread.nick}</strong>
                   <span className="muted small">{thread.messages.length} сообщ.</span>
                   {thread.status === 'escalated' && <span className="admin-status pending">ждёт админа{thread.escalatedBy && ` · передал ${thread.escalatedBy}`}</span>}
                 </div>
@@ -1272,6 +1272,66 @@ interface PlayerView {
   payments: AdminPayment[]
   /** Значки у ника (ROADMAP 39) */
   badges?: PlayerBadges
+  /** Plus (ROADMAP 26); null — не было ни подписки, ни пробника; нет поля — старый сервер */
+  plus?: PlayerPlus | null
+}
+
+interface PlayerPlus {
+  active: boolean
+  trial: boolean
+  until: number
+  paidUntil: number
+  months: string[]
+  trialPending: { from: string; at: number } | null
+  history: { from: number; to: number; days: number; kind: 'paid' | 'gift' | 'admin' | 'trial' | 'refund'; orderId?: string; by?: string }[]
+}
+
+/** Строка истории Plus: что это был за период */
+function plusPeriodLabel(h: PlayerPlus['history'][number]): string {
+  if (h.kind === 'paid') return `оплата, ${h.days} дн.`
+  if (h.kind === 'gift') return `подарок${h.by ? ` от ${h.by}` : ''}, ${h.days} дн.`
+  if (h.kind === 'admin') return `выдал ${h.by ?? 'админ'}, ${h.days} дн.`
+  if (h.kind === 'trial') return `пробник${h.by ? ` от ${h.by}` : ''}, ${h.days} дн.`
+  return `возврат, −${h.days} дн.`
+}
+
+/** Plus в карточке игрока: до какого числа, пробник или нет, история периодов */
+function PlayerPlusBox({ plus }: { plus: PlayerPlus | null | undefined }) {
+  if (plus === undefined) return null
+  const status = !plus
+    ? 'не было'
+    : plus.active
+      ? `${plus.trial ? 'пробник' : 'активен'} до ${date(plus.until)}`
+      : plus.until > 0
+        ? `закончился ${date(plus.until)}`
+        : plus.trialPending
+          ? `ждёт пробник от ${plus.trialPending.from}`
+          : 'нет'
+  return (
+    <div className="admin-plus-box">
+      <div className="admin-plus-head">
+        <strong className={plus?.active ? 'plus-nick' : ''}>⭐ Plus</strong>
+        <span className={plus?.active ? '' : 'muted'}>{status}</span>
+        {!!plus?.months.length && <span className="muted small">месяцев с предметом: {plus.months.length}</span>}
+      </div>
+      {!!plus?.history.length && (
+        <details className="admin-plus-history">
+          <summary className="muted small">История ({plus.history.length})</summary>
+          <ul>
+            {plus.history.map((h, i) => (
+              <li key={`${h.from}-${i}`} className="small">
+                <span>{plusPeriodLabel(h)}</span>
+                <span className="muted">
+                  {date(h.from)} — {date(h.to)}
+                </span>
+                {h.orderId && <span className="muted admin-ellipsis" title={h.orderId}>счёт {h.orderId.slice(0, 8)}</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  )
 }
 
 
@@ -1431,9 +1491,9 @@ function PlayersPanel({ accountId, open, readOnly, owner }: { accountId: string;
         {player?.registered && (
           <>
             <div className="admin-profile">
-              <Avatar nick={player.nick ?? '?'} />
+              <Avatar nick={player.nick ?? '?'} plus={player.plus?.active} />
               <div>
-                <strong className="friend-nick">
+                <strong className={`friend-nick ${player.plus?.active ? 'plus-nick' : ''}`}>
                   {player.nick}
                   <BadgeMark badge={player.badges?.main} />
                 </strong>
@@ -1465,6 +1525,7 @@ function PlayersPanel({ accountId, open, readOnly, owner }: { accountId: string;
               <Tile label="Платных вещей" value={String(player.owned.length)} />
               <Tile label="Счетов" value={String(player.payments.length)} />
             </div>
+            <PlayerPlusBox plus={player.plus} />
             {player.nick && <PlayerBadgesAdmin key={`b-${player.nick}`} accountId={accountId} nick={player.nick} initial={player.badges} owner={owner} />}
             {player.nick && <ShotsAdmin key={player.nick} accountId={accountId} nick={player.nick} readOnly={readOnly} />}
             <div>

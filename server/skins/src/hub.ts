@@ -58,6 +58,8 @@ import { ServerError, Servers, type PingResult } from './servers.ts'
 import { EventError, Events } from './events.ts'
 import { ThemeError, Themes } from './themes.ts'
 import { MakerError, Makers, type MakerShare } from './makers.ts'
+import { PayClaims } from './payclaim.ts'
+import { PlusIndex } from './plusindex.ts'
 
 export interface StorageLike {
   get<T = unknown>(key: string): Promise<T | undefined>
@@ -408,6 +410,10 @@ export class Hub {
   themes: Themes
   /** 3D-модельеры: процент с продаж и выплаты */
   makers: Makers
+  /** Счёт начисляют один раз (payclaim.ts, аудит 1.1) */
+  payClaims: PayClaims
+  /** Подписчики Plus: по записи на ник (plusindex.ts, аудит 1.2) */
+  plusIndex: PlusIndex
 
   constructor(
     storage: StorageLike,
@@ -429,6 +435,8 @@ export class Hub {
     this.events = new Events(storage, now)
     this.themes = new Themes(storage, now)
     this.makers = new Makers(storage, now)
+    this.payClaims = new PayClaims(storage, now)
+    this.plusIndex = new PlusIndex(storage)
     this.referrals = new Referrals({
       storage,
       now,
@@ -886,25 +894,50 @@ export class Hub {
       case 'notify': {
         const user = await this.userByNick(cleanNick(body.nick))
         if (!user) return { ok: false }
-        await this.inbox.add(user.id, String(body.kind ?? '') as NoticeKind, String(body.text ?? ''), typeof body.from === 'string' ? body.from : undefined)
+        await this.inbox.add(user.id, String(body.kind ?? '') as NoticeKind, String(body.text ?? ''), typeof body.from === 'string' ? body.from : undefined, body.action)
         return { ok: true }
       }
-      case 'sale':
-        await this.admin.sale(Array.isArray(body.items) ? body.items.map(String) : [], Number(body.sum) || 0)
-        // Блогеру — процент, если покупатель пришёл по его коду (ROADMAP 31)
-        if (typeof body.nick === 'string' && typeof body.orderId === 'string') await this.smm.sale(body.nick, Number(body.sum) || 0, body.orderId)
-        // Тема — процент дизайнеру (ROADMAP 36)
-        if (typeof body.orderId === 'string') await this.themes.sale(Array.isArray(body.items) ? body.items.map(String) : [], Number(body.sum) || 0, body.orderId)
-        // Предмет 3D-модельера — его процент (makers.ts)
-        if (typeof body.orderId === 'string' && Array.isArray(body.makers)) await this.makers.sale(body.orderId, body.makers as MakerShare[])
+      // Подписчики Plus (plusindex.ts): plus.ts обновляет запись при каждом сохранении подписки
+      case 'plus/index/set':
+        return await this.plusIndex.set(body.nick, body.until, body.paidUntil)
+      case 'plus/index/all':
+        return await this.plusIndex.all()
+      case 'plus/index/due':
+        return await this.plusIndex.due(body.now, body.daily)
+      case 'plus/index/import':
+        return await this.plusIndex.import(body.entries)
+      // Столб оплаты (payclaim.ts): начисляет только застолбивший первым
+      case 'pay/claim':
+        return await this.payClaims.claim(body.kind, body.orderId)
+      case 'pay/done':
+        return await this.payClaims.done(body.kind, body.orderId, body.owner)
+      case 'sale': {
+        const run = async () => {
+          await this.admin.sale(Array.isArray(body.items) ? body.items.map(String) : [], Number(body.sum) || 0)
+          // Блогеру — процент, если покупатель пришёл по его коду (ROADMAP 31)
+          if (typeof body.nick === 'string' && typeof body.orderId === 'string') await this.smm.sale(body.nick, Number(body.sum) || 0, body.orderId)
+          // Тема — процент дизайнеру (ROADMAP 36)
+          if (typeof body.orderId === 'string') await this.themes.sale(Array.isArray(body.items) ? body.items.map(String) : [], Number(body.sum) || 0, body.orderId)
+          // Предмет 3D-модельера — его процент (makers.ts)
+          if (typeof body.orderId === 'string' && Array.isArray(body.makers)) await this.makers.sale(body.orderId, body.makers as MakerShare[])
+        }
+        // Повтор того же счёта (обработчик упал и счёт забрал другой) статистику не удваивает
+        if (typeof body.orderId === 'string' && body.orderId) return { ok: true, first: await this.payClaims.once(`sale:${body.orderId}`, run) }
+        await run()
         return { ok: true }
+      }
       // Возврат денег (shop.ts, ROADMAP 5): снять начисление блогеру
-      case 'refund':
-        if (typeof body.orderId === 'string') await this.smm.refund(body.orderId)
-        if (typeof body.orderId === 'string') await this.themes.refund(body.orderId)
-        if (typeof body.orderId === 'string') await this.makers.refund(body.orderId)
-        await this.admin.refund(Number(body.sum) || 0)
+      case 'refund': {
+        const run = async () => {
+          if (typeof body.orderId === 'string') await this.smm.refund(body.orderId)
+          if (typeof body.orderId === 'string') await this.themes.refund(body.orderId)
+          if (typeof body.orderId === 'string') await this.makers.refund(body.orderId)
+          await this.admin.refund(Number(body.sum) || 0)
+        }
+        if (typeof body.orderId === 'string' && body.orderId) return { ok: true, first: await this.payClaims.once(`refund:${body.orderId}`, run) }
+        await run()
         return { ok: true }
+      }
       // «Деньги» (ROADMAP 35): копия оплаченного счёта; import — пачка старых счетов из KV
       case 'ledger': {
         const row = typeof body.id === 'string' && body.record && typeof body.record === 'object' ? ledgerRow(body.id, body.record as Record<string, unknown>) : null

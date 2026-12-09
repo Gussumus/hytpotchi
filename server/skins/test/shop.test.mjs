@@ -481,6 +481,98 @@ assert.deepEqual((await (await call('GET', '/api/cosmetics/Steve')).json()).owne
   assert.equal((await admin('smm/blogger/set', { nick: 'x', percent: 5 }, acc)).status, 403)
 }
 
+// Аудит 1.1: один счёт разбирают вебхук LAVA, лаунчер и крон, а KV в другом месте ещё видит «ждёт оплаты».
+// Начислять должен один — столб в хабе (payclaim.ts); повтор после сбоя ничего не удваивает
+{
+  const racer = await register('Racer')
+  await register('RaceFriend') // получатель подарка в гонке ниже
+  const spent = () => JSON.parse(store.get('badge:racer') ?? '{}').spent ?? 0
+  const ownedBy = async (nick) => (await (await call('GET', `/api/cosmetics/${nick}`)).json()).owned
+  // Только то, что сейчас продаётся (без снятых с продажи и предметов месяца Plus)
+  const pick = (await (await call('GET', '/api/cosmetics/catalog')).json()).items.filter((c) => c.price > 0 && !c.plusOnly && !c.retired).slice(10, 13)
+  assert.equal(pick.length, 3)
+  const buy = async (body) => (await (await call('POST', '/api/shop/buy', { token: racer, body: { nick: 'Racer', ...body } })).json()).paymentId
+  // KV в другом месте: запись счёта ещё старая («ждёт оплаты»), как бы её ни обновили
+  const stale = (id) => {
+    const snapshot = store.get(`pay:${id}`)
+    return { ...env, SKINS: { ...SKINS, async get(k) { return k === `pay:${id}` ? snapshot : SKINS.get(k) } } }
+  }
+  const poll = (id, e = env) => worker.fetch(new Request(`https://skins.test/api/shop/payment/${id}`, { headers: { authorization: `Bearer ${racer}` } }), e)
+  const hookIn = async (id, e) => {
+    const raw = JSON.stringify({ order_id: id, status: 'success' })
+    return worker.fetch(new Request('https://skins.test/api/shop/lava', { method: 'POST', body: raw, headers: { signature: await lavaSign(raw, 'test_extra') } }), e)
+  }
+
+  // Предмет: вебхук, два опроса лаунчера и крон — одновременно и по устаревшей записи
+  let id = await buy({ item: pick[0].id })
+  setInv(id, { status: 'success' })
+  let e = stale(id)
+  await Promise.all([hookIn(id, e), poll(id, e), poll(id, e), worker.scheduled({ cron: '*/5 * * * *' }, e)])
+  await hookIn(id, e)
+  await poll(id, e)
+  assert.equal(spent(), pick[0].price, '«Спонсор»: сумма один раз')
+  assert.deepEqual((await ownedBy('Racer')).filter((i) => i === pick[0].id), [pick[0].id])
+  assert.ok(hubStore.get(`once:sale:${id}`), 'статистика продаж — один раз')
+  assert.equal(hubStore.get(`paid:pay:${id}`).state, 'done')
+  assert.equal((await (await poll(id)).json()).status, 'succeeded')
+
+  // Plus: та же гонка — подписка продлевается на 30 дней один раз
+  id = await buy({ item: 'plus_30d' })
+  setInv(id, { status: 'success' })
+  e = stale(id)
+  await Promise.all([hookIn(id, e), poll(id, e), hookIn(id, e), worker.scheduled({ cron: '*/5 * * * *' }, e)])
+  await poll(id, e)
+  const plus = JSON.parse(store.get('plus:racer'))
+  assert.equal(plus.history.filter((h) => h.orderId === id).length, 1)
+  assert.ok(Math.abs(plus.until - Date.now() - 30 * 86_400_000) < 60_000, 'ровно 30 дней')
+  const notes = (await (await call('POST', '/api/account/notices', { token: racer, body: {} })).json()).items
+  assert.equal(notes.filter((n) => n.text.includes('Plus продлён')).length, 1, 'одно уведомление, а не по одному на каждый обработчик')
+  const plusSum = (await (await call('GET', '/api/cosmetics/catalog')).json()).plusPrice
+  assert.equal(spent(), pick[0].price + plusSum)
+
+  // Счёт прямо сейчас начисляет другой — не трогаем и отвечаем «ждёт оплаты»
+  id = await buy({ item: pick[1].id, to: 'RaceFriend' })
+  setInv(id, { status: 'success' })
+  const claimNow = async () => (await hub.fetch(new Request('https://hub/internal/admin/pay/claim', { method: 'POST', body: JSON.stringify({ kind: 'pay', orderId: id }) }))).json()
+  const held = await claimNow()
+  assert.equal(held.go, true)
+  assert.equal((await (await poll(id)).json()).status, 'pending')
+  assert.ok(!(await ownedBy('RaceFriend')).includes(pick[1].id), 'ничего не выдано')
+  // …а тот упал на середине: подарок получателю уже выдан и записан в его историю
+  store.set(`pays:racefriend`, JSON.stringify([id]))
+  store.set('own:racefriend', JSON.stringify([pick[1].id]))
+  // Через 5 минут счёт забирает следующий: подарок остаётся у получателя, дарителю не выдаётся
+  hubStore.set(`paid:pay:${id}`, { ...hubStore.get(`paid:pay:${id}`), at: Date.now() - 6 * 60_000 })
+  assert.equal((await (await poll(id)).json()).status, 'succeeded')
+  assert.deepEqual(await ownedBy('RaceFriend'), [pick[1].id])
+  assert.ok(!(await ownedBy('Racer')).includes(pick[1].id), 'даритель подарок не получил')
+  assert.equal(JSON.parse(store.get(`pay:${id}`)).gift, 'to')
+  const giftSum = JSON.parse(store.get(`pay:${id}`)).sum
+  assert.ok(giftSum > 0 && giftSum <= pick[1].price, 'со скидкой Plus')
+  assert.equal(spent(), pick[0].price + plusSum + giftSum)
+  // Знак упавшего обработчика столб уже не закрывает
+  assert.equal((await (await hub.fetch(new Request('https://hub/internal/admin/pay/done', { method: 'POST', body: JSON.stringify({ kind: 'pay', orderId: id, owner: held.owner }) }))).json()).ok, false)
+
+  // Возврат: крон (LAVA подтвердила) и админ («деньги вернул») одновременно — проводит один
+  const raceBoss = await register('RaceBoss')
+  const aenv = { ...env, ADMIN_NICKS: 'raceboss' }
+  const admin = (op, body) => call('POST', `/api/admin/${op}`, { token: raceBoss, body, e: aenv })
+  id = await buy({ item: pick[2].id })
+  setInv(id, { status: 'success' })
+  assert.equal((await (await poll(id)).json()).status, 'succeeded')
+  const before = spent()
+  assert.equal((await admin('payment/refund', { id, reason: 'гонка возврата' })).status, 200)
+  setInv(id, { status: 'refund' })
+  const { settleRefunds } = await import(new URL('../src/shop.ts', import.meta.url).href)
+  const answers = await Promise.all([settleRefunds(aenv), admin('payment/refund/done', { id }), admin('payment/refund/done', { id })])
+  for (const r of answers.slice(1)) assert.ok([200, 409].includes(r.status), `админ: ${r.status}`)
+  await admin('payment/refund/done', { id })
+  assert.equal(JSON.parse(store.get(`pay:${id}`)).status, 'refunded')
+  assert.equal(spent(), before - JSON.parse(store.get(`pay:${id}`)).sum, 'сумма вычтена один раз')
+  assert.ok(hubStore.get(`once:refund:${id}`))
+  assert.ok(!(await ownedBy('Racer')).includes(pick[2].id))
+}
+
 // Бесплатный тариф Cloudflare: списков ключей KV — 1000 в сутки, записей и удалений — по 1000.
 // Крон смотрит список счетов, только когда они есть (флаг flag:pend), и не чаще раза в 10 минут
 {

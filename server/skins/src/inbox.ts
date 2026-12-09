@@ -13,6 +13,16 @@
 
 export type NoticeKind = 'gift' | 'support' | 'friend_request' | 'friend_accept' | 'announce' | 'smm'
 
+/**
+ * Кнопка в уведомлении: куда ведёт и надпись («Продлить» в напоминании о конце Plus).
+ * Старый лаунчер поле не знает и ведёт по kind, как раньше.
+ */
+export interface NoticeAction {
+  go: 'plus'
+  label: string
+}
+const ACTION_GO: NoticeAction['go'][] = ['plus']
+
 export interface Notice {
   id: string
   kind: NoticeKind
@@ -20,6 +30,7 @@ export interface Notice {
   at: number
   /** Ник, от кого (друг, даритель) — лаунчер может показать аватар */
   from?: string
+  action?: NoticeAction
 }
 
 export const MAX_ITEMS = 50
@@ -41,7 +52,7 @@ export class Inbox {
     this.now = now
   }
 
-  private make(kind: NoticeKind, text: string, from?: string): Notice {
+  private make(kind: NoticeKind, text: string, from?: string, action?: unknown): Notice {
     const n: Notice = {
       id: `${this.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
       kind,
@@ -49,14 +60,18 @@ export class Inbox {
       at: this.now(),
     }
     if (from) n.from = from
+    const a = action as Partial<NoticeAction> | undefined
+    if (a && ACTION_GO.includes(a.go as NoticeAction['go']) && typeof a.label === 'string' && a.label.trim()) {
+      n.action = { go: a.go as NoticeAction['go'], label: a.label.trim().slice(0, 24) }
+    }
     return n
   }
 
   /** Уведомление одному игроку (userId аккаунта Hytpotchi) */
-  async add(userId: string, kind: NoticeKind, text: string, from?: string): Promise<void> {
+  async add(userId: string, kind: NoticeKind, text: string, from?: string, action?: unknown): Promise<void> {
     if (!userId || !KINDS.includes(kind) || !text.trim()) return
     const list = (await this.storage.get<Notice[]>(`inb:${userId}`)) ?? []
-    await this.storage.put(`inb:${userId}`, [this.make(kind, text, from), ...list].slice(0, MAX_ITEMS))
+    await this.storage.put(`inb:${userId}`, [this.make(kind, text, from, action), ...list].slice(0, MAX_ITEMS))
   }
 
   /** Уведомление всем (объявление) */

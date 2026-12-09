@@ -1862,6 +1862,8 @@ input[type='range']::-webkit-slider-thumb {
   flex-direction: column;
   padding: 0;
   overflow: hidden;
+  /* clip: карточку нельзя «прокрутить» к полю жалобы — раньше она съезжала влево */
+  overflow: clip;
 }
 .srv-art {
   aspect-ratio: 16 / 7;
@@ -1922,6 +1924,8 @@ input[type='range']::-webkit-slider-thumb {
   padding-top: 8px;
   gap: 6px;
   align-items: center;
+  /* Жалоба открывается отдельной строкой под кнопками */
+  flex-wrap: wrap;
 }
 .srv-addr {
   margin-left: auto;

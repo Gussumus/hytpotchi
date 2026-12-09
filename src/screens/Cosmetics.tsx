@@ -9,6 +9,8 @@ import { IconCheck, IconCrown, IconExternal, IconGift, IconReceipt, IconRefresh 
 import { PageHead } from '../components/PageHead'
 import { CosmeticThumb } from '../components/CosmeticThumb'
 import { ThemesShop } from '../components/ThemesShop'
+import { Outfits } from '../components/Outfits'
+import type { WearResult } from '../lib/outfits'
 
 /** Фильтры витрины: по месту на персонаже и «моё» */
 const FILTERS = [
@@ -225,6 +227,20 @@ export function Cosmetics() {
     }
   }
 
+  /** Надели образ (ROADMAP 26): косметика — ответ сервера; скин сменился — 3D-модель и аватар; плащ — статус Plus */
+  function onOutfit(r: WearResult) {
+    confirmedRef.current = r.worn
+    setWornBoth(r.worn)
+    if (r.skinChanged && accountId) {
+      api
+        .skinProfile(accountId)
+        .then(setProfile)
+        .catch(() => {})
+      void useStore.getState().refreshAccounts()
+    }
+    void reloadPlus().catch(() => {})
+  }
+
   function wear(id: string, on: boolean) {
     const cur = wornRef.current
     // Новый предмет снимает то, что занимает то же место (шляпа — шляпу, хвост — хвост)
@@ -378,6 +394,8 @@ export function Cosmetics() {
             {current && !has(current) && <span className="try-on-badge">Примерка: {current.name}</span>}
             <span className="skin3d-hint">Тяните, чтобы повернуть</span>
           </div>
+          {/* Быстрый выбор образа: скин + косметика + плащ (Plus; без подписки — один образ) */}
+          <Outfits account={account} plus={plus} catalog={catalog} owned={owned} worn={worn} compact onWorn={onOutfit} onOpenAll={() => setScreen('plus')} />
 
           {current ? (
             <div className="shop-detail">
@@ -488,9 +506,9 @@ export function Cosmetics() {
           </div>
           <PlusBanner plus={plus} price={plus?.price ?? plusPrice} onOpen={() => setScreen('plus')} />
           {sales.map((sale) => {
-            const left = sale.items.filter((id) => !owned.includes(id))
-            // Набор — по цене акции (как считает сервер), скидка Plus к наборам не применяется
-            const sum = left.reduce((acc, id) => acc + (rawCatalog.find((c) => c.id === id)?.price ?? 0), 0)
+            // Предмет месяца Plus в набор не входит; цены — из catalog: у подписчика там бо́льшая из скидок (как на сервере)
+            const left = sale.items.filter((id) => !owned.includes(id) && !catalog.find((c) => c.id === id)?.plusOnly)
+            const sum = left.reduce((acc, id) => acc + (catalog.find((c) => c.id === id)?.price ?? 0), 0)
             const waiting = paying?.item === sale.bundle
             return (
               <div key={sale.id} className="sale-banner">

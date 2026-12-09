@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { activeAccount, useStore } from '../store'
 import { api, openExternal } from '../lib/ipc'
 import type { CosmeticDef, PlusView } from '../lib/types'
+import type { WearResult } from '../lib/outfits'
 import { PageHead } from '../components/PageHead'
 import { IconExternal, IconRefresh, IconStar } from '../components/Icons'
 import { dropPlusTheme, PLUS_ITEM, PlusBody } from '../components/PlusPanel'
@@ -101,17 +102,11 @@ export function Plus() {
     return () => clearInterval(t)
   }, [paying, check])
 
-  async function wearOutfit(items: string[]) {
-    if (!accountId) return
-    const has = (id: string) => catalog.some((c) => c.id === id && (c.price === 0 || owned.includes(id)))
-    const mine = items.filter(has).slice(0, 10)
-    try {
-      const state = await api.cosmeticsSet(accountId, mine)
-      setWorn(state.items)
-      toast('success', mine.length < items.length ? 'Образ надет — часть вещей больше недоступна' : 'Образ надет')
-    } catch (e) {
-      toast('error', (e as Error).message)
-    }
+  /** Надели образ: косметика — из ответа сервера; скин сменился — обновить аватар; плащ — статус Plus */
+  function onWorn(r: WearResult) {
+    setWorn(r.worn)
+    if (r.skinChanged) void useStore.getState().refreshAccounts()
+    void reload().catch(() => {})
   }
 
   const head = <PageHead icon={<IconStar size={20} />} title="Hytpotchi Plus" subtitle="Подписка на 30 дней: эксклюзив месяца, скидка, все темы, золотой ник и плащ" />
@@ -161,10 +156,10 @@ export function Plus() {
             </div>
           )}
           <PlusBody
-            accountId={account.id}
-            username={account.username}
+            account={account}
             plus={plus}
             catalog={catalog}
+            owned={owned}
             worn={worn}
             busy={busy || (paying !== null && !waitingPlus)}
             shopOpen={shopOpen}
@@ -172,7 +167,7 @@ export function Plus() {
             onReload={reload}
             onBuy={() => void pay()}
             onGift={(to) => void pay(to)}
-            onWearOutfit={(items) => void wearOutfit(items)}
+            onWorn={onWorn}
           />
         </>
       )}

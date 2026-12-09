@@ -187,7 +187,10 @@ export function Bell() {
 
   function go(n: Notice) {
     setOpen(false)
-    const to = NOTICE_META[n.kind].go
+    // Кнопка уведомления ведёт сама; неизвестный вид (сервер новее лаунчера) — просто закрыть
+    if (n.action?.go === 'plus') return setScreen('plus')
+    const to = NOTICE_META[n.kind]?.go
+    if (!to) return
     if (to === 'support') window.dispatchEvent(new Event('hyt-open-support'))
     else setScreen(to)
   }
@@ -231,6 +234,7 @@ export function Bell() {
                       <span>{n.text}</span>
                       <span className="muted small">{ago(n.at)}</span>
                     </span>
+                    {n.action && <span className="btn primary sm bell-action">{n.action.label}</span>}
                   </button>
                 </li>
               ))}

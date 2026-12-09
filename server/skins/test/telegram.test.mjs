@@ -64,6 +64,7 @@ const env = { SKINS, FRIENDS: { idFromName: (n) => n, get: () => hub }, ADMIN_NI
 // Подменённый Telegram: запоминаем, что бот отправил
 const sent = []
 const calls = []
+let webhookUrl = ''
 const realFetch = globalThis.fetch
 globalThis.fetch = async (input, init = {}) => {
   const url = typeof input === 'string' ? input : input.url
@@ -73,6 +74,8 @@ globalThis.fetch = async (input, init = {}) => {
   calls.push({ method, body })
   if (method === 'sendMessage') sent.push(body)
   if (method === 'getMe') return Response.json({ ok: true, result: { username: 'hyt_bot' } })
+  if (method === 'setWebhook') webhookUrl = body.url
+  if (method === 'getWebhookInfo') return Response.json({ ok: true, result: { url: webhookUrl } })
   if (method === 'getUpdates') return Response.json({ ok: true, result: [] })
   return Response.json({ ok: true, result: true })
 }
@@ -223,6 +226,26 @@ assert.equal((await call('POST', '/api/tg/admin/support', { headers: hs, body: {
 await call('POST', '/api/admin/telegram/unlink', { token: boss, body: {} })
 assert.deepEqual(menuOf(111), { type: 'commands' }, 'отвязал — кнопка «Админка» пропала')
 assert.equal((await call('POST', '/api/tg/session', { body: { initData: initData(owner) } })).status, 403)
+
+// Аудит С4: после выкладки сервера меню бота обновляется само — один раз на версию, вебхук не трогаем
+{
+  const before = calls.length
+  assert.equal(await tg.refreshBotAfterDeploy(env, 'v1'), true)
+  const made = calls.slice(before).map((c) => c.method)
+  assert.ok(made.includes('setMyCommands') && made.includes('setChatMenuButton'), made.join(','))
+  assert.ok(!made.includes('setWebhook'), 'вебхук не трогаем')
+  const again = calls.length
+  assert.equal(await tg.refreshBotAfterDeploy(env, 'v1'), false, 'та же версия — Telegram не спрашиваем')
+  assert.equal(calls.length, again)
+  assert.equal(await tg.refreshBotAfterDeploy(env, 'v2'), true, 'новая выкладка')
+  // Бот не включён — до следующей выкладки Telegram не спрашиваем
+  webhookUrl = ''
+  assert.equal(await tg.refreshBotAfterDeploy(env, 'v3'), false)
+  const n = calls.length
+  assert.equal(await tg.refreshBotAfterDeploy(env, 'v3'), false)
+  assert.equal(calls.length, n)
+  assert.equal(await tg.refreshBotAfterDeploy({ ...env, TELEGRAM_TOKEN: undefined }, 'v4'), false)
+}
 
 globalThis.fetch = realFetch
 console.log('telegram: все проверки пройдены')

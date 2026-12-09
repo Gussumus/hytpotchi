@@ -127,4 +127,16 @@ n = await notices(C)
 assert.equal(n.items.length, MAX_ITEMS)
 assert.equal(n.items[0].text, `Подарок ${MAX_ITEMS + 4}`)
 
+// Кнопка в уведомлении (напоминание о конце Plus): куда ведёт — только из списка, надпись короткая
+tick()
+await admin('notify', { nick: 'Bob', kind: 'gift', text: '⭐ Plus заканчивается сегодня', action: { go: 'plus', label: 'Продлить' } })
+tick()
+await admin('notify', { nick: 'Bob', kind: 'gift', text: 'Куда-то', action: { go: 'admin', label: 'Взломать' } })
+tick()
+await admin('notify', { nick: 'Bob', kind: 'gift', text: 'Длинно', action: { go: 'plus', label: 'x'.repeat(100) } })
+const acts = (await notices(B)).items.slice(0, 3).map((x) => x.action ?? null)
+assert.deepEqual(acts[2], { go: 'plus', label: 'Продлить' })
+assert.equal(acts[1], null, 'неизвестный переход отброшен')
+assert.equal(acts[0].label.length, 24)
+
 console.log('inbox: все проверки пройдены')

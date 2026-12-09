@@ -186,6 +186,9 @@ export interface Account {
   active: boolean
   skinUrl: string | null
   offlineSkin?: string | null
+  /** Надетый скин из библиотеки «Скинов» (аккаунт Hytpotchi): id и вид — образы его запоминают */
+  offlineSkinId?: string | null
+  offlineVariant?: 'classic' | 'slim' | null
   /** Microsoft: ник привязанного аккаунта Hytpotchi (друзья, косметика, поддержка) */
   hytpotchi?: string | null
 }
@@ -480,6 +483,8 @@ export interface Notice {
   text: string
   at: number
   from?: string
+  /** Кнопка: куда ведёт и надпись (напоминание о конце Plus → «Продлить») */
+  action?: { go: 'plus'; label: string }
 }
 
 /** Мой открытый мир */

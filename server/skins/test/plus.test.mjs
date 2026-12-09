@@ -240,13 +240,14 @@ if (P.monthOf(lastDay) === month) {
 
 // Напоминание за 3 дня и в последний день — один раз
 const notes = []
-const sendTo = async (n, t) => { notes.push([n, t]) }
+const sendTo = async (n, t, a) => { notes.push([n, t, a]) }
 const steveUntil = (await P.plusRecord(env, 'Steve')).until
 await P.plusReminders(env, sendTo, steveUntil - 2 * DAY)
 await P.plusReminders(env, sendTo, steveUntil - 2 * DAY + 3_600_000)
 assert.equal(notes.filter(([n]) => n === 'steve').length, 1)
 await P.plusReminders(env, sendTo, steveUntil - 3_600_000)
 assert.equal(notes.filter(([n]) => n === 'steve').length, 2)
+assert.deepEqual(notes.find(([n]) => n === 'steve')[2], { go: 'plus', label: 'Продлить' }, 'кнопка «Продлить» во вкладку «Plus»')
 
 // Админка: список, выдача дней
 r = await admin('plus/grant', { nick: 'Alex', days: 7 })
@@ -280,6 +281,153 @@ assert.equal((await call('POST', '/api/admin/plus', { token: alex, body: {} })).
   // Пробник месяцев не даёт
   await P.extendPlus(env, 'Trialist', 3, { kind: 'trial' }, t0)
   assert.deepEqual((await P.ensureMonth(env, 'Trialist', Date.UTC(2031, 2, 10))).months, [])
+}
+
+// Ф1: набор акции подписчику — по каждому предмету бо́льшая из скидок (акция или Plus), предмет месяца в набор не входит
+{
+  const fan = await register('BundleFan')
+  const plain = await register('BundlePlain')
+  await P.extendPlus(env, 'BundleFan', 30, { kind: 'admin', by: 'boss' })
+  const disc = (await P.plusConfig(env)).discount
+  const month = P.exclusiveItems(await P.plusConfig(env))
+  assert.ok(month.has(itemC.id), 'предмет месяца задан выше')
+  const extra = paid.filter((c) => !month.has(c.id)).slice(5, 7)
+  const ids = [extra[0].id, extra[1].id, itemC.id]
+  // Акция −10% (меньше скидки Plus) — и −60% (больше)
+  for (const pct of [10, 60]) {
+    const sr = await call('POST', '/api/admin/sales/save', {
+      token: boss,
+      body: { sale: { name: `Набор ${pct}`, discount: pct, items: ids, from: Date.now() - 1000, to: Date.now() + DAY } },
+    })
+    assert.equal(sr.status, 200)
+    const sale = (await sr.json()).custom.find((x) => x.name === `Набор ${pct}`)
+    const cat = await (await call('GET', '/api/cosmetics/catalog')).json()
+    const priceOf = (id) => cat.items.find((c) => c.id === id)
+    const buyFor = async (tok, nick) => {
+      const b = await call('POST', '/api/shop/buy', { token: tok, body: { nick, item: `bundle_${sale.id}` } })
+      assert.equal(b.status, 200, await b.clone().text())
+      return lavaInv.get((await b.json()).paymentId)
+    }
+    const fanInv = await buyFor(fan, 'BundleFan')
+    const want = extra.reduce((sum, c) => sum + P.plusPrice(priceOf(c.id).basePrice ?? priceOf(c.id).price, priceOf(c.id).price, disc), 0)
+    assert.equal(fanInv.amount, want, `подписчик, акция −${pct}%`)
+    if (pct === 10) assert.ok(want < extra.reduce((sum, c) => sum + priceOf(c.id).price, 0), 'скидка Plus больше скидки акции')
+    const plainInv = await buyFor(plain, 'BundlePlain')
+    assert.equal(plainInv.amount, extra.reduce((sum, c) => sum + priceOf(c.id).price, 0), `без Plus — по цене акции, −${pct}%`)
+    await call('POST', '/api/admin/sales/delete', { token: boss, body: { id: sale.id } })
+  }
+  // В наборе остался только предмет месяца — купить нечего
+  const sr = await call('POST', '/api/admin/sales/save', {
+    token: boss,
+    body: { sale: { name: 'Только месяц', discount: 30, items: [itemC.id], from: Date.now() - 1000, to: Date.now() + DAY } },
+  })
+  const only = (await sr.json()).custom.find((x) => x.name === 'Только месяц')
+  const bad = await call('POST', '/api/shop/buy', { token: plain, body: { nick: 'BundlePlain', item: `bundle_${only.id}` } })
+  assert.equal(bad.status, 409)
+  await call('POST', '/api/admin/sales/delete', { token: boss, body: { id: only.id } })
+}
+
+// Ф3: Plus в карточке игрока в админке — статус и история; у кого не было — null
+{
+  const card = async (nick) => (await (await admin('player', { nick })).json()).plus
+  const fan = await card('BundleFan')
+  assert.equal(fan.active, true)
+  assert.equal(fan.trial, false)
+  assert.ok(fan.until > Date.now())
+  assert.equal(fan.history[0].kind, 'admin', 'новые сверху')
+  assert.equal(fan.history[0].by, 'boss')
+  assert.equal(await card('BundlePlain'), null, 'Plus не было')
+}
+
+// Аудит 1.3: повреждённая запись подписки — не роняет ни друзей, ни магазин, ни игру;
+// исходник откладывается перед первой перезаписью, а в лог не попадает ник
+{
+  const logged = []
+  const realError = console.error
+  console.error = (...a) => logged.push(a.map(String).join(' '))
+  try {
+    for (const bad of ['{не json', '[1,2]', 'null', '{"until":"скоро","paidUntil":0,"months":[],"history":[]}', '{"until":1,"paidUntil":0,"months":[],"history":[null]}', '{"until":1,"paidUntil":0,"months":{},"history":[]}']) {
+      store.set('plus:brokenone', bad)
+      const rec = await P.plusRecord(env, 'BrokenOne')
+      assert.equal(rec.until, 0, bad)
+      assert.deepEqual(rec.history, [])
+    }
+    const tok = await register('BrokenTwo')
+    store.set('plus:brokentwo', '{не json')
+    const me = await plus('me', tok)
+    assert.equal(me.status, 200)
+    assert.equal(me.body.active, false)
+    assert.equal((await call('POST', '/api/badges/of', { token: tok, body: { nicks: ['BrokenTwo', 'Steve'] } })).status, 200, 'золотые ники в друзьях')
+    assert.equal((await call('GET', '/api/cosmetics/BrokenTwo')).status, 200)
+    assert.ok([200, 404].includes((await call('GET', '/api/profile/BrokenTwo')).status), 'профиль на сайте')
+    // Оплатил Plus поверх повреждённой записи: подписка работает, исходник отложен
+    await P.extendPlus(env, 'BrokenTwo', 30, { kind: 'paid', orderId: 'broken-1' })
+    assert.equal(store.get('plus:broken:brokentwo'), '{не json')
+    assert.ok(JSON.parse(store.get('plus:brokentwo')).until > Date.now())
+    assert.equal((await plus('me', tok)).body.active, true)
+    // Сломалась снова — первая отложенная копия остаётся
+    store.set('plus:brokentwo', '{снова')
+    await P.extendPlus(env, 'BrokenTwo', 30, { kind: 'paid', orderId: 'broken-2' })
+    assert.equal(store.get('plus:broken:brokentwo'), '{не json')
+    // Повреждены настройки: цена по умолчанию, магазин работает; при сохранении исходник отложен
+    const cfgRaw = store.get('plus:config')
+    store.set('plus:config', '{битые настройки')
+    assert.equal((await P.plusConfig(env)).price, 499)
+    assert.equal((await call('GET', '/api/cosmetics/catalog')).status, 200)
+    assert.equal((await admin('plus/config', { price: 599 })).status, 200)
+    assert.equal(store.get('plus:config:broken'), '{битые настройки')
+    assert.equal(JSON.parse(store.get('plus:config')).price, 599)
+    store.set('plus:config', cfgRaw)
+  } finally {
+    console.error = realError
+  }
+  assert.ok(logged.some((l) => l.includes('повреждённая запись')), 'в лог написано')
+  assert.ok(!logged.some((l) => /brokenone|brokentwo/i.test(l)), 'ника в логе нет')
+}
+
+// Аудит 1.2: список подписчиков — в хабе, по записи на ник; крон читает только тех, кому пора
+{
+  // Одновременные покупки — никто не теряется (раньше список переписывался целиком)
+  const nicks = ['ParA', 'ParB', 'ParC', 'ParD', 'ParE']
+  await Promise.all(nicks.map((n, i) => P.extendPlus(env, n, 30, { kind: 'paid', orderId: `par-${i}` })))
+  const idx = await P.plusIndex(env)
+  for (const n of nicks) assert.ok(idx.includes(n.toLowerCase()), n)
+  assert.equal(store.get('plus:index'), undefined, 'старый список в KV больше не пишется')
+  assert.ok((await (await admin('plus')).json()).subs.some((x) => x.nick === 'pare'))
+
+  // Обычный час: хаб отдаёт только тех, у кого Plus кончается в ближайшие 3 дня
+  const read = new Set()
+  const renv = { ...env, SKINS: { ...SKINS, async get(k) { read.add(k); return SKINS.get(k) } } }
+  const until = (await P.plusRecord(env, 'ParA')).until
+  let t = until - 2 * DAY
+  if (new Date(t).getUTCHours() === 0) t += 3_600_000
+  const sent = []
+  await P.plusReminders(renv, async (n) => { sent.push(n) }, t)
+  for (const n of nicks) assert.ok(sent.includes(n.toLowerCase()), `напоминание ${n}`)
+  assert.ok(!read.has('plus:steve') || (await P.plusRecord(env, 'Steve')).until - t <= 3 * DAY, 'кому не пора — не читаем')
+  read.clear()
+  const far = until - 20 * DAY + (new Date(until - 20 * DAY).getUTCHours() === 0 ? 3_600_000 : 0)
+  await P.plusReminders(renv, async () => {}, far)
+  for (const n of nicks) assert.ok(!read.has(`plus:${n.toLowerCase()}`), `${n} не читали`)
+
+  // Перенос старого plus:index: хаб ещё не знает о нём — переносится один раз, свежие записи не затираются
+  const fresh = hubStore.get('plusidx:para')
+  hubStore.delete('plusidx-migrated')
+  hubStore.delete('plusidx:parb')
+  store.set('plus:index', JSON.stringify(['legacyone', 'para', 'parb', 'не ник!']))
+  store.set('plus:legacyone', JSON.stringify({ until: Date.now() + 5 * DAY, paidUntil: Date.now() + 5 * DAY, months: [], history: [{ from: 0, to: 1, days: 30, kind: 'paid' }] }))
+  hubStore.set('plusidx:para', { until: 1, paidUntil: 1 })
+  const after = await P.plusIndex(env)
+  assert.ok(after.includes('legacyone') && after.includes('parb'))
+  assert.deepEqual(hubStore.get('plusidx:para'), { until: 1, paidUntil: 1 }, 'уже записанное не затёрто')
+  assert.equal(hubStore.get('plusidx:parb').until, (await P.plusRecord(env, 'ParB')).until)
+  hubStore.set('plusidx:para', fresh)
+  store.set('plus:index', JSON.stringify(['legacytwo']))
+  assert.ok(!(await P.plusIndex(env)).includes('legacytwo'), 'второй раз не переносится')
+  // Повреждённый старый список — переносить нечего, но и падать нечему
+  hubStore.delete('plusidx-migrated')
+  store.set('plus:index', '{битый')
+  assert.ok((await P.plusIndex(env)).includes('legacyone'))
 }
 
 globalThis.fetch = realFetch

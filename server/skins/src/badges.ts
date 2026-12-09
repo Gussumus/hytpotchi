@@ -79,7 +79,11 @@ interface Stored {
   main?: string | null
   /** Сумма оплаченных покупок, ₽ */
   spent?: number
+  /** Счета, уже учтённые в spent (последние SPENT_ORDERS): повтор счёта сумму не удваивает */
+  orders?: string[]
 }
+
+const SPENT_ORDERS = 100
 
 const key = (nick: string) => `badge:${nick.toLowerCase()}`
 
@@ -118,13 +122,16 @@ async function spentOf(env: ShopEnv, nick: string, s: Stored): Promise<number> {
 }
 
 /**
- * Оплата прошла: прибавить к сумме покупок. Вызывать до того, как счёт помечен оплаченным в KV,
- * иначе при первом сборе из истории этот же счёт посчитается дважды.
+ * Оплата прошла: прибавить к сумме покупок (возврат — минус). Вызывать до того, как счёт помечен
+ * оплаченным в KV, иначе при первом сборе из истории этот же счёт посчитается дважды.
+ * key — номер счёта (у возврата — «-номер»): повтор того же счёта сумму не меняет.
  */
-export async function addSpent(env: ShopEnv, nick: string, sum: number) {
+export async function addSpent(env: ShopEnv, nick: string, sum: number, key?: string) {
   const s = await stored(env, nick)
+  if (key && s.orders?.includes(key)) return
   const before = typeof s.spent === 'number' ? s.spent : await spentFromHistory(env, nick)
   s.spent = before + sum
+  if (key) s.orders = [...(s.orders ?? []), key].slice(-SPENT_ORDERS)
   await save(env, nick, s)
 }
 

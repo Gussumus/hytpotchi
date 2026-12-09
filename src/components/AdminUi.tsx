@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { IconAlert, IconRefresh, IconSearch } from './Icons'
+import { isPlusNick } from '../lib/badges'
 
 /** Общие кусочки вкладки «Админ»: заголовки разделов, состояния, кнопки */
 
@@ -106,9 +107,10 @@ export function ConfirmButton({
 }
 
 /** Кружок с первой буквой ника */
-export function Avatar({ nick }: { nick: string }) {
+export function Avatar({ nick, plus }: { nick: string; plus?: boolean }) {
+  // Подписчик Plus — золотая рамка: plus от сервера, иначе кэш значков (его заполняет useMainBadges на экране)
   return (
-    <span className="admin-avatar" aria-hidden="true">
+    <span className={`admin-avatar ${(plus ?? isPlusNick(nick)) ? 'plus-frame' : ''}`} aria-hidden="true">
       {nick.slice(0, 1).toUpperCase()}
     </span>
   )

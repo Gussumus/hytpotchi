@@ -48,6 +48,7 @@ jobs:
           node --experimental-strip-types server/skins/test/badges.test.mjs
           node --experimental-strip-types server/skins/test/cosmetics.test.mjs
           node --experimental-strip-types server/skins/test/shop.test.mjs
+          node --experimental-strip-types server/skins/test/payclaim.test.mjs
           node --experimental-strip-types server/skins/test/curseforge.test.mjs
           node --experimental-strip-types server/skins/test/admin.test.mjs
           node --experimental-strip-types server/skins/test/microsoft.test.mjs

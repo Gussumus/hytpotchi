@@ -10,7 +10,9 @@
  * KV:
  *   plus:<ник>       → PlusRecord
  *   plus:config      → PlusConfig (цена, скидка, предметы месяцев, голосование, плащ)
- *   plus:index       → ники всех, у кого когда-либо был Plus (список подписчиков в админке, напоминания)
+ *   plus:index       → старый список подписчиков; перенесён в хаб (plusindex.ts), больше не пишется
+ *   plus:broken:<ник> → исходник повреждённой записи, отложенный перед перезаписью (аудит 1.3);
+ *                       plus:config:broken — то же для настроек
  *   plus:dev:<хеш>   → ник: на этом компьютере уже брали пробник (метка компьютера, как в «Пригласи друга»)
  *
  * Покупка — обычный счёт LAVA с товаром plus_30d (shop.ts): после оплаты until = max(until, сейчас) + 30 дней.
@@ -89,34 +91,169 @@ export function voteOpen(now: number): boolean {
 
 const emptyRecord = (): PlusRecord => ({ until: 0, paidUntil: 0, months: [], history: [] })
 
+/** Номер записи для лога — без ника (аудит 1.3: в логах Cloudflare не должно быть персональных данных) */
+function logId(key: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193)
+  return (h >>> 0).toString(16).padStart(8, '0')
+}
+
+/**
+ * Повреждённые записи (аудит 1.3): не разобрался JSON или не тот вид. Читаем как «Plus нет», чтобы не падали
+ * друзья, магазин и игра; перед первой перезаписью исходник откладываем в plus:broken:<ник> — владелец
+ * восстановит по нему и по ежедневной копии. Исходник держим здесь, а не в самой записи (её отдаём наружу).
+ */
+const brokenRaw = new WeakMap<object, string>()
+
+const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+
+/** Запись подписки из KV: null — повреждена */
+function parseRecord(raw: string): PlusRecord | null {
+  let v: unknown
+  try {
+    v = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const r = { ...emptyRecord(), ...(v as Partial<PlusRecord>) }
+  if (!finite(r.until) || !finite(r.paidUntil) || !Array.isArray(r.months) || !Array.isArray(r.history)) return null
+  if (r.history.some((h) => !h || typeof h !== 'object' || !finite(h.from) || !finite(h.to))) return null
+  if (r.reminded !== undefined && !Array.isArray(r.reminded)) return null
+  return r
+}
+
 export async function plusRecord(env: ShopEnv, nick: string): Promise<PlusRecord> {
-  const raw = await env.SKINS.get(`plus:${nick.toLowerCase()}`)
-  return raw ? { ...emptyRecord(), ...(JSON.parse(raw) as Partial<PlusRecord>) } : emptyRecord()
+  const key = `plus:${nick.toLowerCase()}`
+  const raw = await env.SKINS.get(key)
+  if (!raw) return emptyRecord()
+  const rec = parseRecord(raw)
+  if (rec) return rec
+  console.error(`Plus: повреждённая запись подписки #${logId(key)} — читаю как «нет подписки»`)
+  const empty = emptyRecord()
+  brokenRaw.set(empty, raw)
+  return empty
+}
+
+/** Отложить повреждённый исходник перед перезаписью в to (один раз: первая копия — самая ценная) */
+async function keepBroken(env: ShopEnv, key: string, to: string, obj: object) {
+  const raw = brokenRaw.get(obj)
+  if (raw === undefined) return
+  if ((await env.SKINS.get(to)) === null) await env.SKINS.put(to, raw)
+  brokenRaw.delete(obj)
+  console.error(`Plus: повреждённая запись #${logId(key)} отложена и перезаписана`)
 }
 
 async function saveRecord(env: ShopEnv, nick: string, rec: PlusRecord) {
+  const key = `plus:${nick.toLowerCase()}`
   rec.history = rec.history.slice(-60)
-  await env.SKINS.put(`plus:${nick.toLowerCase()}`, JSON.stringify(rec))
+  await keepBroken(env, key, `plus:broken:${nick.toLowerCase()}`, rec)
+  await env.SKINS.put(key, JSON.stringify(rec))
+  // Список подписчиков в хабе (plusindex.ts): только у кого Plus хоть раз был
+  if (rec.history.length) await indexSet(env, nick, rec)
 }
+
+const DEFAULT_CONFIG = (): PlusConfig => ({ price: 499, discount: 20, monthItems: {}, vote: {} })
 
 export async function plusConfig(env: ShopEnv): Promise<PlusConfig> {
   const raw = await env.SKINS.get('plus:config')
-  const c = raw ? (JSON.parse(raw) as Partial<PlusConfig>) : {}
-  return { price: c.price ?? 499, discount: c.discount ?? 20, monthItems: c.monthItems ?? {}, vote: c.vote ?? {}, cape: c.cape }
+  let c: Partial<PlusConfig> = {}
+  let broken = false
+  if (raw) {
+    try {
+      const v = JSON.parse(raw) as unknown
+      if (v && typeof v === 'object' && !Array.isArray(v)) c = v as Partial<PlusConfig>
+      else broken = true
+    } catch {
+      broken = true
+    }
+  }
+  const d = DEFAULT_CONFIG()
+  const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null)
+  const out: PlusConfig = {
+    price: finite(c.price) ? c.price! : d.price,
+    discount: finite(c.discount) ? c.discount! : d.discount,
+    monthItems: (obj(c.monthItems) as PlusConfig['monthItems']) ?? {},
+    vote: (obj(c.vote) as PlusConfig['vote']) ?? {},
+    cape: typeof c.cape === 'string' ? c.cape : undefined,
+  }
+  if (broken) {
+    console.error('Plus: повреждены настройки plus:config — цена и скидка по умолчанию')
+    brokenRaw.set(out, raw!)
+  }
+  return out
 }
 
 async function saveConfig(env: ShopEnv, c: PlusConfig) {
+  await keepBroken(env, 'plus:config', 'plus:config:broken', c)
   await env.SKINS.put('plus:config', JSON.stringify(c))
 }
 
-async function addToIndex(env: ShopEnv, nick: string) {
-  const list = JSON.parse((await env.SKINS.get('plus:index')) ?? '[]') as string[]
-  const n = nick.toLowerCase()
-  if (!list.includes(n)) await env.SKINS.put('plus:index', JSON.stringify([...list, n]))
+// ── Список подписчиков (plusindex.ts в хабе) ────────────────────────────────
+
+async function hubPlus<T>(env: ShopEnv, op: string, body: Record<string, unknown>): Promise<T> {
+  const res = await env.FRIENDS!.get(env.FRIENDS!.idFromName('hub')).fetch(
+    new Request(`https://hub/internal/admin/plus/index/${op}`, { method: 'POST', body: JSON.stringify(body) }),
+  )
+  if (!res.ok) throw new Error(`Список подписчиков Plus: хаб ответил ${res.status}`)
+  return (await res.json()) as T
 }
 
+/** Записать подписчика в список хаба. Не вышло — не мешаем покупке: крон всё равно перечитывает подписку из KV */
+async function indexSet(env: ShopEnv, nick: string, rec: PlusRecord) {
+  if (!env.FRIENDS) return
+  try {
+    await hubPlus(env, 'set', { nick: nick.toLowerCase(), until: rec.until, paidUntil: rec.paidUntil })
+  } catch (e) {
+    console.error(`Plus: список подписчиков не обновлён (#${logId(nick.toLowerCase())})`, e)
+  }
+}
+
+/** Старый список plus:index (до хаба): только для переноса */
+async function oldIndex(env: ShopEnv): Promise<string[]> {
+  const raw = await env.SKINS.get('plus:index')
+  if (!raw) return []
+  try {
+    const v = JSON.parse(raw) as unknown
+    if (Array.isArray(v)) return v.filter((x): x is string => typeof x === 'string')
+  } catch {
+    /* ниже — в лог */
+  }
+  console.error('Plus: старый список plus:index повреждён — переносить нечего')
+  return []
+}
+
+/** Перенести старый plus:index в хаб (один раз; потом хаб помнит, что перенос был) */
+async function migrateIndex(env: ShopEnv) {
+  const entries = []
+  for (const nick of await oldIndex(env)) {
+    const rec = await plusRecord(env, nick)
+    entries.push({ nick, until: rec.until, paidUntil: rec.paidUntil })
+  }
+  const r = await hubPlus<{ added: number }>(env, 'import', { entries })
+  console.log('Plus: список подписчиков перенесён в хаб', JSON.stringify(r))
+}
+
+/** Все, у кого Plus хоть раз был (админка) */
 export async function plusIndex(env: ShopEnv): Promise<string[]> {
-  return JSON.parse((await env.SKINS.get('plus:index')) ?? '[]') as string[]
+  if (!env.FRIENDS) return oldIndex(env)
+  let r = await hubPlus<{ entries: { nick: string }[]; migrated: boolean }>(env, 'all', {})
+  if (!r.migrated) {
+    await migrateIndex(env)
+    r = await hubPlus(env, 'all', {})
+  }
+  return r.entries.map((e) => e.nick)
+}
+
+/** Кому пора: подписка кончается в ближайшие 3 дня; daily — ещё оплаченные за последние 40 дней */
+async function dueIndex(env: ShopEnv, now: number, daily: boolean): Promise<string[]> {
+  if (!env.FRIENDS) return oldIndex(env)
+  let r = await hubPlus<{ nicks: string[]; migrated: boolean }>(env, 'due', { now, daily })
+  if (!r.migrated) {
+    await migrateIndex(env)
+    r = await hubPlus(env, 'due', { now, daily })
+  }
+  return r.nicks
 }
 
 /** Предмет месяца: выбранный админом, иначе победитель голосования (при равенстве — первый вариант) */
@@ -130,6 +267,11 @@ export function monthItemFor(c: PlusConfig, month: string): string | null {
 }
 
 export const plusActive = (rec: PlusRecord, now = Date.now()) => rec.until > now
+
+/** Предметы месяца (выбранные и победители голосований): в магазине не продаются ни поштучно, ни в наборе */
+export function exclusiveItems(c: PlusConfig): Set<string> {
+  return new Set([...Object.values(c.monthItems), ...Object.keys(c.vote).map((m) => monthItemFor(c, m))].filter((x): x is string => !!x))
+}
 
 /** Скидка подписчика в % (0 — подписки нет) */
 export async function plusDiscountFor(env: ShopEnv, nick: string, now = Date.now()): Promise<number> {
@@ -199,7 +341,6 @@ export async function extendPlus(
   }
   rec.history.push({ from, to: rec.until, days, kind: info.kind, ...(info.orderId && { orderId: info.orderId }), ...(info.by && { by: info.by }) })
   await saveRecord(env, nick, rec)
-  await addToIndex(env, nick)
   if (info.kind !== 'trial') await grantMonthItems(env, nick, rec, await plusConfig(env))
   return rec
 }
@@ -336,13 +477,18 @@ export async function plusOf(env: ShopEnv, nicks: string[], now = Date.now()): P
 
 /**
  * Крон раз в день: напомнить за 3 дня и в последний день — «Plus заканчивается».
- * notify(nick, text) — колокольчик и Windows в лаунчере.
+ * notify(nick, text, action) — колокольчик и Windows в лаунчере; action — кнопка «Продлить» / «Оформить» (вкладка «Plus»).
  */
-export async function plusReminders(env: ShopEnv, notify: (nick: string, text: string) => Promise<void>, now = Date.now()) {
+export async function plusReminders(
+  env: ShopEnv,
+  notify: (nick: string, text: string, action: { go: 'plus'; label: string }) => Promise<void>,
+  now = Date.now(),
+) {
   let sent = 0
   // Раз в сутки (в 03:00 МСК) — выдать предметы месяцев тем, кто был оплаченным подписчиком, даже если они не заходили
   const daily = new Date(now).getUTCHours() === 0
-  for (const nick of await plusIndex(env)) {
+  // Хаб отдаёт только тех, кому пора (plusindex.ts): не читаем каждого подписчика каждый час
+  for (const nick of await dueIndex(env, now, daily)) {
     let rec = await plusRecord(env, nick)
     if (daily && rec.paidUntil > now - 40 * DAY) {
       try {
@@ -359,7 +505,7 @@ export async function plusReminders(env: ShopEnv, notify: (nick: string, text: s
     const act = rec.paidUntil > now ? 'продлить' : 'оформить подписку'
     const text = `⭐ ${what} ${left <= DAY ? 'заканчивается сегодня' : 'закончится через 3 дня'} — ${act} можно во вкладке «Plus» в лаунчере`
     try {
-      await notify(nick, text)
+      await notify(nick, text, { go: 'plus', label: rec.paidUntil > now ? 'Продлить' : 'Оформить' })
       rec.reminded = [...(rec.reminded ?? []), key].slice(-6)
       await saveRecord(env, nick, rec)
       sent++
@@ -371,6 +517,23 @@ export async function plusReminders(env: ShopEnv, notify: (nick: string, text: s
 }
 
 // ── Админка ─────────────────────────────────────────────────────────────────
+
+/** Plus в карточке игрока (админка → «Игроки»): null — подписки и пробника никогда не было */
+export async function plusAdminCard(env: ShopEnv, nick: string, now = Date.now()) {
+  const rec = await plusRecord(env, nick)
+  if (!rec.history.length && !rec.trialPending) return null
+  const active = plusActive(rec, now)
+  return {
+    active,
+    trial: active && rec.paidUntil <= now,
+    until: rec.until,
+    paidUntil: rec.paidUntil,
+    months: rec.months,
+    trialPending: rec.trialPending ?? null,
+    // Последние 20 периодов, новые сверху
+    history: rec.history.slice(-20).reverse(),
+  }
+}
 
 export async function plusAdminList(env: ShopEnv, now = Date.now()) {
   const subs = []

@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib/ipc'
-import type { CosmeticDef, PlusView } from '../lib/types'
+import type { WearResult } from '../lib/outfits'
+import type { Account, CosmeticDef, PlusView } from '../lib/types'
 import { activeAccount, useStore } from '../store'
 import { IconCheck, IconCrown, IconGift } from './Icons'
+import { Outfits } from './Outfits'
 
-/** Hytpotchi Plus (ROADMAP 26): баннер в магазине, окно подписки и сохранённые образы */
+/** Hytpotchi Plus (ROADMAP 26): баннер в магазине и окно подписки; образы — Outfits.tsx */
 
 export const PLUS_ITEM = 'plus_30d'
 const NICK_RE = /^[A-Za-z0-9_]{3,16}$/
@@ -64,26 +66,6 @@ export function PlusThemeGuard() {
   return null
 }
 
-// --- Образы: до 5 на аккаунт, без Plus доступен только первый ---
-
-export interface Outfit {
-  name: string
-  items: string[]
-}
-const OUTFITS_MAX = 5
-const outfitsKey = (accountId: string) => `hyt.outfits.${accountId}`
-export function loadOutfits(accountId: string): Outfit[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(outfitsKey(accountId)) ?? '[]')
-    return Array.isArray(v) ? v.filter((o) => o && typeof o.name === 'string' && Array.isArray(o.items)).slice(0, OUTFITS_MAX) : []
-  } catch {
-    return []
-  }
-}
-function saveOutfits(accountId: string, list: Outfit[]) {
-  localStorage.setItem(outfitsKey(accountId), JSON.stringify(list.slice(0, OUTFITS_MAX)))
-}
-
 export function PlusBanner({ plus, price, onOpen }: { plus: PlusView | null; price: number | null; onOpen: () => void }) {
   return (
     <div className={`plus-banner ${plus?.active ? 'on' : ''}`}>
@@ -107,10 +89,10 @@ export function PlusBanner({ plus, price, onOpen }: { plus: PlusView | null; pri
 }
 
 export function PlusBody({
-  accountId,
-  username,
+  account,
   plus,
   catalog,
+  owned,
   worn,
   busy,
   shopOpen,
@@ -118,12 +100,12 @@ export function PlusBody({
   onReload,
   onBuy,
   onGift,
-  onWearOutfit,
+  onWorn,
 }: {
-  accountId: string
-  username: string
+  account: Account
   plus: PlusView | null
   catalog: CosmeticDef[]
+  owned: string[]
   worn: string[]
   busy: boolean
   shopOpen: boolean
@@ -132,15 +114,16 @@ export function PlusBody({
   onReload: () => Promise<void>
   onBuy: () => void
   onGift: (to: string) => void
-  onWearOutfit: (items: string[]) => void
+  /** Надели образ: экрану — обновить надетое (и скин, если сменился) */
+  onWorn: (r: WearResult) => void
 }) {
+  const accountId = account.id
+  const username = account.username
   const toast = useStore((s) => s.toast)
   const [work, setWork] = useState(false)
   const [giftTo, setGiftTo] = useState('')
   const [trialTo, setTrialTo] = useState('')
   const [caption, setCaption] = useState(plus?.profile?.caption ?? '')
-  const [outfits, setOutfits] = useState(() => loadOutfits(accountId))
-  const [outfitName, setOutfitName] = useState('')
   const nameOf = (id: string) => catalog.find((c) => c.id === id)?.name ?? id
 
   async function act(action: 'plus/cape' | 'plus/profile' | 'plus/vote' | 'plus/claim' | 'plus/trial', body: Record<string, unknown>, ok?: string) {
@@ -156,13 +139,7 @@ export function PlusBody({
     }
   }
 
-  function storeOutfits(list: Outfit[]) {
-    setOutfits(list)
-    saveOutfits(accountId, list)
-  }
-
   const active = !!plus?.active
-  const lockedOutfit = (i: number) => i > 0 && !active
   const giftOk = NICK_RE.test(giftTo) && giftTo.toLowerCase() !== username.toLowerCase()
   const trialOk = NICK_RE.test(trialTo) && trialTo.toLowerCase() !== username.toLowerCase()
 
@@ -320,44 +297,7 @@ export function PlusBody({
           </section>
         )}
 
-        <section className="plus-box">
-          <strong>Образы</strong>
-          <span className="muted small">Сохраните надетую косметику и переключайтесь в один клик. Без Plus — один образ.</span>
-          {outfits.length > 0 && (
-            <ul className="plus-outfits">
-              {outfits.map((o, i) => (
-                <li key={i} className={lockedOutfit(i) ? 'locked' : ''}>
-                  <div>
-                    <strong>{o.name}</strong>
-                    <span className="muted small">{o.items.length ? o.items.map(nameOf).join(', ') : 'Без косметики'}</span>
-                  </div>
-                  <button className="btn ghost sm" disabled={lockedOutfit(i)} title={lockedOutfit(i) ? 'Нужен Plus' : undefined} onClick={() => onWearOutfit(o.items)}>
-                    Надеть
-                  </button>
-                  <button className="btn ghost sm" onClick={() => storeOutfits(outfits.filter((_, j) => j !== i))}>
-                    Удалить
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault()
-              const name = outfitName.trim() || `Образ ${outfits.length + 1}`
-              storeOutfits([...outfits, { name, items: worn }])
-              setOutfitName('')
-              toast('success', `Образ «${name}» сохранён`)
-            }}
-          >
-            <input value={outfitName} maxLength={24} placeholder="Название образа" onChange={(e) => setOutfitName(e.target.value)} />
-            <button className="btn ghost sm" type="submit" disabled={outfits.length >= (active ? OUTFITS_MAX : 1)}>
-              Сохранить надетое
-            </button>
-          </form>
-          {!active && outfits.length >= 1 && <span className="muted small">Больше образов — с Plus</span>}
-        </section>
+        <Outfits account={account} plus={plus} catalog={catalog} owned={owned} worn={worn} onWorn={onWorn} />
       </div>
     </>
   )

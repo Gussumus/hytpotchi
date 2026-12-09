@@ -43,7 +43,8 @@ import { addSpent } from './badges.ts'
 import { BUNDLE_PREFIX, bundleFor, salePrice, type ActiveSale } from './sales.ts'
 import { modelAuthors } from './cosmetics-custom.ts'
 import { makerShares } from './makers.ts'
-import { extendPlus, monthItemFor, PLUS_DAYS, PLUS_ITEM, plusConfig, plusDiscountFor, plusPrice, shortenPlus } from './plus.ts'
+import { exclusiveItems, extendPlus, PLUS_DAYS, PLUS_ITEM, plusConfig, plusDiscountFor, plusPrice, shortenPlus } from './plus.ts'
+import type { ClaimKind, ClaimResult } from './payclaim.ts'
 
 /** Durable Object хаба — для статистики продаж (необязателен) */
 interface HubNamespace {
@@ -172,6 +173,32 @@ async function notifyHub(env: ShopEnv, nick: string, kind: string, text: string,
   }
 }
 
+/**
+ * Застолбить счёт в хабе перед начислением (payclaim.ts, аудит 1.1): начисляет только первый из
+ * вебхука, лаунчера и крона. Хаб не ответил — ошибка (вебхук LAVA повторит, лаунчер спросит снова):
+ * лучше начислить чуть позже, чем дважды. Без хаба (старая настройка, часть тестов) — как раньше.
+ */
+async function claimOrder(env: ShopEnv, kind: ClaimKind, orderId: string): Promise<ClaimResult> {
+  if (!env.FRIENDS) return { go: true, done: false }
+  const res = await env.FRIENDS.get(env.FRIENDS.idFromName('hub')).fetch(
+    new Request('https://hub/internal/admin/pay/claim', { method: 'POST', body: JSON.stringify({ kind, orderId }) }),
+  )
+  if (!res.ok) throw new Error(`Столб оплаты: хаб ответил ${res.status}`)
+  return (await res.json()) as ClaimResult
+}
+
+/** Начислено и записано: закрыть столб. Не вышло — не страшно, счёт в KV уже не «ждёт оплаты» */
+async function closeClaim(env: ShopEnv, kind: ClaimKind, orderId: string, owner: string | undefined) {
+  if (!env.FRIENDS || !owner) return
+  try {
+    await env.FRIENDS.get(env.FRIENDS.idFromName('hub')).fetch(
+      new Request('https://hub/internal/admin/pay/done', { method: 'POST', body: JSON.stringify({ kind, orderId, owner }) }),
+    )
+  } catch (e) {
+    console.error('Столб оплаты: закрыть', orderId, e)
+  }
+}
+
 /** Номера счетов игрока, новые первыми */
 export async function paymentsOf(env: ShopEnv, nick: string): Promise<string[]> {
   return JSON.parse((await env.SKINS.get(`pays:${nick.toLowerCase()}`)) ?? '[]') as string[]
@@ -257,8 +284,13 @@ export async function createPayment(
     const bundle = bundleFor(item.slice(BUNDLE_PREFIX.length), have, sales)
     if (!bundle) throw new ShopError('Эта акция уже закончилась', 404)
     if (bundle.items.length === 0) throw new ShopError('Все предметы этого набора уже куплены', 409)
-    items = bundle.items
-    price = bundle.price
+    // Предмет месяца Plus в набор не входит (не продаётся); подписчику — по каждому предмету бо́льшая из скидок
+    const exclusive = exclusiveItems(await plusConfig(env))
+    items = bundle.items.filter((id) => !exclusive.has(id))
+    if (items.length === 0) throw new ShopError('В этом наборе не осталось предметов, которые можно купить', 409)
+    const discount = await plusDiscountFor(env, nick)
+    price = items.reduce((sum, id) => sum + plusPrice(CATALOG.find((c) => c.id === id)?.price ?? 0, salePrice(id, sales) ?? 0, discount), 0)
+    if (price <= 0) throw new ShopError('Этот набор бесплатный', 400)
     name = `набор «${bundle.name}»`
   } else if (item === PLUS_ITEM) {
     // Подписка Plus (ROADMAP 26): предметов нет — после оплаты продлевается подписка (себе или получателю)
@@ -279,9 +311,7 @@ export async function createPayment(
     let p = priceOf(item, sales)
     if (p === undefined) throw new ShopError('Такого предмета нет', 404)
     // Предмет месяца Plus в магазине не продаётся
-    const pc = await plusConfig(env)
-    const exclusive = new Set([...Object.values(pc.monthItems), ...Object.keys(pc.vote).map((m) => monthItemFor(pc, m))].filter(Boolean))
-    if (exclusive.has(item)) throw new ShopError('Этот предмет — только для подписчиков Plus (предмет месяца)', 403)
+    if (exclusiveItems(await plusConfig(env)).has(item)) throw new ShopError('Этот предмет — только для подписчиков Plus (предмет месяца)', 403)
     // Подписчику Plus — его скидка, если она больше скидки акции (не складываются)
     const base = CATALOG.find((c) => c.id === item)!.price
     p = plusPrice(base, p, await plusDiscountFor(env, nick))
@@ -405,7 +435,13 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
     if (!shopEnabled(env)) return record.status
     const inv = await lava<LavaInvoice>(env, 'invoice/status', { shopId: env.LAVA_SHOP_ID, orderId: id })
     if (inv.order_id === id && inv.shop_id === env.LAVA_SHOP_ID && inv.status === 'refund') {
-      return (await finishRefund(env, id, 'lava', 'LAVA', notify)).status
+      try {
+        return (await finishRefund(env, id, 'lava', 'LAVA', notify)).status
+      } catch (e) {
+        // Возврат прямо сейчас проводит админ или другой запуск крона
+        if (e instanceof ShopError && e.status === 409) return record.status
+        throw e
+      }
     }
     return record.status
   }
@@ -416,9 +452,15 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
   if (!shopEnabled(env)) return record.status
   const inv = await lava<LavaInvoice>(env, 'invoice/status', { shopId: env.LAVA_SHOP_ID, orderId: id })
   if (inv.order_id !== id || inv.shop_id !== env.LAVA_SHOP_ID) return record.status
+  let owner: string | undefined
   if (inv.status === 'fail' || inv.status === 'expired' || inv.status === 'refund') {
     record.status = 'canceled'
   } else if (inv.status === 'success' && Number(inv.amount) === record.sum) {
+    // Начисляет только застолбивший счёт первым; остальные отвечают, что видно сейчас
+    const claim = await claimOrder(env, 'pay', id)
+    if (!claim.go) return claim.done ? 'succeeded' : record.status
+    owner = claim.owner
+    if (claim.takeover) console.log('Счёт забран у упавшего обработчика', id)
     const items = record.items ?? [record.item]
     if (record.item === PLUS_ITEM) {
       // Plus: продлить себе или получателю подарка
@@ -440,7 +482,7 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
       await grant(env, record.nick, items)
     }
     // Значок «Спонсор» (badges.ts): сумма покупок — до записи счёта оплаченным, чтобы не посчитать дважды
-    await addSpent(env, record.nick, record.sum)
+    await addSpent(env, record.nick, record.sum, id)
     record.status = 'succeeded'
     record.paid = new Date().toISOString()
     // nick и номер счёта — чтобы начислить блогеру, если покупатель пришёл по его коду (ROADMAP 31)
@@ -450,7 +492,10 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
   }
   await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
   await env.SKINS.delete(`${PENDING_PREFIX}${id}`)
-  if (record.status === 'succeeded') await syncLedger(env, id, record)
+  if (record.status === 'succeeded') {
+    await syncLedger(env, id, record)
+    await closeClaim(env, 'pay', id, owner)
+  }
   return record.status
 }
 
@@ -513,6 +558,12 @@ export async function finishRefund(env: ShopEnv, id: string, how: 'lava' | 'manu
   if (!record) throw new ShopError('Счёт не найден', 404)
   if (record.status === 'refunded') return record
   if (record.status !== 'refunding') throw new ShopError('Сначала начните возврат', 409)
+  // Крон (LAVA подтвердила) и админ («деньги вернул») могут нажать одновременно — проводит один
+  const claim = await claimOrder(env, 'refund', id)
+  if (!claim.go) {
+    if (claim.done) return { ...record, status: 'refunded' }
+    throw new ShopError('Возврат по этому счёту уже проводится — обновите через минуту', 409)
+  }
   const items = record.items ?? [record.item]
   const holder = record.to ? (record.gift === 'to' ? record.to : record.gift === 'payer' ? record.nick : null) : record.nick
   if (record.item === PLUS_ITEM && holder) {
@@ -523,13 +574,14 @@ export async function finishRefund(env: ShopEnv, id: string, how: 'lava' | 'manu
     const left = list.filter((i) => !items.includes(i))
     if (left.length !== list.length) await setOwned(env, holder, left)
   }
-  await addSpent(env, record.nick, -record.sum)
+  await addSpent(env, record.nick, -record.sum, `-${id}`)
   record.status = 'refunded'
   record.refund = { ...(record.refund ?? { reason: '', by, at: new Date().toISOString() }), done: new Date().toISOString(), how, doneBy: by }
   await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
   await env.SKINS.delete(`${REFUND_PREFIX}${id}`)
   await recordRefund(env, record.sum, id)
   await syncLedger(env, id, record)
+  await closeClaim(env, 'refund', id, claim.owner)
   const name = itemName(record)
   // Вид support: у старых лаунчеров нет своего вида для возвратов, а «Вам подарок» тут не к месту
   await notifyHub(env, record.nick, 'support', `Деньги за ${name} (${record.sum} ₽) возвращены${holder ? (record.item === PLUS_ITEM ? ', подписка укорочена' : ', предмет убран') : ''}`)
@@ -580,14 +632,15 @@ async function settleGift(env: ShopEnv, id: string, record: Payment, items: stri
   // Значок «Щедрая душа» (achievements.ts)
   await env.SKINS.put(`gave:${record.nick.toLowerCase()}`, '1')
   const theirs = await owned(env, to)
-  if (items.some((i) => !theirs.includes(i))) {
+  // Счёт уже в истории получателя — прошлая попытка выбрала его и упала: выдаём ему же, а не дарителю
+  const pays = await paymentsOf(env, to)
+  if (pays.includes(id) || items.some((i) => !theirs.includes(i))) {
+    // В истории покупок получателя — «подарок от …». До выдачи: по этой отметке повтор узнает получателя
+    if (!pays.includes(id)) await env.SKINS.put(`pays:${to}`, JSON.stringify([id, ...pays].slice(0, 50)))
     await grant(env, to, items)
     record.gift = 'to'
     // Значок «Сюрприз!» (achievements.ts)
     await env.SKINS.put(`gotgift:${to}`, '1')
-    // В истории покупок получателя — «подарок от …»
-    const pays = await paymentsOf(env, to)
-    if (!pays.includes(id)) await env.SKINS.put(`pays:${to}`, JSON.stringify([id, ...pays].slice(0, 50)))
     const notes = await newGifts(env, to)
     if (!notes.some((n) => n.id === id)) {
       await notifyHub(env, to, 'gift', `${record.fromName ?? record.nick} подарил(а) вам «${CATALOG.find((c) => c.id === record.item)?.name ?? record.item}»`, record.fromName ?? record.nick)

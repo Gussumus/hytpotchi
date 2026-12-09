@@ -29,6 +29,9 @@ pub struct AccountView {
     pub skin_url: Option<String>,
     /// Офлайн-скин из библиотеки (data URL) — для аватара
     pub offline_skin: Option<String>,
+    /// Id этого скина в библиотеке и его вид (classic | slim) — образы Plus запоминают надетый скин
+    pub offline_skin_id: Option<String>,
+    pub offline_variant: Option<String>,
     /// Microsoft: ник привязанного аккаунта Hytpotchi (друзья, косметика, поддержка)
     pub hytpotchi: Option<String>,
 }
@@ -45,6 +48,8 @@ fn view(a: Account, active: &Option<String>) -> AccountView {
             .as_deref()
             .and_then(|id| crate::commands::skins::library_skin_bytes(id).ok())
             .map(|b| format!("data:image/png;base64,{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b))),
+        offline_skin_id: a.offline_skin.clone(),
+        offline_variant: a.offline_variant.clone(),
         skin_url: a.skin_url,
         hytpotchi: a.hytpotchi,
     }

@@ -213,7 +213,12 @@ export async function setup(env: AdminEnv, origin: string): Promise<{ bot: strin
     allowed_updates: ['message'],
     drop_pending_updates: true,
   })
-  // Для всех — обычное меню команд; кнопка «Админка» — только в чатах тех, кто привязал Telegram кодом
+  await menus(env, origin)
+  return { bot: await botName(env) }
+}
+
+/** Меню бота: команды «/» для всех и кнопка «Админка» — только в чатах тех, кто привязал Telegram кодом */
+async function menus(env: AdminEnv, origin: string) {
   await bot(env, 'setChatMenuButton', { menu_button: { type: 'commands' } })
   if (env.FRIENDS) {
     const roles = await hubAdmin<Roles>(env, 'roles')
@@ -231,7 +236,29 @@ export async function setup(env: AdminEnv, origin: string): Promise<{ bot: strin
       { command: 'cancel', description: 'Отменить заявку' },
     ],
   })
-  return { bot: await botName(env) }
+}
+
+export const MENU_VERSION_KEY = 'tg:menu-version'
+const HOOK_PATH = '/api/telegram/hook'
+
+/**
+ * Меню команд Telegram само после выкладки сервера не обновляется (аудит С4: «бот не обновился»).
+ * Крон раз в 10 минут сверяет версию воркера с той, для которой меню уже обновляли, — и обновляет один раз
+ * на выкладку. Адрес админки берётся из вебхука бота (getWebhookInfo): бот не включён — ничего не делаем.
+ * KV: одно чтение раз в 10 минут, одна запись на выкладку. true — обновили.
+ */
+export async function refreshBotAfterDeploy(env: AdminEnv, version: string | undefined): Promise<boolean> {
+  if (!env.TELEGRAM_TOKEN || !version) return false
+  if ((await env.SKINS.get(MENU_VERSION_KEY)) === version) return false
+  const hook = String((await bot(env, 'getWebhookInfo', {})).url ?? '')
+  if (!hook.endsWith(HOOK_PATH)) {
+    // Бот не включён (или вебхук чужой) — не спрашивать Telegram каждые 10 минут до следующей выкладки
+    await env.SKINS.put(MENU_VERSION_KEY, version)
+    return false
+  }
+  await menus(env, hook.slice(0, -HOOK_PATH.length))
+  await env.SKINS.put(MENU_VERSION_KEY, version)
+  return true
 }
 
 /** Вебхук: /start <код> — привязка; остальное — подсказка */

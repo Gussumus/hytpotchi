@@ -94,7 +94,7 @@ import { BG_PART, BG_TYPES, MAX_BG, type Designer, type Theme } from './themes.t
 import { cleanFilter, filterRows, toCsv, totals, type LedgerRow } from './money.ts'
 import { cancelRefund, finishRefund, owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, startRefund, type ShopEnv } from './shop.ts'
 import { publishPost } from './smm-publish.ts'
-import { plusAdminConfig, plusAdminGrant, plusAdminList, PlusError, plusOf, validCapePng } from './plus.ts'
+import { plusAdminCard, plusAdminConfig, plusAdminGrant, plusAdminList, PlusError, plusOf, validCapePng } from './plus.ts'
 import { autoShare } from './smm-auto.ts'
 import { BadgeError, badgesOf, setManual } from './badges.ts'
 import type { Channel, ChannelConfig, Post } from './smm.ts'
@@ -827,7 +827,7 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
           const r = await paymentRecord(env, id)
           if (r) payments.push({ id, ...r })
         }
-        return json({ ...info, owned: await owned(env, nick), payments, badges: await badgesOf(env, nick) })
+        return json({ ...info, owned: await owned(env, nick), payments, badges: await badgesOf(env, nick), plus: await plusAdminCard(env, nick) })
       }
 
       // Значки игрока (ROADMAP 39): выдать, снять или вернуть как положено — только владелец

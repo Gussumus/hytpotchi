@@ -662,7 +662,8 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       if (args.action === 'badges/of') {
         const players: Record<string, unknown> = {}
         for (const n of (body.nicks as string[]) ?? []) players[n.toLowerCase()] = demoBadgesOf(n).main
-        return r({ players })
+        // Демо: у Liza, Alex и Steve — Plus (золотые ник и рамка)
+        return r({ players, plus: ((body.nicks as string[]) ?? []).filter((n) => ['liza', 'alex', 'steve'].includes(n.toLowerCase())) })
       }
       // Код блогера (ROADMAP 31)
       if (args.action === 'promo/enter') {
@@ -769,6 +770,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     }
     case 'notices_list': {
       const items = [
+        { id: 'n4', kind: 'gift', text: '⭐ Plus закончится через 3 дня — продлить можно во вкладке «Plus» в лаунчере', at: Date.now() - 60_000, action: { go: 'plus', label: 'Продлить' } },
         { id: 'n3', kind: 'friend_request', text: 'Alex хочет добавить вас в друзья', at: Date.now() - 5 * 60_000, from: 'Alex' },
         { id: 'n2', kind: 'support', text: 'Поддержка ответила: Обновите Java до 21 — в «Настройках» есть кнопка', at: Date.now() - 3 * 3600_000 },
         { id: 'n1', kind: 'announce', text: 'В пятницу в 18:00 — турнир на сервере Hytpotchi!', at: Date.now() - 26 * 3600_000 },
@@ -843,7 +845,11 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'skin_apply': {
       const lib = await mockCall<{ id: string; image: string }[]>('skin_library')
       const acc = accounts.find((a) => a.id === args.accountId)
-      if (acc) acc.offlineSkin = lib.find((s) => s.id === args.skinId)?.image ?? null
+      if (acc) {
+        acc.offlineSkin = lib.find((s) => s.id === args.skinId)?.image ?? null
+        acc.offlineSkinId = String(args.skinId)
+        acc.offlineVariant = args.variant === 'slim' ? 'slim' : 'classic'
+      }
       const profile = await mockCall<object>('skin_profile', { accountId: args.accountId })
       const shared = await mockCall<object>('skin_publish', {})
       return r({ ...profile, shared })
@@ -1852,7 +1858,18 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
         microsoft: demoLinked.has(String(body.nick).toLowerCase()),
         password: true,
         aliases: demoAliases.get(String(body.nick).toLowerCase()) ?? [],
-        created: Date.now() - 30 * 86_400_000, lastSeen: Date.now() - 3600_000, online: false, friends: 3, owned: ['crown'], payments: [demoPayment] }
+        created: Date.now() - 30 * 86_400_000, lastSeen: Date.now() - 3600_000, online: false, friends: 3, owned: ['crown'], payments: [demoPayment],
+        // Демо: Plus — у Alex и Steve, у остальных не было
+        plus: ['alex', 'steve'].includes(String(body.nick).toLowerCase())
+          ? {
+              active: true, trial: false, until: Date.now() + 12 * 86_400_000, paidUntil: Date.now() + 12 * 86_400_000, months: ['2026-11', '2026-12'], trialPending: null,
+              history: [
+                { from: Date.now() - 18 * 86_400_000, to: Date.now() + 12 * 86_400_000, days: 30, kind: 'paid', orderId: 'demo-plus-2' },
+                { from: Date.now() - 48 * 86_400_000, to: Date.now() - 18 * 86_400_000, days: 30, kind: 'gift', by: 'Alex', orderId: 'demo-plus-1' },
+                { from: Date.now() - 51 * 86_400_000, to: Date.now() - 48 * 86_400_000, days: 3, kind: 'trial', by: 'Alex' },
+              ],
+            }
+          : null }
     // Возврат денег (ROADMAP 5)
     case 'payment/refund': {
       if (String(body.reason ?? '').trim().length < 3) throw new Error('Напишите причину возврата (3–300 символов)')

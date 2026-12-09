@@ -50,8 +50,9 @@ const version = (mc: string, loader: string | null) => `${mc}${loader ? ` · ${l
 
 function Initial({ name, size = 40, status }: { name: string; size?: number; status?: string }) {
   const color = ACCENTS[hashString(name) % ACCENTS.length]
+  // Подписчик Plus — золотая рамка (как золотой ник)
   return (
-    <span className="friend-avatar" style={{ width: size, height: size, ['--c' as string]: color }}>
+    <span className={`friend-avatar ${isPlusNick(name) ? 'plus-frame' : ''}`} style={{ width: size, height: size, ['--c' as string]: color }}>
       {name.slice(0, 1).toUpperCase()}
       {status && <span className={`friend-dot ${status}`} />}
     </span>
@@ -96,7 +97,8 @@ export function Friends() {
   const online = useMemo(() => snap?.friends.filter((f) => f.online) ?? [], [snap])
   const offline = useMemo(() => snap?.friends.filter((f) => !f.online) ?? [], [snap])
   const myHost: LocalHost | null = state?.hosted[0] ?? null
-  const badges = useMainBadges(badgeAccount?.id, snap?.friends.map((f) => f.nick) ?? [])
+  // Значки и Plus (золотые ник и рамка) — у друзей, заявок и приглашений
+  const badges = useMainBadges(badgeAccount?.id, snap ? [...snap.friends.map((f) => f.nick), ...snap.requests.map((r) => r.nick), ...snap.outgoing.map((r) => r.nick), ...snap.invites.map((i) => i.fromNick)] : [])
   const nickOk = /^[A-Za-z0-9_]{3,16}$/.test(nick.trim())
 
   // ---------- Состояния без друзей ----------

@@ -9,7 +9,7 @@
 
 import { RelayHub, TunnelError, type Accepted } from './core.ts'
 import { MojangCheck } from './mojang.ts'
-import { API_ANSWER_MS, API_PREFIX, API_WAIT_LINK_MS, LinkError, LinkHub, ModCache, modCacheKey, parseApi, parseFwd, type FwdResponse, type LinkSocket } from './link.ts'
+import { ANSWER_MS, API_ANSWER_MS, API_PREFIX, API_WAIT_LINK_MS, LinkError, LinkHub, ModCache, modCacheKey, parseApi, parseFwd, type FwdResponse, type LinkSocket } from './link.ts'
 
 declare const Bun: {
   serve<T>(options: Record<string, unknown>): { port: number; upgrade(req: Request, opts: { data: T }): boolean }
@@ -80,7 +80,8 @@ const server = Bun.serve<WsData>({
       if (!loopback(srvIp(srv, req)) || viaNginx(req)) return jsonError(404, 'Нет такого адреса')
       if (req.method !== 'POST') return jsonError(405, 'Только POST')
       try {
-        const r = await link.forward(parseFwd(await req.json().catch(() => null)))
+        // Связь поднимается кроном сервера раз в минуту: после тишины сайт ждёт её, как лаунчер (аудит С1, 503)
+        const r = await link.forward(parseFwd(await req.json().catch(() => null)), API_WAIT_LINK_MS, ANSWER_MS)
         const headers: Record<string, string> = { 'x-hyt-link': '1' }
         for (const name of ['content-type', 'cache-control']) if (r.headers[name]) headers[name] = r.headers[name]
         return new Response(r.body ? fromBase64(r.body) : null, { status: r.status, headers })
