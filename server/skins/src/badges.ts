@@ -190,6 +190,8 @@ export async function badgesOf(env: AdminEnv, nick: string, now = Date.now()) {
     /** Все значки, которые можно получить, — первыми свои значки ролей */
     all: [...mine, ...BADGES] as Badge[],
     hidden: s.main === 'none',
+    /** Когда зарегистрирован (null — нет такого аккаунта): профиль друга в лаунчере */
+    created: created[lower] ?? null,
     /** Ручные правки владельца — для карточки игрока */
     grant: s.grant ?? [],
     revoke: s.revoke ?? [],

@@ -31,7 +31,7 @@ processResources {
 	def props = [version: project.mod_version, minecraft: project.mod_minecraft, java: project.java_release,
 		fabric_api: project.findProperty('fabric_api_id') ?: 'fabric-api']
 	inputs.properties props
-	filesMatching('fabric.mod.json') {
+	filesMatching(['fabric.mod.json', 'hytpotchi_cosmetics.mixins.json']) {
 		expand props
 	}
 }

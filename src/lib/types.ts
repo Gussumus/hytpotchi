@@ -442,6 +442,27 @@ export interface Friend {
   lastSeen: number | null
 }
 
+/** Профиль друга в лаунчере (GET /api/profile/<ник>/card): как страница ?u=<ник> на сайте */
+export interface FriendProfile {
+  nick: string
+  registered: boolean
+  /** Скин и плащ — data: URL (лаунчер скачал их сам) */
+  skin: { url: string; slim: boolean } | null
+  cape: string | null
+  /** id надетой косметики */
+  worn: string[]
+  /** Сколько предметов в коллекции */
+  owned: number
+  /** Оформление Plus: фон (aurora, sunset, night, forest, nether, end) и подпись; null — нет подписки */
+  plus: { bg: string | null; caption: string } | null
+  badges: { id: string; icon: string; name: string; desc: string }[]
+  mainBadge: { id: string; icon: string; name: string; desc: string } | null
+  achievements: { id: string; icon: string; name: string; desc: string; at: number }[]
+  achievementsTotal: number
+  /** Когда зарегистрирован в Hytpotchi */
+  created: number | null
+}
+
 export interface FriendPerson {
   id: string
   nick: string

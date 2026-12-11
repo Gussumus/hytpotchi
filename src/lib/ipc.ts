@@ -3,6 +3,7 @@ import type { HolidayInfo } from './holiday'
 import { listen } from '@tauri-apps/api/event'
 import type {
   ActiveSale,
+  FriendProfile,
   Account,
   DeviceCode,
   GameExitWithHint,
@@ -117,6 +118,8 @@ export const api = {
   // Скриншоты в профиль (ROADMAP 28)
   profileShotSource: (instanceId: string, name: string) => call<string>('profile_shot_source', { instanceId, name }),
   profileShotUpload: (image: string, thumb: string, w: number, h: number) => call<ProfileShot[]>('profile_shot_upload', { image, thumb, w, h }),
+  /** Профиль друга: скин, плащ, косметика, Plus, значки, достижения */
+  friendProfile: (nick: string) => call<FriendProfile>('friend_profile', { nick }),
   profileShots: (owner?: string) => call<ProfileShot[]>('profile_shots', { owner: owner ?? null }),
   profileShotImage: (owner: string, shot: ProfileShot, kind: 't' | 'f') =>
     call<string>('profile_shot_image', { owner, id: shot.id, kind, parts: kind === 't' ? shot.thumbParts : shot.parts }),

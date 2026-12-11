@@ -1,0 +1,9 @@
+{
+	"required": true,
+	"package": "ru.hytpotchi.cosmetics.mixin",
+	"compatibilityLevel": "JAVA_${java}",
+	"client": ["PlayerCapeMixin"],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

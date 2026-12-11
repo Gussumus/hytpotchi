@@ -1,7 +1,7 @@
 //! Косметика игроков Hytpotchi (шапки, крылья, хвосты…): мод Hytpotchi Cosmetics + выбор на сервере.
 //!
 //! Мод (исходники — mods/cosmetics) вшит в лаунчер — отдельной сборкой под каждую поддержанную
-//! версию игры (Fabric и Quilt: 1.16.5, 1.18.2, 1.19.2, 1.20.1, 1.21.1, 1.21.4, 26.3; Forge: 1.20.1).
+//! версию игры (Fabric и Quilt: 1.16.5–1.21.4 и 26.3; Forge: 1.20.1).
 //! Он берёт каталог моделей и что надето у каждого игрока с сервера Hytpotchi
 //! (адрес передаётся через -Dhytpotchi.server). Без мода косметику не видно: ванильный клиент
 //! умеет рисовать на игроке только скин и плащ.
@@ -47,17 +47,37 @@ const BUILDS: &[ModBuild] = &[
     },
     ModBuild {
         loaders: FABRIC,
+        versions: &["1.21.2", "1.21.3"],
+        jar: include_bytes!("../../../resources/cosmetics/hytpotchi-cosmetics-mc1.21.3.jar"),
+    },
+    ModBuild {
+        loaders: FABRIC,
         versions: &["1.21", "1.21.1"],
         jar: include_bytes!("../../../resources/cosmetics/hytpotchi-cosmetics-mc1.21.1.jar"),
     },
     ModBuild {
         loaders: FABRIC,
-        versions: &["1.20", "1.20.1"],
+        versions: &["1.20.5", "1.20.6"],
+        jar: include_bytes!("../../../resources/cosmetics/hytpotchi-cosmetics-mc1.20.6.jar"),
+    },
+    ModBuild {
+        loaders: FABRIC,
+        versions: &["1.20.2", "1.20.3", "1.20.4"],
+        jar: include_bytes!("../../../resources/cosmetics/hytpotchi-cosmetics-mc1.20.4.jar"),
+    },
+    ModBuild {
+        loaders: FABRIC,
+        versions: &["1.19.4", "1.20", "1.20.1"],
         jar: include_bytes!("../../../resources/cosmetics/hytpotchi-cosmetics-mc1.20.1.jar"),
     },
     ModBuild {
         loaders: FABRIC,
-        versions: &["1.19.2"],
+        versions: &["1.19.3"],
+        jar: include_bytes!("../../../resources/cosmetics/hytpotchi-cosmetics-mc1.19.3.jar"),
+    },
+    ModBuild {
+        loaders: FABRIC,
+        versions: &["1.19", "1.19.1", "1.19.2"],
         jar: include_bytes!("../../../resources/cosmetics/hytpotchi-cosmetics-mc1.19.2.jar"),
     },
     ModBuild {
@@ -77,7 +97,7 @@ const BUILDS: &[ModBuild] = &[
     },
 ];
 /// Для сообщений игроку: под какие загрузчики и версии есть мод
-pub const SUPPORTED_VERSIONS: &str = "Fabric и Quilt на 1.16.5, 1.18.2, 1.19.2, 1.20.1, 1.21.1, 1.21.4 и 26.3, Forge на 1.20.1";
+pub const SUPPORTED_VERSIONS: &str = "Fabric и Quilt на 1.16.5, 1.18.2–1.21.4 и 26.3, Forge на 1.20.1";
 /// Имя файла мода в папке mods сборки
 pub const MOD_FILE: &str = "hytpotchi-cosmetics.jar";
 const FABRIC_API: &str = "fabric-api";
@@ -362,6 +382,38 @@ pub async fn catalog(http: &HttpClient, server: &str) -> Result<Value> {
             }
         }
     }
+}
+
+/// Профиль друга (скин и плащ, что надето, Plus, значки, достижения): GET /api/profile/<ник>/card.
+/// Картинки скина и плаща — сразу data: URL, чтобы окну профиля не ходить на сервер самому (без VPN не дойдёт)
+pub async fn friend_profile(http: &HttpClient, server: &str, nick: &str) -> Result<Value> {
+    use base64::Engine as _;
+    if !(3..=16).contains(&nick.len()) || !nick.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        bail!("Ник — от 3 до 16 латинских букв, цифр или _");
+    }
+    let mut card = get_cosmetic_json(http, server, &format!("/api/profile/{nick}/card")).await?;
+    // Адрес текстуры может быть с адресом сайта (SiteLink) — берём только путь /textures/<хеш>
+    let texture_path = |raw: &str| raw.find("/textures/").map(|i| raw[i..].to_string()).filter(|p| p[10..].bytes().all(|b| b.is_ascii_alphanumeric()));
+    let data_url = |b: &bytes::Bytes| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b));
+    if let Some(path) = card["skin"]["url"].as_str().and_then(texture_path) {
+        match get_cosmetic_bytes(http, server, &path).await {
+            Ok(b) => card["skin"]["url"] = Value::String(data_url(&b)),
+            Err(e) => {
+                log::warn!("Профиль {nick}: скин не загрузился: {e:#}");
+                card["skin"] = Value::Null;
+            }
+        }
+    }
+    if let Some(path) = card["cape"].as_str().and_then(texture_path) {
+        card["cape"] = match get_cosmetic_bytes(http, server, &path).await {
+            Ok(b) => Value::String(data_url(&b)),
+            Err(e) => {
+                log::warn!("Профиль {nick}: плащ не загрузился: {e:#}");
+                Value::Null
+            }
+        };
+    }
+    Ok(card)
 }
 
 /// Праздничное оформление: {holiday: {id, name, until, countdownTo, sale, gift} | null}
@@ -892,10 +944,16 @@ mod tests {
         assert!(range_allows("~1.16.5", "1.16.5") && !range_allows("~1.16.5", "1.17"));
         assert!(range_allows(">=1.20 <1.20.2", "1.20") && !range_allows(">=1.20 <1.20.2", "1.20.2"));
         assert!(maven_range_allows("[1.20,1.20.2)", "1.20.1") && !maven_range_allows("[1.20,1.20.2)", "1.20.2"));
-        for v in ["1.16.5", "1.18.2", "1.19.2", "1.20", "1.20.1", "1.21", "1.21.1", "1.21.4", "26.3"] {
+        // Fabric и Quilt — каждая версия от 1.16.5 до 1.21.4 и 26.3
+        for v in [
+            "1.16.5", "1.18.2", "1.19", "1.19.1", "1.19.2", "1.19.3", "1.19.4", "1.20",
+            "1.20.1", "1.20.2", "1.20.3", "1.20.4", "1.20.5", "1.20.6", "1.21", "1.21.1", "1.21.2", "1.21.3", "1.21.4", "26.3",
+        ] {
             assert!(build_for(Some("fabric"), v).is_some() && build_for(Some("quilt"), v).is_some(), "{v}");
         }
-        assert!(build_for(Some("fabric"), "1.20.2").is_none() && build_for(Some("fabric"), "26.2").is_none());
+        for v in ["1.16.4", "1.21.5", "26.2"] {
+            assert!(build_for(Some("fabric"), v).is_none(), "{v}");
+        }
         // Forge — только 1.20–1.20.1; NeoForge и ванилла — без мода
         assert!(build_for(Some("forge"), "1.20.1").is_some() && build_for(Some("forge"), "1.20").is_some());
         assert!(build_for(Some("forge"), "1.19.2").is_none() && build_for(Some("forge"), "1.21.1").is_none());

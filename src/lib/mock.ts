@@ -929,6 +929,31 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       return r(demoShotsMeta())
     case 'profile_shot_report':
       return r(undefined)
+    case 'friend_profile': {
+      // Демо-профили друзей: у Liza — Plus с фоном «Ночь» и подписью, у остальных обычный профиль
+      await sleep(300)
+      const nick = String(args.nick)
+      const lower = nick.toLowerCase()
+      if (lower === 'nobody') throw new Error('Такого игрока нет в Hytpotchi')
+      const plus = lower === 'liza' ? { bg: 'night', caption: 'Строю замки и ищу компанию на выходные' } : lower === 'alex' || lower === 'steve' ? { bg: 'sunset', caption: '' } : null
+      const ach = ALL_ACHIEVEMENTS.filter((_, i) => (lower === 'liza' ? i % 2 === 0 : lower === 'maks_q' ? i % 5 === 0 : i < 3))
+      const b = demoBadgesOf(nick)
+      const badges = plus ? [{ id: 'plus', icon: '⭐', name: 'Plus', desc: 'Подписчик Hytpotchi Plus' }, ...b.badges.filter((x) => x.id !== 'plus')] : b.badges
+      return r({
+        nick,
+        registered: true,
+        skin: { url: (await mockCall<{ image: string }[]>('skin_library'))[0]?.image ?? '', slim: false },
+        cape: null,
+        worn: lower === 'liza' ? ['crown', 'halo'] : lower === 'maks_q' ? ['santa_hat'] : [],
+        owned: lower === 'liza' ? 9 : lower === 'maks_q' ? 2 : 0,
+        plus,
+        badges,
+        mainBadge: badges[0] ?? null,
+        achievements: ach.map((a, i) => ({ ...a, at: Date.now() - (i + 1) * 5 * 86_400_000 })),
+        achievementsTotal: ALL_ACHIEVEMENTS.length,
+        created: Date.now() - (lower === 'liza' ? 140 : 40) * 86_400_000,
+      })
+    }
     case 'play_log':
       return r(mockPlayLog())
     // Друзья в демо-режиме

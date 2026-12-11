@@ -45,6 +45,10 @@ tasks.withType(JavaCompile).configureEach {
 // Проверка в игре: gradlew runClient — заходит ником gussumus (на нём надета косметика),
 // сам создаёт мир (TestShot), снимает игрока спереди и сзади в run/screenshots и закрывает игру.
 loom {
+	// Миксин анимированного плаща Plus (versions/forge-template/hytpotchi_cosmetics.mixins.json)
+	forge {
+		mixinConfig 'hytpotchi_cosmetics.mixins.json'
+	}
 	runs {
 		client {
 			vmArg '-Dhytpotchi.server=https://hytpotchi-skins.akiom31.workers.dev'

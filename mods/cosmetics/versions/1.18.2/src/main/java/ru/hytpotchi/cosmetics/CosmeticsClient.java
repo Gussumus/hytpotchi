@@ -18,6 +18,11 @@ public final class CosmeticsClient implements ClientModInitializer {
 	static final ResourceLocation WHITE = new ResourceLocation("hytpotchi_cosmetics", "textures/white.png");
 	static Cosmetics<ResourceLocation> cosmetics;
 
+	/** Анимированный плащ Plus: текстура нынешнего кадра или null (для миксина плаща) */
+	public static ResourceLocation animatedCape(String name) {
+		return cosmetics == null ? null : cosmetics.animatedCape(name);
+	}
+
 	@Override
 	public void onInitializeClient() {
 		Splash.install();

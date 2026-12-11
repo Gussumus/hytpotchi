@@ -25,6 +25,11 @@ public final class CosmeticsClient {
 	static final ResourceLocation WHITE = new ResourceLocation("hytpotchi_cosmetics", "textures/white.png");
 	static Cosmetics<ResourceLocation> cosmetics;
 
+	/** Анимированный плащ Plus: текстура нынешнего кадра или null (для миксина плаща) */
+	public static ResourceLocation animatedCape(String name) {
+		return cosmetics == null ? null : cosmetics.animatedCape(name);
+	}
+
 	private CosmeticsClient() {}
 
 	static void init(IEventBus modBus) {

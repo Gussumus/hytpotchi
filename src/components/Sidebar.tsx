@@ -2,7 +2,7 @@ import { activeAccount, useStore, type Screen } from '../store'
 import { loaderName } from '../lib/format'
 import { Avatar } from './Avatar'
 import { InstanceArt } from './InstanceArt'
-import { IconCompass, IconCrown, IconHome, IconPlus, IconSearch, IconSettings, IconShield, IconShirt, IconStar, IconUser, IconUsers } from './Icons'
+import { IconCompass, IconCrown, IconHome, IconPlus, IconSearch, IconSettings, IconShield, IconShirt, IconStar, IconUser, IconUsers, Logo } from './Icons'
 import { openQuickSearch } from './QuickSearch'
 import type { Instance } from '../lib/types'
 
@@ -33,80 +33,92 @@ export function Sidebar() {
   const isAdmin = useStore((s) => !!s.admin)
   const adminUnread = useStore((s) => (s.admin?.unread ?? 0) + (s.admin?.review ?? 0))
 
+  // Hytpotchi 3: слева узкая рейка разделов (иконка и подпись), рядом — панель сборок
   return (
     <aside className="sidebar">
-      <button className="side-search" onClick={openQuickSearch} title="Быстрый поиск">
-        <IconSearch size={15} />
-        <span>Поиск</span>
-        <kbd>Ctrl K</kbd>
-      </button>
-      <nav className="nav">
-        {NAV.filter((n) => n.id !== 'admin' || isAdmin).map(({ id, label, icon: Icon }, i) => (
-          <button
-            key={id}
-            className={`nav-item ${screen === id ? 'on' : ''}`}
-            onClick={() => setScreen(id)}
-            title={i < 9 ? `${label} · Ctrl+${i + 1}` : label}
-          >
-            <Icon size={18} />
-            <span>{label}</span>
-            {id === 'friends' && friendsBadge > 0 && <span className="nav-badge">{friendsBadge}</span>}
-            {id === 'friends' && friendsBadge === 0 && onlineFriends > 0 && <span className="nav-online">{onlineFriends}</span>}
-            {id === 'admin' && adminUnread > 0 && <span className="nav-badge">{adminUnread}</span>}
-          </button>
-        ))}
-      </nav>
-
-      <div className="side-section">
-        <div className="side-heading">
-          <span>Сборки</span>
-          <button className="icon-btn sm" onClick={() => setModal({ type: 'create' })} aria-label="Новая сборка">
-            <IconPlus size={14} />
-          </button>
-        </div>
-        <div className="side-list">
-          {groupInstances(instances).map(([group, list]) => (
-            <div key={group || '_'} className="side-group">
-              {group && <div className="side-group-title">{group}</div>}
-              {list.map((inst) => {
-            const busy = !!progress[inst.id]
-            return (
-              <button
-                key={inst.id}
-                className={`side-instance ${inst.id === selectedId && screen === 'instance' ? 'on' : ''}`}
-                onClick={() => openInstance(inst.id)}
-              >
-                <span className="side-thumb">
-                  <InstanceArt inst={inst} cols={10} rows={10} />
-                  {inst.running && <span className="side-live" />}
-                </span>
-                <span className="side-instance-text">
-                  <span className="side-instance-name">{inst.name}</span>
-                  <span className="side-instance-sub">
-                    {inst.running ? 'в игре' : `${loaderName(inst.loader)} ${inst.gameVersion}`}
-                  </span>
-                </span>
-                {busy && !inst.running && <span className="spinner xs" />}
-              </button>
-            )
-          })}
-            </div>
-          ))}
-          {instances.length === 0 && (
-            <button className="side-create" onClick={() => setModal({ type: 'create' })}>
-              <IconPlus size={14} /> Создать первую сборку
+      <div className="rail">
+        <button className="rail-logo" onClick={() => setScreen('home')} title="Hytpotchi — главная" aria-label="Hytpotchi — главная">
+          <Logo size={34} />
+        </button>
+        <nav className="nav">
+          {NAV.filter((n) => n.id !== 'admin' || isAdmin).map(({ id, label, icon: Icon }, i) => (
+            <button
+              key={id}
+              className={`nav-item ${screen === id ? 'on' : ''}`}
+              onClick={() => setScreen(id)}
+              title={i < 9 ? `${label} · Ctrl+${i + 1}` : label}
+            >
+              <span className="nav-icon">
+                <Icon size={20} />
+                {id === 'friends' && friendsBadge > 0 && <span className="nav-badge">{friendsBadge}</span>}
+                {id === 'friends' && friendsBadge === 0 && onlineFriends > 0 && <span className="nav-online">{onlineFriends}</span>}
+                {id === 'admin' && adminUnread > 0 && <span className="nav-badge">{adminUnread}</span>}
+              </span>
+              <span className="nav-label">{label}</span>
             </button>
-          )}
-        </div>
+          ))}
+        </nav>
+        <button
+          className={`rail-account ${screen === 'accounts' ? 'on' : ''}`}
+          onClick={() => setScreen('accounts')}
+          title={account ? `${account.username} · ${account.kind === 'microsoft' ? 'Microsoft' : 'Hytpotchi'}` : 'Нажмите, чтобы войти'}
+          aria-label={account ? `Аккаунт ${account.username}` : 'Войти в аккаунт'}
+        >
+          <Avatar account={account} size={38} />
+        </button>
       </div>
 
-      <button className={`account-chip ${screen === 'accounts' ? 'on' : ''}`} onClick={() => setScreen('accounts')}>
-        <Avatar account={account} size={34} />
-        <div className="account-chip-text">
-          <strong>{account?.username ?? 'Нет аккаунта'}</strong>
-          <span>{account ? (account.kind === 'microsoft' ? 'Microsoft' : account.kind === 'hytpotchi' ? 'Hytpotchi' : 'Нужен перенос в Hytpotchi') : 'Нажмите, чтобы войти'}</span>
+      <div className="side-panel">
+        <button className="side-search" onClick={openQuickSearch} title="Быстрый поиск">
+          <IconSearch size={15} />
+          <span>Поиск</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <div className="side-section">
+          <div className="side-heading">
+            <span>Мои сборки</span>
+            <button className="icon-btn sm" onClick={() => setModal({ type: 'create' })} aria-label="Новая сборка">
+              <IconPlus size={14} />
+            </button>
+          </div>
+          <div className="side-list">
+            {groupInstances(instances).map(([group, list]) => (
+              <div key={group || '_'} className="side-group">
+                {group && <div className="side-group-title">{group}</div>}
+                {list.map((inst) => {
+                  const busy = !!progress[inst.id]
+                  return (
+                    <button
+                      key={inst.id}
+                      className={`side-instance ${inst.id === selectedId && screen === 'instance' ? 'on' : ''}`}
+                      onClick={() => openInstance(inst.id)}
+                      title={`${inst.name} · ${loaderName(inst.loader)} ${inst.gameVersion}`}
+                    >
+                      <span className="side-thumb">
+                        <InstanceArt inst={inst} cols={10} rows={10} />
+                        {inst.running && <span className="side-live" />}
+                      </span>
+                      <span className="side-instance-text">
+                        <span className="side-instance-name">{inst.name}</span>
+                        <span className="side-instance-sub">{inst.running ? 'в игре' : `${loaderName(inst.loader)} ${inst.gameVersion}`}</span>
+                      </span>
+                      {busy && !inst.running && <span className="spinner xs" />}
+                    </button>
+                  )
+                })}
+              </div>
+            ))}
+            {instances.length === 0 && (
+              <button className="side-create" onClick={() => setModal({ type: 'create' })}>
+                <IconPlus size={14} /> Создать первую сборку
+              </button>
+            )}
+          </div>
         </div>
-      </button>
+        <button className="side-new" onClick={() => setModal({ type: 'create' })}>
+          <IconPlus size={15} /> Новая сборка
+        </button>
+      </div>
     </aside>
   )
 }

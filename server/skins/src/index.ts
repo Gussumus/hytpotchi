@@ -604,7 +604,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       return cors(res)
     }
     // Профиль игрока для сайта (страница ?u=<ник>, примерка на своём скине): скин, плащ, что надето
-    const profMatch = /^\/api\/profile\/([^/]+)$/.exec(path)
+    const profMatch = /^\/api\/profile\/([^/]+)(\/card)?$/.exec(path)
     if (profMatch && request.method === 'GET') {
       const name = profMatch[1]
       if (!NAME_RE.test(name)) return error('Ник — от 3 до 16 латинских букв, цифр или _', 400)
@@ -616,18 +616,31 @@ async function route(request: Request, env: Env): Promise<Response> {
       const own = await owned(env, real)
       const registered = (await nickAccess(request, env, real)) !== 'free'
       if (!registered && !p) return error('Такого игрока нет в Hytpotchi', 404)
+      const profile = {
+        nick: p?.username ?? real,
+        registered,
+        skin: p ? { url: `${publicBase(request, env)}/textures/${p.hash}`, slim: p.model === 'slim' } : null,
+        cape: cape ? `${publicBase(request, env)}/textures/${cape}` : null,
+        worn: (await nickBanned(env, real)) ? [] : cleanSelection(cos ? JSON.parse(cos) : [], own, real),
+        owned: own.length,
+        plus: await publicPlus(env, real),
+      }
+      if (!profMatch[2]) return json(profile, 200, 'public, max-age=30')
+      // /card — профиль друга в лаунчере одним запросом: ещё значки, достижения и дата регистрации.
+      // Только чтения KV (достижения пишут, лишь когда игрок заработал новое — как GET /api/achievements)
+      const [b, ach] = registered ? await Promise.all([badgesOf(env, real), achievements(env, real)]) : [null, null]
       return json(
         {
-          nick: p?.username ?? real,
-          registered,
-          skin: p ? { url: `${publicBase(request, env)}/textures/${p.hash}`, slim: p.model === 'slim' } : null,
-          cape: cape ? `${publicBase(request, env)}/textures/${cape}` : null,
-          worn: (await nickBanned(env, real)) ? [] : cleanSelection(cos ? JSON.parse(cos) : [], own, real),
-          owned: own.length,
-          plus: await publicPlus(env, real),
+          ...profile,
+          // Игрок скрыл значок у ника — в профиле значков тоже не показываем
+          badges: b && !b.hidden ? b.badges : [],
+          mainBadge: b && !b.hidden ? b.main : null,
+          achievements: ach ? ach.achievements : [],
+          achievementsTotal: ach?.total ?? 0,
+          created: b?.created ?? null,
         },
         200,
-        'public, max-age=30',
+        'public, max-age=60',
       )
     }
 

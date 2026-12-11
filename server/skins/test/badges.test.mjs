@@ -156,4 +156,37 @@ assert.equal((await admin('player/badges', { nick: 'Ben', id: 'king', mode: 'gra
 r = await admin('player', { nick: 'Ben' }, boss)
 assert.deepEqual(r.body.badges.badges.map((b) => b.id), ['sponsor', 'founder'])
 
+// Профиль друга в лаунчере (GET /api/profile/<ник>/card): значки, достижения, дата регистрации, Plus
+{
+  const get = async (path) => {
+    const r = await worker.fetch(new Request(`https://skins.test${path}`, { headers: { 'cf-connecting-ip': '1.2.3.4' } }), env)
+    return { status: r.status, body: await r.json().catch(() => null) }
+  }
+  kv.set('plus:ann', JSON.stringify({ until: Date.now() + DAY, profile: { bg: 'night', caption: 'Строю замки' } }))
+  let r = await get('/api/profile/ann/card')
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.equal(r.body.nick.toLowerCase(), 'ann')
+  assert.equal(r.body.registered, true)
+  assert.deepEqual(r.body.plus, { bg: 'night', caption: 'Строю замки' })
+  assert.deepEqual(r.body.badges.map((b) => b.id), ['plus', 'founder'])
+  assert.equal(r.body.mainBadge.id, 'plus')
+  assert.equal(r.body.created, FOUNDER_UNTIL - DAY)
+  assert.ok(r.body.achievements.some((a) => a.id === 'welcome'), 'достижения в том же ответе')
+  assert.ok(r.body.achievementsTotal >= r.body.achievements.length)
+  assert.equal(typeof r.body.owned, 'number')
+  // Обычный профиль для сайта — без лишнего
+  r = await get('/api/profile/ann')
+  assert.equal(r.status, 200)
+  assert.ok(!('badges' in r.body) && !('achievements' in r.body))
+  // Скрытый значок у ника — в профиле значков нет
+  await call('/api/badges/main', { id: 'none' }, ann)
+  r = await get('/api/profile/Ann/card')
+  assert.deepEqual(r.body.badges, [])
+  assert.equal(r.body.mainBadge, null)
+  await call('/api/badges/main', { id: null }, ann)
+  // Нет такого игрока, кривой ник
+  assert.equal((await get('/api/profile/Nobody/card')).status, 404)
+  assert.equal((await get('/api/profile/bad!nick/card')).status, 400)
+}
+
 console.log('badges: все проверки пройдены')

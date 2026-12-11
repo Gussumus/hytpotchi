@@ -20,6 +20,7 @@ import {
 } from '../components/Icons'
 import { PageHead } from '../components/PageHead'
 import { ProfileShots } from '../components/ProfileShots'
+import { FriendProfile } from '../components/FriendProfile'
 
 const STATUS_LABEL: Record<FriendStatus | 'offline', string> = {
   online: 'В сети',
@@ -48,6 +49,17 @@ function plural(n: number, one: string, few: string, many: string) {
 
 const version = (mc: string, loader: string | null) => `${mc}${loader ? ` · ${loaderName(loader)}` : ''}`
 
+/** Чем занят друг: открыл мир, играет, статус или когда был в сети */
+function doingOf(f: Friend): string {
+  return f.online
+    ? f.host
+      ? `Открыл мир «${f.host.world ?? f.activity?.instance ?? 'Minecraft'}» · ${version(f.host.mc, f.host.loader)}${f.host.mods ? ` · ${f.host.mods} ${plural(f.host.mods, 'мод', 'мода', 'модов')}` : ''}`
+      : f.activity
+        ? `Играет: ${f.activity.instance} · ${version(f.activity.mc, f.activity.loader)}`
+        : STATUS_LABEL[f.status]
+    : `Был(а) ${ago(f.lastSeen)}`
+}
+
 function Initial({ name, size = 40, status }: { name: string; size?: number; status?: string }) {
   const color = ACCENTS[hashString(name) % ACCENTS.length]
   // Подписчик Plus — золотая рамка (как золотой ник)
@@ -74,6 +86,8 @@ export function Friends() {
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
   /** Открытая галерея скриншотов: друг или свои (id: '') */
   const [shotsOf, setShotsOf] = useState<{ id: string; nick: string } | null>(null)
+  /** Открытый профиль: друг из списка или ник из заявки */
+  const [profileOf, setProfileOf] = useState<{ friend?: Friend; nick: string } | null>(null)
 
   useEffect(() => {
     api.friendsRefresh().then(setFriends).catch(() => {})
@@ -258,11 +272,13 @@ export function Friends() {
               <h3>Заявки в друзья</h3>
               {snap.requests.map((r) => (
                 <div key={r.id} className="friend-row request">
-                  <Initial name={r.nick} />
-                  <div className="friend-text">
-                    <strong>{r.nick}</strong>
-                    <span className="muted small">хочет дружить · {ago(r.at)}</span>
-                  </div>
+                  <button className="friend-open" onClick={() => setProfileOf({ nick: r.nick })} title="Открыть профиль">
+                    <Initial name={r.nick} />
+                    <div className="friend-text">
+                      <strong className="friend-nick">{r.nick}</strong>
+                      <span className="muted small">хочет дружить · {ago(r.at)}</span>
+                    </div>
+                  </button>
                   <button
                     className="btn primary sm"
                     disabled={busy !== null}
@@ -308,6 +324,7 @@ export function Friends() {
                 confirm={confirmRemove === f.id}
                 onAskRemove={() => setConfirmRemove(confirmRemove === f.id ? null : f.id)}
                 onShots={() => setShotsOf({ id: f.id, nick: f.nick })}
+                onOpen={() => setProfileOf({ friend: f, nick: f.nick })}
                 onRemove={() => run(`rm-${f.id}`, () => api.friendsRemove(f.id), `${f.nick} удалён из друзей`).then(() => setConfirmRemove(null))}
               />
             ))}
@@ -331,6 +348,7 @@ export function Friends() {
                   confirm={confirmRemove === f.id}
                   onAskRemove={() => setConfirmRemove(confirmRemove === f.id ? null : f.id)}
                   onShots={() => setShotsOf({ id: f.id, nick: f.nick })}
+                onOpen={() => setProfileOf({ friend: f, nick: f.nick })}
                   onRemove={() => run(`rm-${f.id}`, () => api.friendsRemove(f.id), `${f.nick} удалён из друзей`).then(() => setConfirmRemove(null))}
                 />
               ))}
@@ -503,6 +521,24 @@ export function Friends() {
       {shotsOf && (
         <ProfileShots owner={shotsOf.id ? { id: shotsOf.id } : undefined} nick={shotsOf.nick} onClose={() => setShotsOf(null)} />
       )}
+      {profileOf && (
+        <FriendProfile
+          friend={profileOf.friend}
+          nick={profileOf.nick}
+          status={profileOf.friend ? doingOf(profileOf.friend) : 'Хочет дружить'}
+          onClose={() => setProfileOf(null)}
+          onJoin={
+            profileOf.friend?.host
+              ? () => {
+                  const f = profileOf.friend!
+                  setProfileOf(null)
+                  join(f, f.host!)
+                }
+              : undefined
+          }
+          onInvite={profileOf.friend?.online && myHost ? () => invite(profileOf.friend!) : undefined}
+        />
+      )}
     </div>
   )
 }
@@ -527,6 +563,7 @@ function FriendRow({
   onAskRemove,
   onRemove,
   onShots,
+  onOpen,
 }: {
   f: Friend
   /** Главный значок у ника (ROADMAP 39) */
@@ -540,25 +577,23 @@ function FriendRow({
   onAskRemove: () => void
   onRemove: () => void
   onShots: () => void
+  /** Открыть профиль друга */
+  onOpen: () => void
 }) {
-  const doing = f.online
-    ? f.host
-      ? `Открыл мир «${f.host.world ?? f.activity?.instance ?? 'Minecraft'}» · ${version(f.host.mc, f.host.loader)}${f.host.mods ? ` · ${f.host.mods} ${plural(f.host.mods, 'мод', 'мода', 'модов')}` : ''}`
-      : f.activity
-        ? `Играет: ${f.activity.instance} · ${version(f.activity.mc, f.activity.loader)}`
-        : STATUS_LABEL[f.status]
-    : `Был(а) ${ago(f.lastSeen)}`
+  const doing = doingOf(f)
 
   return (
     <div className={`friend-row ${f.online ? 'online' : ''} ${f.host ? 'hosting' : ''}`} style={{ animationDelay: `${Math.min(index, 10) * 30}ms` }}>
-      <Initial name={f.nick} status={f.status} />
-      <div className="friend-text">
-        <strong className={`friend-nick ${isPlusNick(f.nick) ? 'plus-nick' : ''}`} title={isPlusNick(f.nick) ? 'Подписчик Hytpotchi Plus' : undefined}>
-          {f.nick}
-          <BadgeMark badge={badge} />
-        </strong>
-        <span className="muted small">{doing}</span>
-      </div>
+      <button className="friend-open" onClick={onOpen} title={`Профиль ${f.nick}`}>
+        <Initial name={f.nick} status={f.status} />
+        <div className="friend-text">
+          <strong className={`friend-nick ${isPlusNick(f.nick) ? 'plus-nick' : ''}`} title={isPlusNick(f.nick) ? 'Подписчик Hytpotchi Plus' : undefined}>
+            {f.nick}
+            <BadgeMark badge={badge} />
+          </strong>
+          <span className="muted small">{doing}</span>
+        </div>
+      </button>
       <div className="friend-actions">
         {f.host && (
           <button className="btn primary sm" onClick={() => onJoin(f, f.host!)}>

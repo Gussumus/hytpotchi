@@ -113,13 +113,16 @@ public final class Cosmetics<T> {
 
 	private static final class Selection {
 		final List<String> items;
+		/** Хеш анимированного плаща Plus или null */
+		final String cape;
 		final long at;
 		final boolean loading;
 		/** Сколько запросов подряд не удалось (0 — последний удался) */
 		final int failures;
 
-		Selection(List<String> items, long at, boolean loading, int failures) {
+		Selection(List<String> items, String cape, long at, boolean loading, int failures) {
 			this.items = items;
+			this.cape = cape;
 			this.at = at;
 			this.loading = loading;
 			this.failures = failures;
@@ -130,9 +133,30 @@ public final class Cosmetics<T> {
 			if (this.failures > 0) {
 				return Math.min(RETRY_MAX_MS, RETRY_FAILED_MS << Math.min(this.failures - 1, 5));
 			}
-			return this.items.isEmpty() ? REFRESH_EMPTY_MS : REFRESH_MS;
+			return this.items.isEmpty() && this.cape == null ? REFRESH_EMPTY_MS : REFRESH_MS;
 		}
 	}
+
+	/** Анимированный плащ, разрезанный на кадры-текстуры */
+	private static final class Cape<T> {
+		final String hash;
+		final List<T> frames;
+
+		Cape(String hash, List<T> frames) {
+			this.hash = hash;
+			this.frames = frames;
+		}
+	}
+
+	/** Хеш текстуры на сервере (SHA-256) */
+	private static final java.util.regex.Pattern CAPE_HASH = java.util.regex.Pattern.compile("[0-9a-f]{64}");
+	/** Кадров анимированного плаща в секунду */
+	private static final int CAPE_FPS = 8;
+	/** Как в проверке сервера (validAnimatedCape в server/skins/src/plus.ts) */
+	private static final int CAPE_MAX_BYTES = 512 * 1024;
+	private static final int CAPE_MAX_FRAMES = 64;
+	/** Плащ не скачался — следующая попытка не раньше чем через минуту */
+	private static final long CAPE_RETRY_MS = 60_000L;
 
 	private static final Set<String> BONES = new HashSet<>(Arrays.asList("head", "body", "left_arm", "right_arm"));
 	/** Как часто перепроверять, что надето у игрока в косметике: смену другие увидят за минуту */
@@ -163,6 +187,11 @@ public final class Cosmetics<T> {
 	private volatile long catalogAt = 0;
 	private volatile boolean catalogLoading = false;
 	private final Map<String, Selection> selections = new ConcurrentHashMap<>();
+	/** Плащ у всех подписчиков один (его задаёт админка), поэтому в памяти держим только один */
+	private volatile Cape<T> cape;
+	private volatile String capeLoading;
+	private volatile String capeFailed;
+	private volatile long capeFailedAt;
 
 	private Cosmetics(Platform<T> platform, String server) {
 		this.platform = platform;
@@ -330,14 +359,7 @@ public final class Cosmetics<T> {
 		if (catalog.isEmpty() && now - this.catalogAt > CATALOG_RETRY_MS) {
 			this.loadCatalog();
 		}
-		String key = name.toLowerCase(java.util.Locale.ROOT);
-		Selection sel = this.selections.get(key);
-		if (sel == null || (!sel.loading && now - sel.at > sel.refreshAfter())) {
-			Selection old = sel;
-			List<String> items = old == null ? Collections.<String>emptyList() : old.items;
-			this.selections.put(key, new Selection(items, now, true, old == null ? 0 : old.failures));
-			this.lookups.execute(() -> this.fetch(key, name, old));
-		}
+		Selection sel = this.selection(name, now);
 		if (sel == null || sel.items.isEmpty()) {
 			return Collections.emptyList();
 		}
@@ -358,17 +380,118 @@ public final class Cosmetics<T> {
 		return out;
 	}
 
+	/** Что известно об игроке; пора — спрашиваем сервер снова (в фоне) */
+	private Selection selection(String name, long now) {
+		String key = name.toLowerCase(java.util.Locale.ROOT);
+		Selection sel = this.selections.get(key);
+		if (sel == null || (!sel.loading && now - sel.at > sel.refreshAfter())) {
+			Selection old = sel;
+			List<String> items = old == null ? Collections.<String>emptyList() : old.items;
+			this.selections.put(key, new Selection(items, old == null ? null : old.cape, now, true, old == null ? 0 : old.failures));
+			this.lookups.execute(() -> this.fetch(key, name, old));
+		}
+		return sel;
+	}
+
+	/**
+	 * Анимированный плащ Plus у игрока (ROADMAP 26): текстура нынешнего кадра или null — тогда
+	 * игра рисует обычный плащ из профиля. Зовётся из рендера и ничего не ждёт: плащ качается в фоне.
+	 */
+	public T animatedCape(String name) {
+		Selection sel = this.selection(name, System.currentTimeMillis());
+		if (sel == null || sel.cape == null) {
+			return null;
+		}
+		Cape<T> c = this.cape;
+		if (c != null && c.hash.equals(sel.cape)) {
+			return c.frames.get((int) (System.currentTimeMillis() * CAPE_FPS / 1000L % c.frames.size()));
+		}
+		this.loadCape(sel.cape);
+		return null;
+	}
+
+	private void loadCape(String hash) {
+		if (hash.equals(this.capeLoading)) {
+			return;
+		}
+		if (hash.equals(this.capeFailed) && System.currentTimeMillis() - this.capeFailedAt < CAPE_RETRY_MS) {
+			return;
+		}
+		this.capeLoading = hash;
+		this.pool.execute(() -> {
+			List<byte[]> pngs;
+			try {
+				pngs = capeFrames(Net.get(this.server + "/textures/" + hash, CAPE_MAX_BYTES));
+			} catch (Exception e) {
+				log("Анимированный плащ Plus не загружен: " + e + " — попробую через минуту");
+				this.capeFailed = hash;
+				this.capeFailedAt = System.currentTimeMillis();
+				this.capeLoading = null;
+				return;
+			}
+			// Текстуры регистрируются только в главном потоке игры
+			this.platform.onMain(() -> {
+				try {
+					List<T> frames = new ArrayList<>();
+					for (int i = 0; i < pngs.size(); i++) {
+						frames.add(this.platform.registerTexture("plus_cape/" + hash.substring(0, 16) + "/" + i, pngs.get(i)));
+					}
+					this.cape = new Cape<>(hash, Collections.unmodifiableList(frames));
+					log("Анимированный плащ Plus загружен: " + frames.size() + " кадров");
+				} catch (Exception e) {
+					log("Анимированный плащ Plus не загружен: " + e + " — попробую через минуту");
+					this.capeFailed = hash;
+					this.capeFailedAt = System.currentTimeMillis();
+				} finally {
+					this.capeLoading = null;
+				}
+			});
+		});
+	}
+
+	/**
+	 * PNG анимированного плаща → PNG кадров. Кадры — обычные плащи (ширина 64/128/256/512, высота кадра
+	 * — половина ширины) друг под другом сверху вниз. Режем в ImageIO: так одинаково во всех версиях игры.
+	 */
+	static List<byte[]> capeFrames(byte[] png) throws java.io.IOException {
+		java.awt.image.BufferedImage full = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(png));
+		if (full == null) {
+			throw new java.io.IOException("не PNG");
+		}
+		int w = full.getWidth();
+		int frameH = w / 2;
+		if ((w != 64 && w != 128 && w != 256 && w != 512) || full.getHeight() % frameH != 0) {
+			throw new java.io.IOException("размер " + w + "×" + full.getHeight());
+		}
+		int count = full.getHeight() / frameH;
+		if (count < 2 || count > CAPE_MAX_FRAMES) {
+			throw new java.io.IOException("кадров " + count);
+		}
+		List<byte[]> out = new ArrayList<>();
+		for (int i = 0; i < count; i++) {
+			java.awt.image.BufferedImage frame = new java.awt.image.BufferedImage(w, frameH, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+			frame.getGraphics().drawImage(full.getSubimage(0, i * frameH, w, frameH), 0, 0, null);
+			java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+			javax.imageio.ImageIO.write(frame, "png", bytes);
+			out.add(bytes.toByteArray());
+		}
+		return out;
+	}
+
 	private void fetch(String key, String name, Selection old) {
 		int failures = old == null ? 0 : old.failures;
 		try {
-			JsonArray arr = parse(Net.quickText(this.server + "/api/cosmetics/" + URLEncoder.encode(name, "UTF-8")))
-				.getAsJsonObject()
-				.getAsJsonArray("items");
+			JsonObject root = parse(Net.quickText(this.server + "/api/cosmetics/" + URLEncoder.encode(name, "UTF-8"))).getAsJsonObject();
 			List<String> items = new ArrayList<>();
-			for (JsonElement e : arr) {
+			for (JsonElement e : root.getAsJsonArray("items")) {
 				items.add(e.getAsString());
 			}
-			this.selections.put(key, new Selection(Collections.unmodifiableList(items), System.currentTimeMillis(), false, 0));
+			JsonElement capeJson = root.get("animatedCape");
+			String cape = capeJson != null && capeJson.isJsonPrimitive() ? capeJson.getAsString() : null;
+			if (cape != null && !CAPE_HASH.matcher(cape).matches()) {
+				cape = null;
+			}
+			this.selections.put(key, new Selection(Collections.unmodifiableList(items), cape, System.currentTimeMillis(), false, 0));
 			if (failures > 0) {
 				log("Косметика " + name + " снова доступна");
 			}
@@ -378,7 +501,7 @@ public final class Cosmetics<T> {
 				log("Не удалось узнать, что надето у " + name + ": " + e + " — попробую снова");
 			}
 			this.selections.put(key, new Selection(old == null ? Collections.<String>emptyList() : old.items,
-				System.currentTimeMillis(), false, failures + 1));
+				old == null ? null : old.cape, System.currentTimeMillis(), false, failures + 1));
 		}
 	}
 }

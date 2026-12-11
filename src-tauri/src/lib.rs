@@ -184,6 +184,7 @@ pub fn run() {
             commands::skins::hytpotchi_cape_upload,
             commands::skins::hytpotchi_cape_remove,
             commands::skins::cosmetics_catalog,
+            commands::skins::friend_profile,
             commands::skins::cosmetics_mesh,
             commands::skins::partner_servers,
             commands::skins::events_list,

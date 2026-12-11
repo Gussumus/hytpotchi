@@ -443,6 +443,13 @@ pub async fn announcement_get(http: State<'_, HttpClient>) -> CmdResult<serde_js
     crate::engine::skins::cosmetics::announcement(&http, &server).await.map_err(err)
 }
 
+/// Профиль друга в лаунчере: скин, плащ, косметика, Plus, значки, достижения
+#[command]
+pub async fn friend_profile(http: State<'_, HttpClient>, nick: String) -> CmdResult<serde_json::Value> {
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    crate::engine::skins::cosmetics::friend_profile(&http, &server, &nick).await.map_err(err)
+}
+
 /// Праздничное оформление (снег, фон, плашка). Без сервера — обычный вид
 #[command]
 pub async fn holiday_get(http: State<'_, HttpClient>) -> CmdResult<serde_json::Value> {

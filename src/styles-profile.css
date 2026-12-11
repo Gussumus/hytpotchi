@@ -1,0 +1,270 @@
+/* ================= Профиль друга (FriendProfile.tsx) ================= */
+.fprof {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.fprof-stage {
+  position: relative;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 35%, rgba(var(--mint-rgb), 0.12), transparent 65%),
+    var(--surface);
+  border: 1px solid var(--border);
+  min-height: 380px;
+}
+.fprof-stage-ph {
+  display: grid;
+  place-items: center;
+  height: 380px;
+}
+.fprof-info {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.fprof-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+/* Оформление Plus: фон — те же градиенты, что на сайте и в выборе фона (.plus-bg-*) */
+.fprof-head.plus {
+  border-color: rgba(245, 194, 74, 0.45);
+  background: linear-gradient(135deg, rgba(245, 194, 74, 0.16), rgba(245, 194, 74, 0.03));
+}
+.fprof-head.plus-bg-aurora { background: linear-gradient(135deg, #0b3d3a, #2fd3a0 55%, #6a5cff); }
+.fprof-head.plus-bg-sunset { background: linear-gradient(135deg, #ff7a59, #ffb347 50%, #8a3ab9); }
+.fprof-head.plus-bg-night { background: linear-gradient(135deg, #0a1030, #26306b 60%, #5b6bd6); }
+.fprof-head.plus-bg-forest { background: linear-gradient(135deg, #12361d, #2f7d3b 60%, #9bd36a); }
+.fprof-head.plus-bg-nether { background: linear-gradient(135deg, #3a0b0b, #9e2a1d 55%, #ff7b2e); }
+.fprof-head.plus-bg-end { background: linear-gradient(135deg, #12081f, #3c1f63 55%, #d6d08a); }
+.fprof-head[class*='plus-bg-']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.1));
+  pointer-events: none;
+}
+.fprof-head > * {
+  position: relative;
+  z-index: 1;
+}
+.fprof-who {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.fprof-kicker {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.fprof-head[class*='plus-bg-'] .fprof-kicker,
+.fprof-head[class*='plus-bg-'] .fprof-status {
+  color: rgba(255, 255, 255, 0.78);
+}
+.fprof-nick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 750;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.plus-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 20px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #2a1d00;
+  background: linear-gradient(135deg, #ffd978, #f0a92e);
+  text-shadow: none;
+}
+.fprof-caption {
+  color: #f3e2b5;
+  font-style: italic;
+  font-size: 13px;
+}
+.fprof-status {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.fprof-stats {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.fprof-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.fprof-stat-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.fprof-stat b {
+  font-size: 15px;
+  font-weight: 700;
+}
+.fprof-stat-ph {
+  display: block;
+  height: 18px;
+  width: 70%;
+}
+.fprof-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.fprof-block h4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+.fprof-block h4 .muted,
+.fprof-block h4 .link-btn {
+  margin-left: auto;
+  font-weight: 500;
+}
+.fprof-block .link-btn {
+  color: var(--mint);
+  font-size: 12.5px;
+}
+.fprof-block .link-btn:hover {
+  text-decoration: underline;
+}
+.fprof-wide {
+  grid-column: 1 / -1;
+}
+.fprof-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fprof-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.fprof-chip.b-plus {
+  border-color: rgba(245, 194, 74, 0.45);
+  color: #f5c24a;
+}
+.fprof-worn {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+.fprof-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  text-align: center;
+}
+.fprof-item .shop-thumb {
+  height: 72px;
+}
+.fprof-item > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fprof-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fprof-shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+}
+.fprof-shots .shot-ph {
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-sm);
+}
+.fprof-ach {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.fprof .skeleton {
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, var(--surface), var(--surface-2), var(--surface));
+  background-size: 200% 100%;
+  animation: shot-shimmer 1.4s linear infinite;
+}
+.fprof-thumb-ph {
+  height: 98px;
+}
+.fprof-ach-ph {
+  height: 70px;
+}
+
+/* Строка друга: ник и аватар открывают профиль */
+.friend-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border-radius: var(--radius-sm);
+}
+.friend-open:hover .friend-nick {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.friend-open:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+@media (max-width: 860px) {
+  .fprof {
+    grid-template-columns: 1fr;
+  }
+  .fprof-stats {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

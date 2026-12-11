@@ -30,6 +30,11 @@ export function PageHead({
         </div>
       </div>
       {children && <div className="page-head-actions">{children}</div>}
+      {icon && (
+        <span className="page-head-mark" aria-hidden="true">
+          {icon}
+        </span>
+      )}
     </div>
   )
 }

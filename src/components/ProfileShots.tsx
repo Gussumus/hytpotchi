@@ -31,12 +31,23 @@ export function ShotImage({ load, alt }: { load: () => Promise<string>; alt: str
  * Скриншоты в профиле (ROADMAP 28). owner нет — свои (можно убрать), есть — друга (можно пожаловаться).
  * Видны только друзьям и только в лаунчере.
  */
-export function ProfileShots({ owner, nick, onClose }: { owner?: { id: string }; nick: string; onClose: () => void }) {
+export function ProfileShots({
+  owner,
+  nick,
+  initial,
+  onClose,
+}: {
+  owner?: { id: string }
+  nick: string
+  /** Сразу открыть этот скриншот (из профиля друга); «← Все скриншоты» вернёт к списку */
+  initial?: ProfileShot
+  onClose: () => void
+}) {
   const toast = useStore((s) => s.toast)
   const myId = useStore((s) => s.friends?.snapshot?.me.id ?? '')
   const [shots, setShots] = useState<ProfileShot[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [open, setOpen] = useState<ProfileShot | null>(null)
+  const [open, setOpen] = useState<ProfileShot | null>(initial ?? null)
   const [reporting, setReporting] = useState(false)
   const [reason, setReason] = useState('')
   const ownerId = owner?.id ?? myId
