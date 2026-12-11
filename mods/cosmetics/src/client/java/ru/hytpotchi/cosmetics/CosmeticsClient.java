@@ -22,7 +22,6 @@ public final class CosmeticsClient implements ClientModInitializer {
 		LivingEntityRenderLayerRegistrationCallback.EVENT.register((type, renderer, helper, context) -> {
 			if (renderer instanceof AvatarRenderer avatar) {
 				helper.register(new CosmeticsLayer(avatar));
-				helper.register(new PlusCapeLayer(avatar));
 			}
 		});
 		registerTestScreenshot();

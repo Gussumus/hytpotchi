@@ -65,7 +65,7 @@ export interface PlusConfig {
   vote: Record<string, { options: string[]; votes: Record<string, string> }>
   /** Статический плащ Plus: хеш текстуры (tex:<хеш>) */
   cape?: string
-  /** Анимированный плащ Plus: хеш широкой PNG (кадры в ряд, 2:1) */
+  /** Анимированный плащ Plus: хеш PNG, где кадры обычного плаща идут сверху вниз (см. validAnimatedCape) */
   animatedCape?: string
 }
 
@@ -178,6 +178,7 @@ export async function plusConfig(env: ShopEnv): Promise<PlusConfig> {
     monthItems: (obj(c.monthItems) as PlusConfig['monthItems']) ?? {},
     vote: (obj(c.vote) as PlusConfig['vote']) ?? {},
     cape: typeof c.cape === 'string' ? c.cape : undefined,
+    animatedCape: typeof c.animatedCape === 'string' ? c.animatedCape : undefined,
   }
   if (broken) {
     console.error('Plus: повреждены настройки plus:config — цена и скидка по умолчанию')
@@ -464,6 +465,16 @@ export async function capeFor(env: ShopEnv, nick: string, own: string | null, no
   return (await plusConfig(env)).cape ?? own
 }
 
+/**
+ * Анимированный плащ для мода: хеш текстуры, если подписка активна, игрок не выбрал свой плащ и
+ * анимированный плащ загружен в админке; иначе null (мод рисует обычный плащ из профиля)
+ */
+export async function animatedCapeFor(env: ShopEnv, nick: string, now = Date.now()): Promise<string | null> {
+  const rec = await plusRecord(env, nick)
+  if (!plusActive(rec, now) || rec.capeMode === 'own') return null
+  return (await plusConfig(env)).animatedCape ?? null
+}
+
 /** Для сайта: золотой ник и красивый профиль */
 export async function publicPlus(env: ShopEnv, nick: string, now = Date.now()) {
   const rec = await plusRecord(env, nick)
@@ -611,7 +622,14 @@ export async function plusAdminConfig(env: ShopEnv, body: Record<string, unknown
   return plusAdminList(env, now)
 }
 
-/** PNG анимированного плаща Plus: кадры в ряд, пропорция 2:1 (ширина = высота × кадры). Высота — как у обычного: 64/128/256/512 */
+/** Самая большая высота PNG анимированного плаща: выше многие видеокарты текстуру не примут */
+export const MAX_ANIMATED_CAPE_HEIGHT = 8192
+
+/**
+ * PNG анимированного плаща Plus: кадры — обычные плащи (ширина 64/128/256/512, высота кадра =
+ * ширина / 2), сложенные сверху вниз, как анимированные текстуры Minecraft. Кадров 2…64,
+ * высота всей картинки до 8192, файл до 512 КБ
+ */
 export function validAnimatedCape(bytes: Uint8Array): boolean {
   if (bytes.length < 33 || bytes.length > 512 * 1024) return false
   const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
@@ -619,11 +637,11 @@ export function validAnimatedCape(bytes: Uint8Array): boolean {
   const v = new DataView(bytes.buffer, bytes.byteOffset)
   const w = v.getUint32(16)
   const h = v.getUint32(20)
-  if (![64, 128, 256, 512].includes(h)) return false
-  if (w % h !== 0) return false
-  const frames = w / h
-  if (frames < 2 || frames > 64) return false
-  return true
+  if (![64, 128, 256, 512].includes(w) || h > MAX_ANIMATED_CAPE_HEIGHT) return false
+  const frame = w / 2
+  if (h % frame !== 0) return false
+  const frames = h / frame
+  return frames >= 2 && frames <= 64
 }
 
 /** PNG обычного плаща Plus: 64×32 … 512×256 (2:1), до 256 КБ */

@@ -179,6 +179,45 @@ prof = await (await call('GET', '/Steve.json')).json()
 assert.equal(prof.cape, undefined, 'выбрал свой плащ — его нет')
 await plus('cape', steve, { mode: 'plus' })
 
+// Анимированный плащ Plus: кадры-плащи друг под другом; мод получает хеш вместе с косметикой
+{
+  const png = (w, h) => {
+    const b = new Uint8Array(64)
+    b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    new DataView(b.buffer).setUint32(16, w)
+    new DataView(b.buffer).setUint32(20, h)
+    return b
+  }
+  assert.equal(P.validAnimatedCape(png(64, 128)), true, '4 кадра 64×32')
+  assert.equal(P.validAnimatedCape(png(256, 128 * 64)), true, '64 кадра 256×128')
+  assert.equal(P.validAnimatedCape(png(64, 32)), false, 'один кадр — не анимация')
+  assert.equal(P.validAnimatedCape(png(64, 100)), false, 'кадры не целые')
+  assert.equal(P.validAnimatedCape(png(128, 256)), true)
+  assert.equal(P.validAnimatedCape(png(96, 96)), false, 'ширина не как у плаща')
+  assert.equal(P.validAnimatedCape(png(512, 256 * 64)), false, 'выше 8192 — видеокарта не примет')
+  assert.equal((await admin('plus/animated-cape', { data: btoa(String.fromCharCode(...png(64, 32))) })).status, 400)
+
+  const mod = (nick) =>
+    worker.fetch(new Request(`https://skins.test/api/cosmetics/${nick}`, { headers: { 'user-agent': 'HytpotchiCosmetics/4' } }), env).then((x) => x.json())
+  r = await admin('plus/animated-cape', { data: btoa(String.fromCharCode(...png(64, 128))) })
+  assert.equal(r.status, 200)
+  const anim = (await r.json()).config.animatedCape
+  assert.match(anim, /^[0-9a-f]{64}$/)
+  assert.ok(store.has(`tex:${anim}`), 'текстура сохранена')
+  assert.equal((await plus('me', steve)).body.animatedCape, true)
+  assert.equal((await mod('Steve')).animatedCape, anim, 'подписчику — анимированный плащ')
+  assert.equal((await mod('Alex')).animatedCape, undefined, 'без Plus — нет')
+  assert.equal((await (await call('GET', '/api/cosmetics/Steve')).json()).animatedCape, undefined, 'лаунчеру и сайту не нужен')
+  await plus('cape', steve, { mode: 'own' })
+  assert.equal(await P.animatedCapeFor(env, 'Steve'), null, 'выбрал свой плащ — без анимации')
+  await plus('cape', steve, { mode: 'plus' })
+  assert.equal(await P.animatedCapeFor(env, 'Steve'), anim)
+  // Убрали в админке — у всех обычный плащ Plus
+  assert.equal((await (await admin('plus/animated-cape', { data: null })).json()).config.animatedCape, null)
+  assert.equal(await P.animatedCapeFor(env, 'Steve'), null)
+  assert.ok((await (await call('GET', '/Steve.json')).json()).cape, 'обычный плащ Plus остался')
+}
+
 // Красивый профиль на сайте
 assert.equal((await plus('profile', steve, { bg: 'aurora', caption: 'Строю <замки>' })).status, 200)
 const site = await (await call('GET', '/api/profile/Steve')).json()

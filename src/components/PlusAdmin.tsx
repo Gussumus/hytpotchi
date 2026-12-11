@@ -25,7 +25,7 @@ interface PlusMonth {
 interface PlusAdminData {
   subs: PlusSub[]
   stats: { active: number; renewed: number; lapsed: number; total: number }
-  config: { price: number; discount: number; cape: string | null }
+  config: { price: number; discount: number; cape: string | null; animatedCape?: string | null }
   months: PlusMonth[]
   /** копейки */
   income: { month: number; year: number; count: number }
@@ -88,11 +88,11 @@ export function PlusAdmin({ accountId, canEdit }: { accountId: string; canEdit: 
     }
   }
 
-  function uploadCape(file: File) {
+  function uploadCape(file: File, action: 'plus/cape' | 'plus/animated-cape' = 'plus/cape') {
     const reader = new FileReader()
     reader.onload = () => {
       const data = String(reader.result).split(',')[1] ?? ''
-      void op('plus/cape', { data }, 'Плащ Plus загружен')
+      void op(action, { data }, action === 'plus/cape' ? 'Плащ Plus загружен' : 'Анимированный плащ загружен')
     }
     reader.readAsDataURL(file)
   }
@@ -203,6 +203,37 @@ export function PlusAdmin({ accountId, canEdit }: { accountId: string; canEdit: 
             </label>
             {data.config.cape && (
               <button className="btn ghost sm" disabled={busy} onClick={() => void op('plus/cape', { data: null }, 'Плащ убран')}>
+                Убрать
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {canEdit && (
+        <section className="settings-block">
+          <h3>Анимированный плащ Plus</h3>
+          <p className="muted small">
+            PNG, где кадры — обычные плащи (64×32, 128×64, 256×128 или 512×256) друг под другом сверху вниз: от 2 до 64 кадров, высота до 8192, до 512 КБ.
+            Мод показывает 8 кадров в секунду вместо плаща Plus. Без мода и на сайте виден обычный плащ Plus.
+          </p>
+          <div className="row wrap">
+            <span className={`purchase-status ${data.config.animatedCape ? 'ok' : 'off'}`}>{data.config.animatedCape ? 'Загружен' : 'Нет'}</span>
+            <label className="btn ghost sm">
+              Загрузить PNG
+              <input
+                type="file"
+                accept="image/png"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) uploadCape(f, 'plus/animated-cape')
+                  e.target.value = ''
+                }}
+              />
+            </label>
+            {data.config.animatedCape && (
+              <button className="btn ghost sm" disabled={busy} onClick={() => void op('plus/animated-cape', { data: null }, 'Анимированный плащ убран')}>
                 Убрать
               </button>
             )}

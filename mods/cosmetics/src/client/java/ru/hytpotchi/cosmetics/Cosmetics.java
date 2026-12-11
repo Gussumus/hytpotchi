@@ -54,7 +54,7 @@ public final class Cosmetics {
 	private static final int MAX_TEXTURE = 4 * 1024 * 1024;
 
 	/** Каталог и 3D-модели (запросы покрупнее) */
-	private static final ExecutorService POOL = daemonPool("Hytpotchi Cosmetics");
+	static final ExecutorService POOL = daemonPool("Hytpotchi Cosmetics");
 	/**
 	 * Что надето у игроков — отдельно: иначе при медленной сети эти короткие запросы ждали бы в
 	 * очереди за скачиванием 3D-моделей, и косметики других игроков не было бы видно минутами.
@@ -84,14 +84,17 @@ public final class Cosmetics {
 	private static volatile boolean catalogLoading = false;
 	private static final Map<String, Selection> SELECTIONS = new ConcurrentHashMap<>();
 
-	/** failures — сколько запросов подряд не удалось (0 — последний удался) */
-	private record Selection(List<String> items, long at, boolean loading, int failures) {
+	/**
+	 * failures — сколько запросов подряд не удалось (0 — последний удался);
+	 * cape — хеш анимированного плаща Plus или null
+	 */
+	private record Selection(List<String> items, @Nullable String cape, long at, boolean loading, int failures) {
 		/** Когда спрашивать снова */
 		long refreshAfter() {
 			if (this.failures > 0) {
 				return Math.min(RETRY_MAX_MS, RETRY_FAILED_MS << Math.min(this.failures - 1, 5));
 			}
-			return this.items.isEmpty() ? REFRESH_EMPTY_MS : REFRESH_MS;
+			return this.items.isEmpty() && this.cape == null ? REFRESH_EMPTY_MS : REFRESH_MS;
 		}
 	}
 
@@ -151,7 +154,7 @@ public final class Cosmetics {
 		return fetch(path, maxBytes, readTimeoutMs, Proxy.NO_PROXY);
 	}
 
-	private static byte[] get(String path, int maxBytes) throws Exception {
+	static byte[] get(String path, int maxBytes) throws Exception {
 		return get(path, maxBytes, 30_000);
 	}
 
@@ -301,13 +304,7 @@ public final class Cosmetics {
 		if (cat.isEmpty() && now - catalogAt > CATALOG_RETRY_MS) {
 			loadCatalog();
 		}
-		String key = name.toLowerCase(Locale.ROOT);
-		Selection sel = SELECTIONS.get(key);
-		if (sel == null || (!sel.loading() && now - sel.at() > sel.refreshAfter())) {
-			Selection old = sel;
-			SELECTIONS.put(key, new Selection(old == null ? List.of() : old.items(), now, true, old == null ? 0 : old.failures()));
-			LOOKUPS.execute(() -> fetch(key, name, old));
-		}
+		Selection sel = selection(name, now);
 		if (sel == null || sel.items().isEmpty()) {
 			return List.of();
 		}
@@ -328,16 +325,44 @@ public final class Cosmetics {
 		return out;
 	}
 
+	/**
+	 * Анимированный плащ Plus у игрока: текстура нынешнего кадра или null — тогда рисуется
+	 * обычный плащ из профиля. Зовётся из рендера и ничего не ждёт: что не скачано, качается в фоне
+	 */
+	public static @Nullable Identifier animatedCape(String name) {
+		if (server == null) {
+			return null;
+		}
+		Selection sel = selection(name, System.currentTimeMillis());
+		return sel == null || sel.cape() == null ? null : AnimatedCape.frame(sel.cape());
+	}
+
+	/** Что известно об игроке; пора — спрашиваем сервер снова (в фоне) */
+	private static @Nullable Selection selection(String name, long now) {
+		String key = name.toLowerCase(Locale.ROOT);
+		Selection sel = SELECTIONS.get(key);
+		if (sel == null || (!sel.loading() && now - sel.at() > sel.refreshAfter())) {
+			Selection old = sel;
+			SELECTIONS.put(key, new Selection(old == null ? List.of() : old.items(), old == null ? null : old.cape(), now, true,
+				old == null ? 0 : old.failures()));
+			LOOKUPS.execute(() -> fetch(key, name, old));
+		}
+		return sel;
+	}
+
 	private static void fetch(String key, String name, @Nullable Selection old) {
 		int failures = old == null ? 0 : old.failures();
 		try {
 			byte[] body = get("/api/cosmetics/" + URLEncoder.encode(name, StandardCharsets.UTF_8), 64 * 1024, 15_000);
-			JsonArray arr = JsonParser.parseString(new String(body, StandardCharsets.UTF_8))
-				.getAsJsonObject()
-				.getAsJsonArray("items");
+			JsonObject root = JsonParser.parseString(new String(body, StandardCharsets.UTF_8)).getAsJsonObject();
 			List<String> items = new ArrayList<>();
-			arr.forEach(e -> items.add(e.getAsString()));
-			SELECTIONS.put(key, new Selection(List.copyOf(items), System.currentTimeMillis(), false, 0));
+			root.getAsJsonArray("items").forEach(e -> items.add(e.getAsString()));
+			JsonElement capeJson = root.get("animatedCape");
+			String cape = capeJson != null && capeJson.isJsonPrimitive() ? capeJson.getAsString() : null;
+			if (cape != null && !AnimatedCape.HASH.matcher(cape).matches()) {
+				cape = null;
+			}
+			SELECTIONS.put(key, new Selection(List.copyOf(items), cape, System.currentTimeMillis(), false, 0));
 			if (failures > 0) {
 				LOG.info("Косметика {} снова доступна", name);
 			}
@@ -346,74 +371,8 @@ public final class Cosmetics {
 			if (failures == 0) {
 				LOG.warn("Не удалось узнать, что надето у {}: {} — попробую снова", name, e.toString());
 			}
-			SELECTIONS.put(key, new Selection(old == null ? List.of() : old.items(), System.currentTimeMillis(), false, failures + 1));
+			SELECTIONS.put(key, new Selection(old == null ? List.of() : old.items(), old == null ? null : old.cape(), System.currentTimeMillis(),
+				false, failures + 1));
 		}
 	}
-
-	/** Информация об анимированном плаще Plus: текстура + число кадров */
-	public static final class PlusCapeInfo {
-		public final @Nullable DynamicTexture texture;
-		public final int frames;
-
-		PlusCapeInfo(@Nullable DynamicTexture texture, int frames) {
-			this.texture = texture;
-			this.frames = frames;
-		}
-	}
-
-	/** Анимированный плащ Plus для ника: кэшируем на 5 минут */
-	public static @Nullable PlusCapeInfo animatedCapeFor(String nick) {
-		if (server == null) return null;
-		long now = System.currentTimeMillis();
-		if (plusCapeTex != null && now - plusCapeAt < 5 * 60_000) {
-			return new PlusCapeInfo(plusCapeTex, plusCapeFrames);
-		}
-		try {
-			byte[] body = get("/api/plus/" + URLEncoder.encode(nick, StandardCharsets.UTF_8) + "/animated-cape-info", 256, 15_000);
-			String json = new String(body, StandardCharsets.UTF_8);
-			JsonObject data = JsonParser.parseString(json).getAsJsonObject();
-			int frames = data.has("frames") ? data.get("frames").getAsInt() : 0;
-			String texUrl = data.has("textureUrl") ? data.get("textureUrl").getAsString() : null;
-			DynamicTexture tex = null;
-			if (texUrl != null && frames >= 2) {
-				byte[] png = getTexture(texUrl);
-				if (png != null) tex = new DynamicTexture(png);
-			}
-			if (frames >= 2) {
-				plusCapeTex = tex;
-				plusCapeFrames = frames;
-				plusCapeAt = now;
-			}
-			return new PlusCapeInfo(tex, frames);
-		} catch (Exception e) {
-			LOG.warn("PlusCape: не удалось загрузить для {}: {}", nick, e.toString());
-			if (plusCapeTex != null) return new PlusCapeInfo(plusCapeTex, plusCapeFrames);
-			return null;
-		}
-	}
-
-	/** Скачать текстуру по URL */
-	private static byte[] getTexture(String url) throws Exception {
-		HttpURLConnection c = (HttpURLConnection) URI.create(url).toURL().openConnection(PROXY);
-		try {
-			c.setConnectTimeout(10_000);
-			c.setReadTimeout(15_000);
-			c.setUseCaches(false);
-			c.setRequestProperty("User-Agent", "HytpotchiCosmetics/4");
-			c.setRequestProperty("Accept-Encoding", "gzip");
-			c.setRequestProperty("Connection", "close");
-			int code = c.getResponseCode();
-			if (code != 200) return null;
-			try (InputStream raw = c.getInputStream();
-				 InputStream in = "gzip".equalsIgnoreCase(c.getContentEncoding()) ? new GZIPInputStream(raw) : raw) {
-				return in.readAllBytes();
-			}
-		} finally {
-			c.disconnect();
-		}
-	}
-
-	private static volatile @Nullable DynamicTexture plusCapeTex;
-	private static volatile int plusCapeFrames;
-	private static volatile long plusCapeAt;
 }

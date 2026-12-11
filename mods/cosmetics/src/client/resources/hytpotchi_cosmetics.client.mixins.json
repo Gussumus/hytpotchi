@@ -1,0 +1,9 @@
+{
+	"required": true,
+	"package": "ru.hytpotchi.cosmetics.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["AvatarRendererMixin"],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

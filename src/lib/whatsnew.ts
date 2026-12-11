@@ -8,10 +8,17 @@ declare const __APP_VERSION__: string
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0'
 
 export const WHATS_NEW: Record<string, { title?: string; items: string[] }> = {
+  '2.11.4': {
+    title: 'Plus: анимированный плащ в игре',
+    items: [
+      '✨ Плащ Plus теперь правда анимированный: в игре он переливается, развевается как обычный и виден на элитрах. Нужен мод Hytpotchi Cosmetics, лаунчер ставит его сам.',
+      '👀 Анимацию видят все игроки с модом. Остальные и сайт показывают обычный плащ Plus.',
+    ],
+  },
   '2.11.3': {
     title: 'Plus: Анимированный плащ',
     items: [
-      '👕 Плащ для подписки Plus стал анимированнным.',
+      '👕 Плащ для подписки Plus стал анимированным.',
     ],
   },
   '2.11.2': {

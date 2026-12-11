@@ -58,7 +58,7 @@ import { beatAllowed, cronCheck, onBeat, telegramDiag } from './monitor.ts'
 import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
 import {
-  capeFor, claimTrial, exclusiveItems, giveTrial, plusConfig, plusOf, PlusError, plusReminders, plusView, publicPlus, setCapeMode, setProfile, votePlus,
+  animatedCapeFor, capeFor, claimTrial, exclusiveItems, giveTrial, plusConfig, plusOf, PlusError, plusReminders, plusView, publicPlus, setCapeMode, setProfile, votePlus,
 } from './plus.ts'
 import { autoCron } from './smm-auto.ts'
 import {
@@ -121,7 +121,7 @@ export interface Env {
 const BACKUP_CRON = '30 0 * * *'
 
 /** Что надето у игрока — ответы моду, полминуты в памяти этого экземпляра воркера (modcache.ts) */
-const modCosmetics = new MemoCache<{ items: string[]; owned: string[] }>()
+const modCosmetics = new MemoCache<{ items: string[]; owned: string[]; animatedCape?: string }>()
 
 interface Profile {
   username: string
@@ -746,11 +746,16 @@ async function route(request: Request, env: Env): Promise<Response> {
         // Ник лицензии, привязанной к аккаунту Hytpotchi с другим ником, — показываем косметику этого аккаунта
         const real = await cosmeticsNick(env, name)
         // Заблокированный: косметику не показываем (купленное остаётся — вернётся после разблокировки)
-        let body: { items: string[]; owned: string[] } = { items: [], owned: [] }
+        let body: { items: string[]; owned: string[]; animatedCape?: string } = { items: [], owned: [] }
         if (!(await nickBanned(env, real))) {
           const raw = await env.SKINS.get(`cos:${real.toLowerCase()}`)
           const own = await owned(env, real)
           body = { items: cleanSelection(raw ? JSON.parse(raw) : [], own, real), owned: own }
+          // Анимированный плащ Plus — только моду (отдельного запроса нет: мод и так спрашивает здесь раз в минуту)
+          if (memo) {
+            const cape = await animatedCapeFor(env, real)
+            if (cape) body.animatedCape = cape
+          }
         }
         if (memo) modCosmetics.set(memo, body)
         return json(body, 200, 'public, max-age=30')

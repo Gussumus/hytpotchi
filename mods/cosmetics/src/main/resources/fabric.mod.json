@@ -10,6 +10,9 @@
 	"entrypoints": {
 		"client": ["ru.hytpotchi.cosmetics.CosmeticsClient"]
 	},
+	"mixins": [
+		{ "config": "hytpotchi_cosmetics.client.mixins.json", "environment": "client" }
+	],
 	"depends": {
 		"fabricloader": ">=0.20.0",
 		"minecraft": "~26.3",

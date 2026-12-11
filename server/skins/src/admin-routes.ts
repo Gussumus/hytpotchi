@@ -1199,7 +1199,7 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
       case 'plus/animated-cape': {
         if (body.data === null) return json(await plusAdminConfig(env, { animatedCapeHash: null }))
         const bytes = Uint8Array.from(atob(String(body.data ?? '')), (c) => c.charCodeAt(0))
-        if (!validAnimatedCape(bytes)) return json({ error: 'Нужен PNG анимированного плаща: высота 64/128/256, ширина = высота × число кадров, до 512 КБ' }, 400)
+        if (!validAnimatedCape(bytes)) return json({ error: 'Нужен PNG анимированного плаща: кадры-плащи (64×32, 128×64, 256×128 или 512×256) друг под другом, от 2 до 64 кадров, высота до 8192, до 512 КБ' }, 400)
         const digest = await crypto.subtle.digest('SHA-256', bytes)
         const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
         await env.SKINS.put(`tex:${hash}`, bytes)

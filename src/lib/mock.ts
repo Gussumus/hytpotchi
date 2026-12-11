@@ -1361,7 +1361,7 @@ let demoPosts: DemoPost[] = [
 let demoRate: { vote: string | null; text: string } = { vote: null, text: '' }
 
 // Hytpotchi Plus в демо: подписки нет, но друг Alex подарил пробник
-const demoPlusAdmin = { price: 499, discount: 20, cape: 'demo' as string | null }
+const demoPlusAdmin = { price: 499, discount: 20, cape: 'demo' as string | null, animatedCape: null as string | null }
 const demoPlusConfig = { monthItem: 'halo', options: ['crown', 'santa_hat'] }
 const demoPlus = {
   until: 0,
@@ -1565,6 +1565,7 @@ function demoAdmin(action: string, body: Record<string, unknown>): unknown {
       if (body.discount !== undefined) demoPlusAdmin.discount = Number(body.discount)
     }
     if (action === 'plus/cape') demoPlusAdmin.cape = body.data ? 'demo' : null
+    if (action === 'plus/animated-cape') demoPlusAdmin.animatedCape = body.data ? 'demo' : null
     if (action === 'plus/grant') return { nick: body.nick, until: Date.now() + Number(body.days) * 86_400_000 }
     const d = new Date()
     const m = (k: number) => {
@@ -1579,7 +1580,7 @@ function demoAdmin(action: string, body: Record<string, unknown>): unknown {
         { nick: 'Steve', until: Date.now() - 9 * day, paidUntil: Date.now() - 9 * day, active: false, trialOnly: false, months: 1, periods: 1 },
       ],
       stats: { active: 2, renewed: 1, lapsed: 1, total: 3 },
-      config: { price: demoPlusAdmin.price, discount: demoPlusAdmin.discount, cape: demoPlusAdmin.cape },
+      config: { price: demoPlusAdmin.price, discount: demoPlusAdmin.discount, cape: demoPlusAdmin.cape, animatedCape: demoPlusAdmin.animatedCape },
       months: [
         { month: m(0), item: 'halo', winner: null, vote: null },
         { month: m(1), item: null, winner: 'crown', vote: { options: ['crown', 'santa_hat'], counts: { crown: 4, santa_hat: 2 } } },
