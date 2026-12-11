@@ -8,6 +8,12 @@ declare const __APP_VERSION__: string
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0'
 
 export const WHATS_NEW: Record<string, { title?: string; items: string[] }> = {
+  '2.11.3': {
+    title: 'Plus: Анимированный плащ',
+    items: [
+      '👕 Плащ для подписки Plus стал анимированнным.',
+    ],
+  },
   '2.11.2': {
     title: 'Plus: полные образы и скидка на наборы',
     items: [
