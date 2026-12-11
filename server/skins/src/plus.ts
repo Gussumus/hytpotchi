@@ -63,8 +63,10 @@ export interface PlusConfig {
   monthItems: Record<string, string>
   /** Голосование за предмет месяца: YYYY-MM (за какой месяц) → варианты и голоса */
   vote: Record<string, { options: string[]; votes: Record<string, string> }>
-  /** Плащ Plus: хеш текстуры (tex:<хеш>) */
+  /** Статический плащ Plus: хеш текстуры (tex:<хеш>) */
   cape?: string
+  /** Анимированный плащ Plus: хеш широкой PNG (кадры в ряд, 2:1) */
+  animatedCape?: string
 }
 
 export class PlusError extends Error {
@@ -376,6 +378,7 @@ export async function plusView(env: ShopEnv, nick: string, now = Date.now()) {
     months: rec.months,
     capeMode: rec.capeMode ?? 'plus',
     cape: !!c.cape,
+    animatedCape: !!c.animatedCape,
     everHad: rec.history.length > 0,
     trial: {
       canGive: paid && rec.trialGiven !== cur,
@@ -556,7 +559,7 @@ export async function plusAdminList(env: ShopEnv, now = Date.now()) {
   return {
     subs,
     stats: { active, renewed, lapsed, total: subs.length },
-    config: { price: c.price, discount: c.discount, cape: c.cape ?? null },
+    config: { price: c.price, discount: c.discount, cape: c.cape ?? null, animatedCape: c.animatedCape ?? null },
     months: months.map((m) => ({
       month: m,
       item: c.monthItems[m] ?? null,
@@ -603,11 +606,27 @@ export async function plusAdminConfig(env: ShopEnv, body: Record<string, unknown
     }
   }
   if (typeof body.capeHash === 'string' || body.capeHash === null) c.cape = body.capeHash ?? undefined
+  if (typeof body.animatedCapeHash === 'string' || body.animatedCapeHash === null) c.animatedCape = body.animatedCapeHash ?? undefined
   await saveConfig(env, c)
   return plusAdminList(env, now)
 }
 
-/** PNG плаща Plus: 64×32 … 512×256 (2:1), до 256 КБ */
+/** PNG анимированного плаща Plus: кадры в ряд, пропорция 2:1 (ширина = высота × кадры). Высота — как у обычного: 64/128/256/512 */
+export function validAnimatedCape(bytes: Uint8Array): boolean {
+  if (bytes.length < 33 || bytes.length > 512 * 1024) return false
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  if (!sig.every((b, i) => bytes[i] === b)) return false
+  const v = new DataView(bytes.buffer, bytes.byteOffset)
+  const w = v.getUint32(16)
+  const h = v.getUint32(20)
+  if (![64, 128, 256, 512].includes(h)) return false
+  if (w % h !== 0) return false
+  const frames = w / h
+  if (frames < 2 || frames > 64) return false
+  return true
+}
+
+/** PNG обычного плаща Plus: 64×32 … 512×256 (2:1), до 256 КБ */
 export function validCapePng(bytes: Uint8Array): boolean {
   if (bytes.length < 33 || bytes.length > 256 * 1024) return false
   const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]

@@ -349,4 +349,71 @@ public final class Cosmetics {
 			SELECTIONS.put(key, new Selection(old == null ? List.of() : old.items(), System.currentTimeMillis(), false, failures + 1));
 		}
 	}
+
+	/** Информация об анимированном плаще Plus: текстура + число кадров */
+	public static final class PlusCapeInfo {
+		public final @Nullable DynamicTexture texture;
+		public final int frames;
+
+		PlusCapeInfo(@Nullable DynamicTexture texture, int frames) {
+			this.texture = texture;
+			this.frames = frames;
+		}
+	}
+
+	/** Анимированный плащ Plus для ника: кэшируем на 5 минут */
+	public static @Nullable PlusCapeInfo animatedCapeFor(String nick) {
+		if (server == null) return null;
+		long now = System.currentTimeMillis();
+		if (plusCapeTex != null && now - plusCapeAt < 5 * 60_000) {
+			return new PlusCapeInfo(plusCapeTex, plusCapeFrames);
+		}
+		try {
+			byte[] body = get("/api/plus/" + URLEncoder.encode(nick, StandardCharsets.UTF_8) + "/animated-cape-info", 256, 15_000);
+			String json = new String(body, StandardCharsets.UTF_8);
+			JsonObject data = JsonParser.parseString(json).getAsJsonObject();
+			int frames = data.has("frames") ? data.get("frames").getAsInt() : 0;
+			String texUrl = data.has("textureUrl") ? data.get("textureUrl").getAsString() : null;
+			DynamicTexture tex = null;
+			if (texUrl != null && frames >= 2) {
+				byte[] png = getTexture(texUrl);
+				if (png != null) tex = new DynamicTexture(png);
+			}
+			if (frames >= 2) {
+				plusCapeTex = tex;
+				plusCapeFrames = frames;
+				plusCapeAt = now;
+			}
+			return new PlusCapeInfo(tex, frames);
+		} catch (Exception e) {
+			LOG.warn("PlusCape: не удалось загрузить для {}: {}", nick, e.toString());
+			if (plusCapeTex != null) return new PlusCapeInfo(plusCapeTex, plusCapeFrames);
+			return null;
+		}
+	}
+
+	/** Скачать текстуру по URL */
+	private static byte[] getTexture(String url) throws Exception {
+		HttpURLConnection c = (HttpURLConnection) URI.create(url).toURL().openConnection(PROXY);
+		try {
+			c.setConnectTimeout(10_000);
+			c.setReadTimeout(15_000);
+			c.setUseCaches(false);
+			c.setRequestProperty("User-Agent", "HytpotchiCosmetics/4");
+			c.setRequestProperty("Accept-Encoding", "gzip");
+			c.setRequestProperty("Connection", "close");
+			int code = c.getResponseCode();
+			if (code != 200) return null;
+			try (InputStream raw = c.getInputStream();
+				 InputStream in = "gzip".equalsIgnoreCase(c.getContentEncoding()) ? new GZIPInputStream(raw) : raw) {
+				return in.readAllBytes();
+			}
+		} finally {
+			c.disconnect();
+		}
+	}
+
+	private static volatile @Nullable DynamicTexture plusCapeTex;
+	private static volatile int plusCapeFrames;
+	private static volatile long plusCapeAt;
 }

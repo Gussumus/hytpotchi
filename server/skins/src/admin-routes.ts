@@ -94,7 +94,7 @@ import { BG_PART, BG_TYPES, MAX_BG, type Designer, type Theme } from './themes.t
 import { cleanFilter, filterRows, toCsv, totals, type LedgerRow } from './money.ts'
 import { cancelRefund, finishRefund, owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, startRefund, type ShopEnv } from './shop.ts'
 import { publishPost } from './smm-publish.ts'
-import { plusAdminCard, plusAdminConfig, plusAdminGrant, plusAdminList, PlusError, plusOf, validCapePng } from './plus.ts'
+import { plusAdminCard, plusAdminConfig, plusAdminGrant, plusAdminList, PlusError, plusOf, validAnimatedCape, validCapePng } from './plus.ts'
 import { autoShare } from './smm-auto.ts'
 import { BadgeError, badgesOf, setManual } from './badges.ts'
 import type { Channel, ChannelConfig, Post } from './smm.ts'
@@ -1195,6 +1195,15 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
         await env.SKINS.put(`tex:${hash}`, bytes)
         return json(await plusAdminConfig(env, { capeHash: hash }))
+      }
+      case 'plus/animated-cape': {
+        if (body.data === null) return json(await plusAdminConfig(env, { animatedCapeHash: null }))
+        const bytes = Uint8Array.from(atob(String(body.data ?? '')), (c) => c.charCodeAt(0))
+        if (!validAnimatedCape(bytes)) return json({ error: 'Нужен PNG анимированного плаща: высота 64/128/256, ширина = высота × число кадров, до 512 КБ' }, 400)
+        const digest = await crypto.subtle.digest('SHA-256', bytes)
+        const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+        await env.SKINS.put(`tex:${hash}`, bytes)
+        return json(await plusAdminConfig(env, { animatedCapeHash: hash }))
       }
       case 'money':
       case 'money/csv': {
