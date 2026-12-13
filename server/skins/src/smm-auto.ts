@@ -6,7 +6,7 @@
 import { hubAdmin, type AdminEnv } from './admin-routes.ts'
 import { activeSales, EMPTY_SALES, type SalesConfig } from './sales.ts'
 import { publishPost } from './smm-publish.ts'
-import type { AutoConfig, AutoKind, Channel, ChannelConfig, Post } from './smm.ts'
+import { UPDATE_IMAGE, type AutoConfig, type AutoKind, type Channel, type ChannelConfig, type Post } from './smm.ts'
 
 type Fetch = typeof fetch
 export type AutoEnv = AdminEnv & { TELEGRAM_TOKEN?: string }
@@ -22,8 +22,8 @@ export function ruDate(ms: number): string {
 }
 
 /** Завести автопост и отправить. null — не нужно (выключено, нет каналов, уже было) */
-export async function autoShare(env: AutoEnv, kind: AutoKind, key: string | null, text: string, link = '', f: Fetch = fetch) {
-  const { job } = await hubAdmin<{ job: { post: Post; pending: Channel[]; config: ChannelConfig } | null }>(env, 'smm/auto/post', { kind, key, text, link })
+export async function autoShare(env: AutoEnv, kind: AutoKind, key: string | null, text: string, link = '', f: Fetch = fetch, image = '') {
+  const { job } = await hubAdmin<{ job: { post: Post; pending: Channel[]; config: ChannelConfig } | null }>(env, 'smm/auto/post', { kind, key, text, link, image })
   if (!job) return null
   const results = await publishPost(job.post, job.pending, job.config, env.TELEGRAM_TOKEN, f)
   return (await hubAdmin<{ post: Post }>(env, 'smm/published', { id: job.post.id, results, by: 'авто' })).post
@@ -86,7 +86,7 @@ export async function autoCron(env: AutoEnv, f: Fetch = fetch, now = Date.now())
       const text = notes
         ? `🆕 Вышла Hytpotchi ${version}!\n\n${notes}\n\nУстановленный лаунчер обновится сам при запуске.`
         : `🆕 Вышла Hytpotchi ${version}! Установленный лаунчер обновится сам при запуске, а что нового — покажет сразу после обновления.`
-      await autoShare(env, 'release', `release:${version}`, text, auto.link || `${RELEASES}/tag/v${version}`, f)
+      await autoShare(env, 'release', `release:${version}`, text, auto.link || `${RELEASES}/tag/v${version}`, f, UPDATE_IMAGE)
     }
   }
 }

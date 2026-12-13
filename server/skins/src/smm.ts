@@ -27,6 +27,8 @@ export const CHANNELS = ['telegram', 'discord', 'vk'] as const
 /** Автор автопостов: не ник (у ников нет «@»), уведомлений никому не уходит */
 export const AUTO_AUTHOR = '@auto'
 export const AUTO_KINDS = ['announce', 'release', 'sale'] as const
+/** Картинка для автопоста об обновлении (лежит в репозитории, assets/update-card.png). Только она и никакая другая */
+export const UPDATE_IMAGE = 'https://raw.githubusercontent.com/Gussumus/hytpotchi/main/assets/update-card.png'
 export type AutoKind = (typeof AUTO_KINDS)[number]
 export interface AutoConfig {
   announce: boolean
@@ -63,6 +65,8 @@ export interface Post {
   author: string
   text: string
   link: string
+  /** Картинка к посту (только Telegram и Discord) */
+  image?: string
   channels: Channel[]
   status: PostStatus
   /** Почему вернули на доработку */
@@ -333,7 +337,7 @@ export class Smm {
    * Автопост: пост от AUTO_AUTHOR сразу в публикацию, во все настроенные каналы.
    * key — событие один раз (повтор → null); null также если этот вид выключен или каналов нет.
    */
-  async autoPost(kind: AutoKind, key: string | null, text: string, link: string): Promise<{ post: Post; pending: Channel[]; config: ChannelConfig } | null> {
+  async autoPost(kind: AutoKind, key: string | null, text: string, link: string, image = ''): Promise<{ post: Post; pending: Channel[]; config: ChannelConfig } | null> {
     const auto = await this.auto()
     if (!AUTO_KINDS.includes(kind) || !auto[kind]) return null
     const config = await this.channels()
@@ -345,6 +349,10 @@ export class Smm {
       await this.d.storage.put(k, this.d.now())
     }
     const p = await this.save({ text: text.slice(0, MAX_TEXT), link, channels }, { nick: AUTO_AUTHOR, staff: true })
+    if (image === UPDATE_IMAGE) {
+      p.image = image
+      await this.savePost(p)
+    }
     await this.submit(p.id, { nick: AUTO_AUTHOR, staff: true })
     return { ...(await this.lock(p.id)), config }
   }

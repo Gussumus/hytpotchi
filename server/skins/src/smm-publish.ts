@@ -23,10 +23,11 @@ export function postText(post: Pick<Post, 'text' | 'link'>, max: number): string
 
 async function telegramPost(f: Fetch, token: string | undefined, chat: string, post: Post): Promise<Omit<ChannelResult, 'at'>> {
   if (!token) return { ok: false, error: 'Бот Telegram не подключён (секрет TELEGRAM_TOKEN)' }
-  const r = await f(`https://api.telegram.org/bot${token}/sendMessage`, {
+  // С картинкой — sendPhoto: текст уходит подписью (до 1024 символов), иначе обычное сообщение
+  const r = await f(`https://api.telegram.org/bot${token}/${post.image ? 'sendPhoto' : 'sendMessage'}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ chat_id: chat, text: postText(post, 4096) }),
+    body: JSON.stringify(post.image ? { chat_id: chat, photo: post.image, caption: postText(post, 1024) } : { chat_id: chat, text: postText(post, 4096) }),
   })
   const j = (await r.json().catch(() => ({}))) as { ok?: boolean; description?: string; result?: { message_id?: number } }
   if (!j.ok) return { ok: false, error: short(`Telegram: ${j.description ?? r.status}`) }
@@ -38,7 +39,9 @@ async function discordPost(f: Fetch, webhook: string, post: Post): Promise<Omit<
   const r = await f(`${webhook}?wait=true`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ content: postText(post, 2000), allowed_mentions: { parse: [] } }),
+    body: JSON.stringify(post.image
+      ? { content: postText(post, 2000), embeds: [{ image: { url: post.image } }], allowed_mentions: { parse: [] } }
+      : { content: postText(post, 2000), allowed_mentions: { parse: [] } }),
   })
   if (!r.ok) {
     const j = (await r.json().catch(() => ({}))) as { message?: string }

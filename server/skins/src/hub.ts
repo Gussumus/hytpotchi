@@ -1048,7 +1048,7 @@ export class Hub {
       case 'smm/auto/set':
         return { auto: await this.smm.setAuto(body.auto) }
       case 'smm/auto/post':
-        return { job: await this.smm.autoPost(body.kind as never, typeof body.key === 'string' ? body.key : null, String(body.text ?? ''), String(body.link ?? '')) }
+        return { job: await this.smm.autoPost(body.kind as never, typeof body.key === 'string' ? body.key : null, String(body.text ?? ''), String(body.link ?? ''), typeof body.image === 'string' ? body.image : '') }
       case 'smm/release':
         return { fresh: await this.smm.newRelease(String(body.version ?? '')) }
       case 'smm/channels/set':
