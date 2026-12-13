@@ -24,7 +24,7 @@ import {
 import { festive, themeOf, type HolidayInfo } from './lib/holiday'
 import { referralHello, referralPlayed } from './lib/referral'
 
-export type Screen = 'home' | 'instance' | 'content' | 'friends' | 'skins' | 'cosmetics' | 'accounts' | 'settings' | 'plus' | 'admin'
+export type Screen = 'home' | 'instance' | 'content' | 'studio' | 'friends' | 'skins' | 'cosmetics' | 'accounts' | 'settings' | 'plus' | 'admin'
 
 export type Modal =
   | { type: 'create' }
@@ -237,8 +237,6 @@ function notifySound() {
     // Нет звука — уведомление всё равно покажется
   }
 }
-/** Текущая установка сборки друга (см. joinWorld) */
-let packJob: string | null = null
 const LOG_LIMIT = 3000
 
 /** Ответ сервера «вкладка не положена» (403 «Нет доступа», вход устарел); остальные ошибки — сбой связи */
@@ -445,7 +443,6 @@ export const useStore = create<State>((set, get) => ({
     if (friendId && pack) {
       // Та же сборка, что у друга: версия, загрузчик и моды
       const job = `friend-${Date.now()}`
-      packJob = job
       set({ pack: { label: `Готовим сборку ${friendName}`, done: 0, total: 1, job } })
       try {
         target = await api.friendsSyncPack(friendId, get().system?.recommendedMemoryMb ?? 4096, job)
@@ -454,7 +451,6 @@ export const useStore = create<State>((set, get) => ({
         toast('error', `Сборку друга поставить не удалось: ${(e as Error).message}`)
         return
       } finally {
-        packJob = null
         set({ pack: null })
       }
     } else if (mc) {
@@ -551,7 +547,7 @@ export const useStore = create<State>((set, get) => ({
     })
     // Событие задачи, которая уже закончилась (пришло после ответа команды), окно не открывает
     events.pack((p) => {
-      if (p.job && p.job !== packJob) return
+      if (p.job && p.job !== get().pack?.job) return
       set({ pack: p })
     })
     events.friends((f) => set({ friends: f }))

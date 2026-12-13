@@ -252,6 +252,12 @@ pub fn run() {
             commands::server::server_restore,
             commands::server::server_properties_get,
             commands::server::server_properties_set,
+            // Modpack Studio
+            commands::studio::studio_list,
+            commands::studio::studio_save,
+            commands::studio::studio_remove,
+            commands::studio_mods::studio_plan,
+            commands::studio_mods::studio_install,
             // Телеметрия
             commands::telemetry::telemetry_config,
             commands::telemetry::telemetry_set_enabled,

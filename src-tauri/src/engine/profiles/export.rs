@@ -12,9 +12,10 @@ use serde::Deserialize;
 use sha1::Digest as _;
 
 use crate::engine::core::http::HttpClient;
-use crate::engine::core::paths::instance_game_dir;
+use crate::engine::core::paths::{instance_game_dir, instance_path};
 use crate::engine::game::{install, loaders};
 use crate::engine::profiles::store::Instance;
+use crate::engine::profiles::studio;
 
 const API: &str = "https://api.modrinth.com/v2";
 
@@ -136,12 +137,20 @@ pub async fn export_mrpack(
         deps.insert(key.into(), loader_version(http, inst, loader).await?.into());
     }
 
+    // Проект Modpack Studio: версия и описание — из него
+    let project = studio::read(&instance_path(&inst.id)?).ok().flatten();
+    let version_id = project.as_ref().map_or("1.0.0", |p| p.version.as_str());
+    let summary = project
+        .as_ref()
+        .and_then(|p| p.description.lines().next())
+        .map_or("Собрано в Hytpotchi".to_string(), |line| line.chars().take(256).collect());
+
     let index = serde_json::json!({
         "formatVersion": 1,
         "game": "minecraft",
-        "versionId": "1.0.0",
+        "versionId": version_id,
         "name": inst.name,
-        "summary": "Собрано в Hytpotchi",
+        "summary": summary,
         "files": index_files,
         "dependencies": deps,
     });

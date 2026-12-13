@@ -1,6 +1,11 @@
 import { useStore } from '../store'
 import { IconPackage } from './Icons'
 
+function heading(label: string, job?: string) {
+  if (job?.startsWith('studio-')) return 'Ставим моды проекта'
+  return label.startsWith('Готовим сборку') || label.includes('друга') ? 'Ставим сборку друга' : 'Устанавливаем модпак'
+}
+
 /** Модальный прогресс установки модпака */
 export function PackProgress() {
   const pack = useStore((s) => s.pack)
@@ -12,7 +17,7 @@ export function PackProgress() {
         <div className="pack-icon">
           <IconPackage size={28} />
         </div>
-        <h2>{pack.label.startsWith('Готовим сборку') || pack.label.includes('друга') ? 'Ставим сборку друга' : 'Устанавливаем модпак'}</h2>
+        <h2>{heading(pack.label, pack.job)}</h2>
         <p className="muted">{pack.label}</p>
         <div className="bar">
           <div style={{ width: `${pct}%` }} />

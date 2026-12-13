@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { rememberTab, savedTab, useStore } from '../store'
 import { api } from '../lib/ipc'
-import { ACCENTS, formatCount, formatSize, loaderName, timeAgo } from '../lib/format'
+import { ACCENTS, formatSize, loaderName } from '../lib/format'
+import { useCatalogSearch } from '../lib/useCatalogSearch'
 import type { Instance, LocalContent, ProjectType, SearchHit } from '../lib/types'
-import { IconCheck, IconCompass, IconDownload, IconHeart, IconPackage, IconSearch } from '../components/Icons'
+import { IconCheck, IconCompass, IconDownload, IconPackage, IconSearch } from '../components/Icons'
 import { EmptyState, PageHead } from '../components/PageHead'
 import { ConfirmDelete } from '../components/ConfirmDelete'
+import { ProjectIcon, ProjectRow } from '../components/ProjectRow'
 import { VersionPicker } from '../components/VersionPicker'
 import { PackVersionPicker } from '../components/PackVersionPicker'
 
@@ -22,21 +24,6 @@ const SORTS = [
   ['follows', 'По популярности'],
   ['updated', 'Недавно обновлённые'],
 ] as const
-
-function ProjectIcon({ url, title }: { url: string | null; title: string }) {
-  const [failed, setFailed] = useState(false)
-  if (url && !failed) return <img className="project-icon" src={url} alt="" onError={() => setFailed(true)} loading="lazy" />
-  return <div className="project-icon placeholder">{title.slice(0, 1)}</div>
-}
-
-function useDebounced<T>(value: T, ms: number) {
-  const [v, setV] = useState(value)
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms)
-    return () => clearTimeout(t)
-  }, [value, ms])
-  return v
-}
 
 function Browse({
   inst,
@@ -56,41 +43,20 @@ function Browse({
   const system = useStore((s) => s.system)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<string>(type === 'modpack' ? 'downloads' : 'relevance')
-  const [hits, setHits] = useState<SearchHit[]>([])
-  const [total, setTotal] = useState(0)
-  const [loading, setLoading] = useState(false)
   const [installing, setInstalling] = useState<Record<string, boolean>>({})
   /** Модпак, для которого открыт выбор версии */
   const [choosing, setChoosing] = useState<SearchHit | null>(null)
   /** Фильтр модпаков по версии игры ('' — любая) */
   const [packGame, setPackGame] = useState('')
   const [games, setGames] = useState<string[]>([])
-  const q = useDebounced(query, 300)
   const isPack = type === 'modpack'
-
-  const search = useCallback(
-    async (offset: number) => {
-      setLoading(true)
-      try {
-        const res = await api.search({
-          query: q,
-          projectType: type,
-          gameVersion: isPack ? packGame || undefined : inst?.gameVersion,
-          loader: type === 'mod' ? (inst?.loader ?? undefined) : undefined,
-          sort,
-          offset,
-          limit: 20,
-        })
-        setHits((prev) => (offset === 0 ? res.hits : [...prev, ...res.hits]))
-        setTotal(res.total_hits)
-      } catch (e) {
-        toast('error', (e as Error).message)
-      } finally {
-        setLoading(false)
-      }
-    },
-    [q, type, sort, isPack, packGame, inst?.gameVersion, inst?.loader, toast],
-  )
+  const { hits, total, loading, more } = useCatalogSearch({
+    query,
+    type,
+    sort,
+    gameVersion: isPack ? packGame || undefined : inst?.gameVersion,
+    loader: type === 'mod' ? (inst?.loader ?? undefined) : undefined,
+  })
 
   // Версии игры для фильтра модпаков: только релизы, от 1.12
   useEffect(() => {
@@ -102,10 +68,6 @@ function Browse({
       )
       .catch(() => setGames([]))
   }, [isPack])
-
-  useEffect(() => {
-    search(0)
-  }, [search])
 
   async function install(hit: SearchHit, versionId?: string) {
     if (isPack && !versionId) return setChoosing(hit)
@@ -191,52 +153,41 @@ function Browse({
           const installed = !isPack && (installedIds.has(hit.project_id) || installedIds.has(hit.slug))
           const busy = installing[hit.project_id]
           return (
-            <div key={hit.project_id} className="project">
-              <ProjectIcon url={hit.icon_url} title={hit.title} />
-              <div className="project-text">
-                <div className="project-title">
-                  <strong>{hit.title}</strong>
-                  <span className="muted">от {hit.author}</span>
-                </div>
-                <p>{hit.description}</p>
-                <div className="project-meta">
-                  <span>
-                    <IconDownload size={13} /> {formatCount(hit.downloads)}
-                  </span>
-                  <span>
-                    <IconHeart size={13} /> {formatCount(hit.follows)}
-                  </span>
-                  <span>обновлён {timeAgo(hit.date_modified)}</span>
-                  {isPack &&
-                    hit.categories
-                      .filter((c) => ['fabric', 'forge', 'neoforge', 'quilt'].includes(c))
-                      .map((c) => (
-                        <span key={c} className="mini-tag">
-                          {loaderName(c)}
-                        </span>
-                      ))}
-                </div>
-              </div>
-              <button
-                className={`btn ${installed ? 'ghost' : 'primary'} install-btn`}
-                disabled={installed || busy || needsLoader || Object.values(installing).some(Boolean)}
-                onClick={() => install(hit)}
-              >
-                {installed ? (
-                  <>
-                    <IconCheck size={15} /> Установлен
-                  </>
-                ) : busy ? (
-                  <>
-                    <span className="spinner xs dark" /> Ставим…
-                  </>
-                ) : (
-                  <>
-                    {isPack ? <IconPackage size={15} /> : <IconDownload size={15} />} {isPack ? 'Создать сборку' : 'Установить'}
-                  </>
-                )}
-              </button>
-            </div>
+            <ProjectRow
+              key={hit.project_id}
+              hit={hit}
+              tags={
+                isPack &&
+                hit.categories
+                  .filter((c) => ['fabric', 'forge', 'neoforge', 'quilt'].includes(c))
+                  .map((c) => (
+                    <span key={c} className="mini-tag">
+                      {loaderName(c)}
+                    </span>
+                  ))
+              }
+              action={
+                <button
+                  className={`btn ${installed ? 'ghost' : 'primary'} install-btn`}
+                  disabled={installed || busy || needsLoader || Object.values(installing).some(Boolean)}
+                  onClick={() => install(hit)}
+                >
+                  {installed ? (
+                    <>
+                      <IconCheck size={15} /> Установлен
+                    </>
+                  ) : busy ? (
+                    <>
+                      <span className="spinner xs dark" /> Ставим…
+                    </>
+                  ) : (
+                    <>
+                      {isPack ? <IconPackage size={15} /> : <IconDownload size={15} />} {isPack ? 'Создать сборку' : 'Установить'}
+                    </>
+                  )}
+                </button>
+              }
+            />
           )
         })}
         {loading && hits.length === 0 && (
@@ -250,7 +201,7 @@ function Browse({
           </EmptyState>
         )}
         {hits.length > 0 && hits.length < total && (
-          <button className="btn ghost wide" disabled={loading} onClick={() => search(hits.length)}>
+          <button className="btn ghost wide" disabled={loading} onClick={more}>
             {loading ? 'Загружаем…' : 'Показать ещё'}
           </button>
         )}

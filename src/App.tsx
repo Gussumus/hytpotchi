@@ -15,6 +15,7 @@ import { Accounts } from './screens/Accounts'
 import { Settings } from './screens/Settings'
 import { Skins } from './screens/Skins'
 import { Cosmetics } from './screens/Cosmetics'
+import { Studio } from './screens/Studio'
 import { Friends } from './screens/Friends'
 import { Admin } from './screens/Admin'
 import { Plus } from './screens/Plus'
@@ -46,6 +47,7 @@ export default function App() {
           {screen === 'home' && <Home />}
           {screen === 'instance' && <InstanceScreen />}
           {screen === 'content' && <Content />}
+          {screen === 'studio' && <Studio />}
           {screen === 'friends' && <Friends />}
           {screen === 'skins' && <Skins />}
           {screen === 'cosmetics' && <Cosmetics />}

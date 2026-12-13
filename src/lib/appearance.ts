@@ -55,6 +55,7 @@ export const SCREEN_LABELS: Record<Screen, string> = {
   home: 'Главная',
   instance: 'Сборка',
   content: 'Каталог',
+  studio: 'Studio',
   friends: 'Друзья',
   skins: 'Скины',
   cosmetics: 'Косметика',

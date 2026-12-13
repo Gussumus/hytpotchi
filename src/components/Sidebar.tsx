@@ -2,13 +2,14 @@ import { activeAccount, useStore, type Screen } from '../store'
 import { loaderName } from '../lib/format'
 import { Avatar } from './Avatar'
 import { InstanceArt } from './InstanceArt'
-import { IconCompass, IconCrown, IconHome, IconPlus, IconSearch, IconSettings, IconShield, IconShirt, IconStar, IconUser, IconUsers, Logo } from './Icons'
+import { IconCompass, IconCrown, IconHome, IconPlus, IconSearch, IconSettings, IconShield, IconShirt, IconStar, IconStudio, IconUser, IconUsers, Logo } from './Icons'
 import { openQuickSearch } from './QuickSearch'
 import type { Instance } from '../lib/types'
 
 const NAV: { id: Screen; label: string; icon: typeof IconHome }[] = [
   { id: 'home', label: 'Главная', icon: IconHome },
   { id: 'content', label: 'Каталог', icon: IconCompass },
+  { id: 'studio', label: 'Studio', icon: IconStudio },
   { id: 'friends', label: 'Друзья', icon: IconUsers },
   { id: 'skins', label: 'Скины', icon: IconShirt },
   { id: 'cosmetics', label: 'Косметика', icon: IconCrown },
@@ -46,7 +47,7 @@ export function Sidebar() {
               key={id}
               className={`nav-item ${screen === id ? 'on' : ''}`}
               onClick={() => setScreen(id)}
-              title={i < 9 ? `${label} · Ctrl+${i + 1}` : label}
+              title={i < 10 ? `${label} · Ctrl+${(i + 1) % 10}` : label}
             >
               <span className="nav-icon">
                 <Icon size={20} />

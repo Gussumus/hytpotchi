@@ -4,8 +4,8 @@ import { SCREEN_LABELS } from '../lib/appearance'
 import { loaderName } from '../lib/format'
 import { IconPlay, IconPlus, IconSearch } from './Icons'
 
-/** Вкладки по порядку бокового меню — для Ctrl+1…8 */
-const SCREENS: Screen[] = ['home', 'content', 'friends', 'skins', 'cosmetics', 'accounts', 'plus', 'settings', 'admin']
+/** Вкладки по порядку бокового меню — для Ctrl+1…9 и Ctrl+0 (десятая) */
+const SCREENS: Screen[] = ['home', 'content', 'studio', 'friends', 'skins', 'cosmetics', 'accounts', 'plus', 'settings', 'admin']
 
 /** Открыть поиск из любого места (кнопка в боковом меню) */
 const OPEN_EVENT = 'hyt-quick-search'
@@ -26,7 +26,7 @@ const norm = (s: string) => s.toLowerCase().replace(/ё/g, 'е')
 
 /**
  * Быстрый поиск (Ctrl+K): вкладки, сборки и частые действия в одном списке.
- * Здесь же горячие клавиши: Ctrl+1…8 — вкладки по порядку меню.
+ * Здесь же горячие клавиши: Ctrl+1…9, Ctrl+0 — вкладки по порядку меню.
  */
 export function QuickSearch() {
   const [open, setOpen] = useState(false)
@@ -45,10 +45,10 @@ export function QuickSearch() {
         setOpen((v) => !v)
         return
       }
-      const n = /^Digit([1-9])$/.exec(e.code)
+      const n = /^Digit([0-9])$/.exec(e.code)
       // Пока открыто окно (настройки сборки, вход и т.п.), вкладку под ним не меняем
       if (n && !document.querySelector('.modal-backdrop')) {
-        const screen = SCREENS[Number(n[1]) - 1]
+        const screen = SCREENS[(Number(n[1]) + 9) % 10]
         if (screen === 'admin' && !useStore.getState().admin) return
         e.preventDefault()
         setOpen(false)
@@ -82,7 +82,7 @@ export function QuickSearch() {
     const screens: Item[] = SCREENS.filter((s) => s !== 'admin' || staff).map((s, i) => ({
       id: `screen:${s}`,
       title: SCREEN_LABELS[s],
-      hint: i < 9 ? `Ctrl+${i + 1}` : '',
+      hint: i < 10 ? `Ctrl+${(i + 1) % 10}` : '',
       kind: 'screen',
       run: close(() => st.setScreen(s)),
     }))

@@ -108,7 +108,8 @@ pub async fn friends_dismiss(app: AppHandle, svc: State<'_, Arc<FriendsService>>
     svc.action(&app, "dismiss", json!({ "id": id })).await.map_err(err)
 }
 
-fn emit_pack(app: &AppHandle, job: &str, label: &str, done: u64, total: u64) {
+/// Прогресс с меткой задачи: запоздавшее событие законченной задачи окно не откроет
+pub(crate) fn emit_pack(app: &AppHandle, job: &str, label: &str, done: u64, total: u64) {
     let _ = tauri::Emitter::emit(
         app,
         "modpack-progress",

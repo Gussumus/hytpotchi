@@ -12,6 +12,7 @@ import './styles-admin.css'
 import './styles-ux.css'
 import './styles-profile.css'
 import './styles-redesign.css'
+import './styles-studio.css'
 import App from './App.tsx'
 import { applyAppearance, loadAppearance } from './lib/appearance'
 

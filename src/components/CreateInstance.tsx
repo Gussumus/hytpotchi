@@ -1,29 +1,16 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { api } from '../lib/ipc'
-import { ACCENTS, guessJava } from '../lib/format'
-import type { VersionInfo } from '../lib/types'
+import { ACCENTS, guessJava, loaderName } from '../lib/format'
 import { Modal } from './Modal'
 import { MemorySlider } from './MemorySlider'
-import { IconCoffee, IconSearch } from './Icons'
+import { IconCoffee } from './Icons'
 import { Cover } from './Cover'
+import { LoaderPicker, VersionSelect, type LoaderChoice } from './GamePicker'
 import { LoaderVersionPicker } from './LoaderVersionPicker'
-
-type Filter = 'release' | 'snapshot' | 'old'
-type LoaderChoice = 'vanilla' | 'fabric' | 'forge' | 'neoforge' | 'quilt'
-
-const LOADERS: { id: LoaderChoice; name: string; hint: string }[] = [
-  { id: 'vanilla', name: 'Vanilla', hint: 'Чистая игра' },
-  { id: 'fabric', name: 'Fabric', hint: 'Лёгкий, быстрый' },
-  { id: 'forge', name: 'Forge', hint: 'Классика, 1.1+' },
-  { id: 'neoforge', name: 'NeoForge', hint: 'Новый Forge, 1.20.1+' },
-  { id: 'quilt', name: 'Quilt', hint: 'Как Fabric' },
-]
 
 export function CreateInstance() {
   const setModal = useStore((s) => s.setModal)
-  const loadVersions = useStore((s) => s.loadVersions)
-  const versions = useStore((s) => s.versions)
   const system = useStore((s) => s.system)
   const refresh = useStore((s) => s.refreshInstances)
   const select = useStore((s) => s.select)
@@ -31,8 +18,6 @@ export function CreateInstance() {
 
   const [name, setName] = useState('')
   const [version, setVersion] = useState<string | null>(null)
-  const [filter, setFilter] = useState<Filter>('release')
-  const [query, setQuery] = useState('')
   const [loader, setLoader] = useState<LoaderChoice>('fabric')
   /** "" — рекомендуемая */
   const [loaderVersion, setLoaderVersion] = useState('')
@@ -42,26 +27,14 @@ export function CreateInstance() {
   const [busy, setBusy] = useState(false)
   const [seed] = useState(() => Math.random().toString(36).slice(2))
 
-  useEffect(() => {
-    loadVersions().then((v) => v && setVersion((cur) => cur ?? v.latestRelease))
-  }, [loadVersions])
-
   // Другая версия игры или загрузчик — версия загрузчика снова «рекомендуемая»
   useEffect(() => {
     setLoaderVersion('')
     setLoaderOk(true)
   }, [loader, version])
 
-  const list = useMemo(() => {
-    const all = versions?.versions ?? []
-    const byType = (v: VersionInfo) =>
-      filter === 'release' ? v.type === 'release' : filter === 'snapshot' ? v.type === 'snapshot' : v.type.startsWith('old')
-    const q = query.trim().toLowerCase()
-    return all.filter((v) => byType(v) && (!q || v.id.toLowerCase().includes(q)))
-  }, [versions, filter, query])
-
   const java = version ? guessJava(version) : null
-  const finalName = name.trim() || (version ? `${loader === 'vanilla' ? 'Minecraft' : LOADERS.find((l) => l.id === loader)!.name} ${version}` : '')
+  const finalName = name.trim() || (version ? `${loader === 'vanilla' ? 'Minecraft' : loaderName(loader)} ${version}` : '')
 
   async function submit() {
     if (!version) return
@@ -115,7 +88,7 @@ export function CreateInstance() {
             <div className="create-preview-text">
               <strong>{finalName || 'Новая сборка'}</strong>
               <span>
-                {LOADERS.find((l) => l.id === loader)!.name}
+                {loader === 'vanilla' ? 'Vanilla' : loaderName(loader)}
                 {loader !== 'vanilla' && loaderVersion ? ` ${loaderVersion}` : ''} · {version ?? '—'}
               </span>
             </div>
@@ -126,17 +99,7 @@ export function CreateInstance() {
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder={finalName || 'Моя сборка'} maxLength={48} />
           </label>
 
-          <div className="field">
-            <span>Загрузчик</span>
-            <div className="loader-pick">
-              {LOADERS.map((l) => (
-                <button key={l.id} className={`loader-card ${loader === l.id ? 'on' : ''}`} onClick={() => setLoader(l.id)}>
-                  <strong>{l.name}</strong>
-                  <span>{l.hint}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+          <LoaderPicker value={loader} onChange={setLoader} />
 
           {loader !== 'vanilla' && version && (
             <LoaderVersionPicker
@@ -169,39 +132,7 @@ export function CreateInstance() {
           </div>
         </div>
 
-        <div className="create-right">
-          <div className="field">
-            <span>Версия Minecraft</span>
-            <div className="segmented">
-              {(
-                [
-                  ['release', 'Релизы'],
-                  ['snapshot', 'Снапшоты'],
-                  ['old', 'Старые'],
-                ] as const
-              ).map(([id, label]) => (
-                <button key={id} className={filter === id ? 'on' : ''} onClick={() => setFilter(id)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="search-input">
-            <IconSearch size={15} />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Найти версию" />
-          </div>
-          <div className="version-list">
-            {!versions && <div className="version-loading"><span className="spinner" /> Загружаем список версий…</div>}
-            {list.map((v) => (
-              <button key={v.id} className={`version-item ${version === v.id ? 'on' : ''}`} onClick={() => setVersion(v.id)}>
-                <span>{v.id}</span>
-                {v.id === versions?.latestRelease && <em>новая</em>}
-                <small>{new Date(v.releaseTime).toLocaleDateString('ru-RU', { month: 'short', year: 'numeric' })}</small>
-              </button>
-            ))}
-            {versions && list.length === 0 && <p className="muted pad">Ничего не нашлось</p>}
-          </div>
-        </div>
+        <VersionSelect value={version} onChange={setVersion} />
       </div>
     </Modal>
   )

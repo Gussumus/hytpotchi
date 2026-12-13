@@ -1,7 +1,7 @@
 // Демо-бэкенд для предпросмотра интерфейса в обычном браузере (без Tauri).
 import { ALL_ACHIEVEMENTS } from './achievements'
 import type { Friend, FriendInvite, FriendPerson, FriendsState, FriendStatus } from './types'
-import type { Account, Instance, LaunchStage, LocalContent, SearchHit } from './types'
+import type { Account, Instance, LaunchStage, LocalContent, SearchHit, StudioProject } from './types'
 import cosmeticsDemo from './cosmetics-demo.json'
 
 type Handler = (payload: unknown) => void
@@ -31,6 +31,16 @@ export function mockDrop(names: string[]) {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 const now = Date.now()
+let studio: StudioProject[] = [
+  {
+    instanceId: 'demo-1',
+    version: '1.2.0',
+    description: 'Спокойное выживание для компании: карта, новые биомы и быстрая игра на слабых компьютерах.',
+    changelog: 'Добавлена карта',
+    createdAt: new Date(now - 864e5 * 5).toISOString(),
+    updatedAt: new Date(now - 36e5 * 2).toISOString(),
+  },
+]
 let instances: Instance[] = [
   {
     id: 'demo-1',
@@ -123,6 +133,16 @@ const hits: SearchHit[] = [
   ['modmenu', 'Mod Menu', 'Меню списка модов в игре', 'Prospector', 38_000_000],
   ['lithium', 'Lithium', 'Оптимизация игровой логики без изменения механик', 'jellysquid3', 30_000_000],
   ['xaeros-minimap', "Xaero's Minimap", 'Мини-карта с путевыми точками', 'thexaero', 22_000_000],
+  ['ferrite-core', 'FerriteCore', 'Игра занимает меньше памяти', 'malte0811', 60_000_000],
+  ['entityculling', 'Entity Culling', 'Не рисует мобов и сундуки за стенами', 'tr7zw', 55_000_000],
+  ['immediatelyfast', 'ImmediatelyFast', 'Быстрее рисует интерфейс и текст', 'RaphiMC', 40_000_000],
+  ['xaeros-world-map', "Xaero's World Map", 'Карта всего мира на весь экран', 'thexaero', 21_000_000],
+  ['jei', 'Just Enough Items (JEI)', 'Рецепты всех предметов', 'mezz', 20_000_000],
+  ['appleskin', 'AppleSkin', 'Показывает сытость еды', 'squeek502', 19_000_000],
+  ['mouse-tweaks', 'Mouse Tweaks', 'Удобнее раскладывать предметы мышью', 'YaLTeR', 12_000_000],
+  ['terralith', 'Terralith', 'Почти сто новых биомов', 'Starmute', 11_000_000],
+  ['tectonic', 'Tectonic', 'Высокие горы и глубокие океаны', 'Apollo', 6_000_000],
+  ['natures-compass', "Nature's Compass", 'Компас, который ищет биомы', 'ChaosTheDude', 5_000_000],
 ].map(([slug, title, description, author, downloads]) => ({
   project_id: String(slug),
   slug: String(slug),
@@ -136,6 +156,23 @@ const hits: SearchHit[] = [
   categories: ['fabric', 'optimization'],
   date_modified: new Date(now - 864e5 * 3).toISOString(),
 }))
+
+/** Демо мастера Studio: JEI «нет под версию», карта мира не скачивается с первого раза */
+const demoNeedsApi = ['entityculling', 'xaeros-minimap', 'xaeros-world-map', 'appleskin', 'mouse-tweaks', 'modmenu', 'terralith']
+let demoDownloadFails = true
+function demoMod(key: string, requiredBy: string[] | null) {
+  return {
+    projectId: key,
+    versionId: `${key}-demo`,
+    title: hits.find((h) => h.slug === key)?.title ?? key,
+    iconUrl: null,
+    versionNumber: key === 'sodium' ? '0.6.5' : '1.4.2',
+    versionType: key === 'tectonic' ? 'beta' : 'release',
+    size: 400_000 + key.length * 90_000,
+    dependency: requiredBy !== null,
+    requiredBy: requiredBy ?? [],
+  }
+}
 
 const demoSpeedup = new Set<string>()
 const demoRepaired = new Set<string>()
@@ -364,6 +401,45 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       }
       instances = instances.map((i) => (i.id === args.id ? { ...i, ...patch } : i))
       return r(instances.find((i) => i.id === args.id))
+    }
+    case 'studio_list':
+      return r(studio)
+    case 'studio_save': {
+      const at = new Date().toISOString()
+      const old = studio.find((p) => p.instanceId === args.instanceId)
+      const project: StudioProject = {
+        ...(old ?? { instanceId: String(args.instanceId), version: '1.0.0', description: '', changelog: '', createdAt: at }),
+        ...(args.patch as Partial<StudioProject>),
+        updatedAt: at,
+      }
+      studio = [project, ...studio.filter((p) => p !== old)]
+      return r(project)
+    }
+    case 'studio_remove':
+      studio = studio.filter((p) => p.instanceId !== args.instanceId)
+      return r(undefined)
+    case 'studio_plan': {
+      await sleep(700)
+      const loader = { fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge' }[String(args.loader)]
+      const keys = args.projectIds as string[]
+      const mods = keys.filter((k) => k !== 'jei').map((k) => demoMod(k, null))
+      const needApi = mods.filter((m) => demoNeedsApi.includes(m.projectId)).map((m) => m.title)
+      if (args.loader === 'fabric' && needApi.length && !keys.includes('fabric-api')) mods.push(demoMod('fabric-api', needApi))
+      const rejected = keys.includes('jei') ? [{ key: 'jei', title: 'JEI', reason: `Нет версии для ${loader} ${args.gameVersion}` }] : []
+      return r({ mods, rejected })
+    }
+    case 'studio_install': {
+      const ids = args.versionIds as string[]
+      const failed: { versionId: string; reason: string }[] = []
+      for (const [i, id] of ids.entries()) {
+        await sleep(200)
+        if (id === 'xaeros-world-map-demo' && demoDownloadFails) {
+          demoDownloadFails = false
+          failed.push({ versionId: id, reason: 'Не скачался: нет связи с Modrinth' })
+        }
+        emit('modpack-progress', { label: demoMod(id.replace(/-demo$/, ''), null).title, done: i + 1, total: ids.length, job: args.job })
+      }
+      return r({ installed: ids.filter((id) => !failed.some((f) => f.versionId === id)), failed })
     }
     case 'instance_remove':
       instances = instances.filter((i) => i.id !== args.id)

@@ -81,9 +81,20 @@ pub(crate) struct MrVersion {
     pub(crate) version_type: String,
     #[serde(default)]
     pub(crate) date_published: String,
+    #[serde(default)]
+    pub(crate) game_versions: Vec<String>,
+    #[serde(default)]
+    pub(crate) loaders: Vec<String>,
     pub(crate) files: Vec<MrFile>,
     #[serde(default)]
     pub(crate) dependencies: Vec<MrDependency>,
+}
+
+impl MrVersion {
+    /// Основной файл версии
+    pub(crate) fn file(&self) -> Option<&MrFile> {
+        self.files.iter().find(|f| f.primary).or_else(|| self.files.first())
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -92,17 +103,17 @@ pub(crate) struct MrFile {
     filename: String,
     #[serde(default)]
     primary: bool,
-    size: u64,
+    pub(crate) size: u64,
     hashes: HashMap<String, String>,
 }
 
 #[derive(Deserialize, Clone)]
 pub(crate) struct MrDependency {
     #[serde(default)]
-    project_id: Option<String>,
+    pub(crate) project_id: Option<String>,
     #[serde(default)]
-    version_id: Option<String>,
-    dependency_type: String,
+    pub(crate) version_id: Option<String>,
+    pub(crate) dependency_type: String,
 }
 
 #[derive(Deserialize)]
@@ -162,8 +173,13 @@ fn content_dir(instance_id: &str, kind: &str) -> Result<PathBuf> {
 }
 
 pub(crate) fn loaders_for(instance: &Instance, kind: &str) -> Result<Vec<String>> {
+    loaders_of(instance.loader.as_deref(), kind)
+}
+
+/// То же без сборки: мастер Studio подбирает моды до её создания
+pub(crate) fn loaders_of(loader: Option<&str>, kind: &str) -> Result<Vec<String>> {
     Ok(match kind {
-        "mod" => match instance.loader.as_deref() {
+        "mod" => match loader {
             Some("quilt") => vec!["quilt".into(), "fabric".into()],
             Some(l) => vec![l.to_string()],
             None => bail!("Для модов нужен загрузчик — создайте сборку с Fabric, Forge, NeoForge или Quilt"),
@@ -182,11 +198,20 @@ pub(crate) async fn compatible_versions(
     instance: &Instance,
     loaders: &[String],
 ) -> Result<Vec<MrVersion>> {
+    versions_for(http, project_id, &instance.game_version, loaders).await
+}
+
+pub(crate) async fn versions_for(
+    http: &HttpClient,
+    project_id: &str,
+    game_version: &str,
+    loaders: &[String],
+) -> Result<Vec<MrVersion>> {
     let url = format!(
         "{API}/project/{}/version?loaders={}&game_versions={}",
         urlencoding::encode(project_id),
         urlencoding::encode(&serde_json::to_string(loaders)?),
-        urlencoding::encode(&serde_json::to_string(&[&instance.game_version])?)
+        urlencoding::encode(&serde_json::to_string(&[game_version])?)
     );
     http.get_json(&url).await
 }
@@ -204,6 +229,40 @@ async fn fetch_version(http: &HttpClient, version_id: &str) -> Result<MrVersion>
         .await
 }
 
+/// Скачать файл версии в каталог сборки, с проверкой размера и хешей. Возвращает имя файла.
+pub(crate) async fn download_version(
+    http: &HttpClient,
+    instance_id: &str,
+    kind: &str,
+    version: &MrVersion,
+) -> Result<String> {
+    let file = version.file().context("У версии нет файлов")?;
+    let filename = safe_file_name(&file.filename)?;
+    let dir = content_dir(instance_id, kind)?;
+    let mut expected = VerifiedDownload::new().with_size(file.size);
+    if let Some(sha1) = file.hashes.get("sha1") {
+        expected = expected.with_sha1(sha1);
+    }
+    if let Some(sha512) = file.hashes.get("sha512") {
+        expected = expected.with_sha512(sha512);
+    }
+    http.download_verified(&file.url, &dir.join(&filename), expected).await?;
+    Ok(filename)
+}
+
+/// Записать скачанную версию в индекс, убрав старый файл этого же проекта (чтобы не было дубликатов)
+pub(crate) fn record_version(instance_id: &str, index: &mut ModIndex, entry: IndexEntry) -> Result<()> {
+    if let Some(old) = index.entries.get(&entry.project_id) {
+        if old.filename != entry.filename {
+            let old_dir = content_dir(instance_id, &old.kind)?;
+            let _ = std::fs::remove_file(old_dir.join(&old.filename));
+            let _ = std::fs::remove_file(old_dir.join(format!("{}.disabled", old.filename)));
+        }
+    }
+    index.entries.insert(entry.project_id.clone(), entry);
+    Ok(())
+}
+
 /// Поставить конкретную версию (заменяя прежний файл проекта) и её зависимости
 async fn install_version(
     http: &HttpClient,
@@ -217,34 +276,10 @@ async fn install_version(
         .await?;
     let kind = project.project_type.clone();
 
-    let file = version
-        .files
-        .iter()
-        .find(|f| f.primary)
-        .or_else(|| version.files.first())
-        .context("У версии нет файлов")?;
-    let filename = safe_file_name(&file.filename)?;
-    let dir = content_dir(&instance.id, &kind)?;
-    let mut expected = VerifiedDownload::new().with_size(file.size);
-    if let Some(sha1) = file.hashes.get("sha1") {
-        expected = expected.with_sha1(sha1);
-    }
-    if let Some(sha512) = file.hashes.get("sha512") {
-        expected = expected.with_sha512(sha512);
-    }
-    http.download_verified(&file.url, &dir.join(&filename), expected).await?;
-
-    // Старый файл этого же проекта убираем, чтобы не было дубликатов
-    if let Some(old) = index.entries.get(&version.project_id) {
-        if old.filename != filename {
-            let old_dir = content_dir(&instance.id, &old.kind)?;
-            let _ = std::fs::remove_file(old_dir.join(&old.filename));
-            let _ = std::fs::remove_file(old_dir.join(format!("{}.disabled", old.filename)));
-        }
-    }
-
-    index.entries.insert(
-        version.project_id.clone(),
+    let filename = download_version(http, &instance.id, &kind, &version).await?;
+    record_version(
+        &instance.id,
+        index,
         IndexEntry {
             project_id: version.project_id.clone(),
             title: project.title.clone(),
@@ -255,7 +290,7 @@ async fn install_version(
             version_number: Some(version.version_number.clone()),
             version_type: Some(version.version_type.clone()),
         },
-    );
+    )?;
     let mut installed = vec![project.title];
 
     // Обязательные зависимости: если указана точная версия — ставим именно её

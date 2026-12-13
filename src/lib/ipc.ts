@@ -41,6 +41,9 @@ import type {
   SpeedupResult,
   SpeedupMode,
   SharedOptionsView,
+  StudioInstall,
+  StudioPlan,
+  StudioProject,
 } from './types'
 import { mockCall, mockListen } from './mock'
 import type { CustomBackground } from './appearance'
@@ -109,6 +112,17 @@ export const api = {
     call<LoaderVersion[]>('loader_versions', { loader, gameVersion }),
   instanceUpdate: (id: string, patch: InstancePatch) => call<Instance>('instance_update', { id, patch }),
   instanceRemove: (id: string) => call<void>('instance_remove', { id }),
+  // Modpack Studio (ROADMAP 48)
+  studioList: () => call<StudioProject[]>('studio_list'),
+  studioSave: (instanceId: string, patch: Partial<Pick<StudioProject, 'version' | 'description' | 'changelog'>>) =>
+    call<StudioProject>('studio_save', { instanceId, patch }),
+  studioRemove: (instanceId: string) => call<void>('studio_remove', { instanceId }),
+  /** Подобрать версии модов и зависимости, ничего не скачивая */
+  studioPlan: (gameVersion: string, loader: string, projectIds: string[]) =>
+    call<StudioPlan>('studio_plan', { gameVersion, loader, projectIds }),
+  /** Поставить версии из подбора (прогресс — событием modpack-progress) */
+  studioInstall: (instanceId: string, versionIds: string[], job: string) =>
+    call<StudioInstall>('studio_install', { instanceId, versionIds, job }),
   instanceOpenFolder: (id: string) => call<void>('instance_open_folder', { id }),
   instanceLaunch: (id: string, server?: string) => call<number>('instance_launch', { id, server: server ?? null }),
   instanceStop: (id: string) => call<boolean>('instance_stop', { id }),

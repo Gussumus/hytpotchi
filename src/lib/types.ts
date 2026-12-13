@@ -21,6 +21,43 @@ export interface Instance {
   coverPath?: string | null
 }
 
+/** Проект Modpack Studio (ROADMAP 48): описание поверх обычной сборки */
+export interface StudioProject {
+  instanceId: string
+  /** Версия проекта, не игры */
+  version: string
+  description: string
+  changelog: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** Мод, подобранный мастером Studio до скачивания */
+export interface StudioMod {
+  projectId: string
+  versionId: string
+  title: string
+  iconUrl: string | null
+  versionNumber: string
+  versionType: string
+  size: number
+  /** Добавлен автоматически: нужен другим модам */
+  dependency: boolean
+  requiredBy: string[]
+}
+
+export interface StudioPlan {
+  mods: StudioMod[]
+  /** Не подошли: key — то, что выбрал игрок */
+  rejected: { key: string; title: string; reason: string }[]
+}
+
+export interface StudioInstall {
+  /** versionId поставленных */
+  installed: string[]
+  failed: { versionId: string; reason: string }[]
+}
+
 export interface InstancePatch {
   name?: string
   memoryMb?: number
@@ -389,7 +426,7 @@ export interface PackProgress {
   label: string
   done: number
   total: number
-  /** Метка задачи (сборка друга): события чужих и завершённых задач игнорируются */
+  /** Метка задачи (сборка друга, мастер Studio): события чужих и завершённых задач игнорируются */
   job?: string
 }
 

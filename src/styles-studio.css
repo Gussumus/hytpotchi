@@ -1,0 +1,238 @@
+/* Modpack Studio (ROADMAP 48): «стекло» из styles-redesign.css, цвета — только переменные темы */
+.studio-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.studio-source,
+.studio-card,
+.studio-pick button {
+  color: var(--text);
+  text-align: left;
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
+  border-radius: calc(16px * var(--round, 1));
+  box-shadow: var(--glass-shine);
+}
+.studio-source,
+.studio-pick button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.studio-source:hover:not(:disabled),
+.studio-pick button:hover:not(:disabled) {
+  background: var(--glass-3);
+}
+.studio-source:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.studio-source > svg {
+  flex: none;
+  color: var(--mint);
+}
+.studio-source strong,
+.studio-source small,
+.studio-pick strong,
+.studio-pick small {
+  display: block;
+}
+.studio-source small {
+  margin-top: 2px;
+  opacity: 0.65;
+}
+.studio-list,
+.studio-pick {
+  display: grid;
+  gap: 12px;
+}
+.studio-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+}
+.studio-art {
+  flex: none;
+  position: relative;
+  width: 76px;
+  height: 76px;
+  overflow: hidden;
+  border-radius: calc(12px * var(--round, 1));
+}
+.studio-art > * {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.studio-text {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.studio-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.studio-title h3 {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-text p {
+  display: -webkit-box;
+  margin: 6px 0 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.studio-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.studio-form {
+  display: grid;
+  gap: 14px;
+}
+.studio-form textarea {
+  width: 100%;
+  padding: 10px 14px;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+/* Мастер нового проекта (этап 2) */
+.wizard-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 18px;
+  padding: 0;
+  list-style: none;
+}
+.wizard-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 6px 7px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
+  border-radius: 999px;
+}
+.wizard-steps b {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  font-size: 12px;
+  background: var(--glass-3);
+  border-radius: 50%;
+}
+.wizard-steps .on {
+  color: var(--text);
+  border-color: rgba(var(--mint-rgb), 0.5);
+}
+.wizard-steps .on b {
+  color: var(--mint-ink);
+  background: var(--mint);
+}
+.wizard-steps .past b {
+  color: var(--mint);
+}
+/* В отличие от окна «Новая сборка», экран широкий: список версий помещается рядом и в маленьком окне */
+.wizard .create-grid {
+  grid-template-columns: 1.1fr 1fr;
+}
+.wizard .version-list {
+  min-height: 150px;
+  max-height: max(150px, calc(100vh - 500px));
+}
+.wizard-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.studio-source.on {
+  background: rgba(var(--mint-rgb), 0.1);
+  border-color: rgba(var(--mint-rgb), 0.5);
+}
+.wizard-picked {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 96px;
+  margin-bottom: 14px;
+  overflow-y: auto;
+}
+.wizard-picked button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  color: var(--text);
+  font-size: 12.5px;
+  background: rgba(var(--mint-rgb), 0.1);
+  border: 1px solid rgba(var(--mint-rgb), 0.3);
+  border-radius: 999px;
+}
+.wizard-picked button:hover {
+  background: var(--glass-3);
+}
+.wizard > .search-input {
+  margin-bottom: 14px;
+}
+.wizard-group {
+  margin-bottom: 20px;
+}
+.wizard-group h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.wizard-group .project-list {
+  margin-top: 8px;
+}
+.wizard-bad {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  color: var(--warn);
+}
+.wizard-reason {
+  color: var(--warn);
+}
+.wizard-foot {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  /* Под панелью прокручивается список: почти непрозрачная, чтобы текст не мешал */
+  background: color-mix(in srgb, color-mix(in srgb, var(--bg), var(--mint) 12%) 96%, transparent);
+  border: 1px solid var(--glass-edge);
+  border-radius: calc(16px * var(--round, 1));
+  box-shadow: var(--glass-shine);
+}
+.wizard-foot > span {
+  flex: 1;
+  min-width: 0;
+}

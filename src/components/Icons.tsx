@@ -31,6 +31,7 @@ import {
   Flag,
   UserRoundPlus,
   Minus,
+  Blocks,
   Package,
   Play,
   Plus,
@@ -108,6 +109,7 @@ export const IconFlag = icon(Flag)
 export const IconToProfile = icon(UserRoundPlus)
 export const IconArchive = icon(Archive)
 export const IconPackage = icon(Package)
+export const IconStudio = icon(Blocks)
 export const IconUpload = icon(Upload)
 export const IconAlert = icon(TriangleAlert)
 export const IconShield = icon(ShieldCheck)
