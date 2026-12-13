@@ -389,9 +389,16 @@ export interface VersionChoice {
   recommended: boolean
 }
 
+/** Одно действие под объяснением вылета: поднять ОЗУ, починить сборку или открыть моды */
+export interface CrashAction {
+  kind: 'memory' | 'repair' | 'mods'
+  label: string
+}
+
 export interface CrashHint {
   title: string
   hint: string
+  action: CrashAction | null
 }
 
 export interface GameExitWithHint extends GameExit {

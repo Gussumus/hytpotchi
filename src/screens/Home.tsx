@@ -11,6 +11,7 @@ import { PlayButton } from '../components/PlayButton'
 import { IconArrowRight, IconClock, IconFolder, IconPackage, IconPlay, IconPlus, IconUpload } from '../components/Icons'
 import { groupInstances } from '../components/Sidebar'
 import { PartnerServers } from '../components/PartnerServers'
+import { Picks } from '../components/Picks'
 import { UpcomingEvents } from '../components/UpcomingEvents'
 
 function Continue({ inst }: { inst: Instance }) {
@@ -233,6 +234,8 @@ export function Home() {
           ))}
         </>
       )}
+
+      <Picks />
 
       <PartnerServers />
 

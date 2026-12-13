@@ -474,3 +474,32 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+
+/* Разбор вылета простыми словами: причина, одно действие, журнал */
+.crash-explain {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 560px;
+  padding: 12px 14px;
+  border-radius: calc(12px * var(--round));
+  background: rgba(255, 181, 71, 0.13);
+  border: 1px solid rgba(255, 181, 71, 0.35);
+  color: #ffd9a0;
+  font-size: 13px;
+  user-select: text;
+}
+.crash-explain-text {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.crash-explain-text svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warn);
+}
+.crash-explain p {
+  margin: 4px 0 0;
+  opacity: 0.9;
+}

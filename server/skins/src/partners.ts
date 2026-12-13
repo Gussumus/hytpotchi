@@ -249,6 +249,11 @@ export async function handlePartners(request: Request, env: AdminEnv, path: stri
     const { servers } = await hubAdmin<{ servers: unknown[] }>(env, 'servers/visible')
     return json({ servers, bot: env.TELEGRAM_TOKEN ? await botNameSafe(env) : null }, 200, 'public, max-age=60')
   }
+  // «Рекомендуем» (ROADMAP 12): сама подборка открыта всем
+  if (path === '/cosmetics/picks/list.json' && request.method === 'GET') {
+    if (!env.FRIENDS) return json({ picks: [] })
+    return json(await hubAdmin(env, 'picks/list'), 200, 'public, max-age=300')
+  }
   const evimg = /^\/cosmetics\/evimg\/([a-z0-9]{12})\.json$/.exec(path)
   if (evimg && request.method === 'GET') {
     const raw = await env.SKINS.get(`evimg:${evimg[1]}`)

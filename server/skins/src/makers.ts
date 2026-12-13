@@ -83,6 +83,18 @@ export class Makers {
     await this.storage.put(`makers:paid:${orderId}`, done)
   }
 
+  /** Личный заказ выдан: модельеру фиксированная доля (orders.ts), личный процент не нужен */
+  async order(orderId: string, nick: string, rub: number, percent: number) {
+    if (!orderId || !nick || !(rub > 0)) return
+    if (await this.storage.get(`makers:paid:${orderId}`)) return
+    const { list, m } = await this.one(nick)
+    const earn = Math.floor(rub * percent)
+    m.earned += earn
+    m.sales++
+    await this.storage.put(KEY, list)
+    await this.storage.put(`makers:paid:${orderId}`, [{ nick: m.nick, earn }])
+  }
+
   /** Деньги за счёт вернули — снять начисления */
   async refund(orderId: string) {
     const paid = await this.storage.get<{ nick: string; earn: number }[] | string>(`makers:paid:${orderId}`)

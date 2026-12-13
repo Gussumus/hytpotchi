@@ -182,7 +182,13 @@ pub async fn open_data_folder(app: AppHandle) -> CmdResult<()> {
 pub async fn instance_launch(app: AppHandle, id: String, server: Option<String>) -> CmdResult<u32> {
     launch_instance(&app, &id, server.as_deref()).await.map_err(|e| {
         log::error!("Запуск {id} не удался: {e:#}");
-        err(e)
+        if crate::engine::core::http::is_network_error(&e) {
+            format!(
+                "Нет связи, а эта сборка ещё не скачана целиком. Проверьте интернет и запустите её один раз — потом она будет работать без сети. ({e:#})"
+            )
+        } else {
+            err(e)
+        }
     })
 }
 

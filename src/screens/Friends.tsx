@@ -19,6 +19,7 @@ import {
   IconX,
 } from '../components/Icons'
 import { PageHead } from '../components/PageHead'
+import { ServerPing } from '../components/ServerPing'
 import { ProfileShots } from '../components/ProfileShots'
 import { FriendProfile } from '../components/FriendProfile'
 
@@ -241,6 +242,7 @@ export function Friends() {
                       {inv.instance ? `${inv.instance.name} · ${version(inv.instance.mc, inv.instance.loader)}` : (inv.address ?? 'свой мир')}
                       {inv.note ? ` — «${inv.note}»` : ''}
                     </span>
+                    <ServerPing address={inv.relay ? null : inv.address} />
                   </div>
                   <button
                     className="btn primary sm"
@@ -592,6 +594,7 @@ function FriendRow({
             <BadgeMark badge={badge} />
           </strong>
           <span className="muted small">{doing}</span>
+          {f.host && (f.host.relay || f.host.address) && <ServerPing address={f.host.relay ? null : f.host.address} />}
         </div>
       </button>
       <div className="friend-actions">

@@ -545,6 +545,7 @@ export const useStore = create<State>((set, get) => ({
         })
       }
     })
+    events.notice((text) => get().toast('info', text))
     // Событие задачи, которая уже закончилась (пришло после ответа команды), окно не открывает
     events.pack((p) => {
       if (p.job && p.job !== get().pack?.job) return
@@ -658,6 +659,7 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({
       errors: { ...s.errors, [id]: undefined },
       hints: { ...s.hints, [id]: undefined },
+      crashes: { ...s.crashes, [id]: undefined },
       logs: { ...s.logs, [id]: [] },
       progress: {
         ...s.progress,

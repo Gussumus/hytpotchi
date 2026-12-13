@@ -34,7 +34,7 @@ struct PackFile {
 }
 
 /// Относительный путь из архива без выхода за пределы папки
-fn safe_relative(path: &str) -> Result<PathBuf> {
+pub(crate) fn safe_relative(path: &str) -> Result<PathBuf> {
     let p = Path::new(path);
     if p.components().all(|c| matches!(c, Component::Normal(_))) && !path.is_empty() {
         Ok(p.to_path_buf())
@@ -49,6 +49,15 @@ const PACK_CONCURRENCY: usize = 16;
 /// Прогресс установки модпака: (подпись, сделано, всего)
 pub type PackProgress<'a> = &'a (dyn Fn(&str, u64, u64) + Send + Sync);
 
+/// Сколько весят моды модпака (только те, что нужны игроку)
+fn pack_size(index: &Index) -> u64 {
+    index
+        .files
+        .iter()
+        .filter(|f| f.env.as_ref().and_then(|e| e.get("client")).map(String::as_str) != Some("unsupported"))
+        .fold(0u64, |sum, f| sum.saturating_add(f.file_size.unwrap_or(0)))
+}
+
 /// Установить .mrpack как новую сборку
 pub async fn install_mrpack(
     http: &HttpClient,
@@ -59,15 +68,23 @@ pub async fn install_mrpack(
 ) -> Result<Instance> {
     progress("Читаем модпак", 0, 1);
     let path = file.to_path_buf();
-    let index: Index = tokio::task::spawn_blocking(move || -> Result<Index> {
+    let (index, unpacked): (Index, u64) = tokio::task::spawn_blocking(move || -> Result<(Index, u64)> {
         let mut zip = zip::ZipArchive::new(std::fs::File::open(&path)?)?;
         let mut buf = Vec::new();
         zip.by_name("modrinth.index.json")
             .context("Это не модпак Modrinth (нет modrinth.index.json)")?
             .read_to_end(&mut buf)?;
-        Ok(serde_json::from_slice(&buf)?)
+        let mut unpacked = 0u64;
+        for i in 0..zip.len() {
+            let entry = zip.by_index_raw(i)?;
+            if entry.name().starts_with("overrides/") || entry.name().starts_with("client-overrides/") {
+                unpacked = unpacked.saturating_add(entry.size());
+            }
+        }
+        Ok((serde_json::from_slice(&buf)?, unpacked))
     })
     .await??;
+    crate::engine::core::diskgate::check(pack_size(&index).saturating_add(unpacked))?;
 
     let game_version = index
         .dependencies
@@ -234,6 +251,46 @@ pub async fn pack_versions(http: &HttpClient, project_id: &str) -> Result<Vec<Pa
         .collect())
 }
 
+/// Карточка модпака для «Рекомендуем» (ROADMAP 12)
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackInfo {
+    pub project_id: String,
+    pub title: String,
+    pub description: String,
+    pub icon: String,
+}
+
+/// Какие из модпаков есть на Modrinth сейчас (по id или slug) — одним запросом. Удалённые и не-модпаки
+/// в ответ не попадают
+pub async fn pack_infos(http: &HttpClient, ids: &[String]) -> Result<Vec<PackInfo>> {
+    #[derive(Deserialize)]
+    struct Project {
+        id: String,
+        title: String,
+        #[serde(default)]
+        description: String,
+        icon_url: Option<String>,
+        project_type: String,
+    }
+
+    let ids: Vec<&String> = ids
+        .iter()
+        .filter(|id| !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+        .take(12)
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = serde_json::to_string(&ids)?;
+    let found: Vec<Project> = http.get_json(&format!("{API}/projects?ids={}", urlencoding::encode(&list))).await?;
+    Ok(found
+        .into_iter()
+        .filter(|p| p.project_type == "modpack")
+        .map(|p| PackInfo { project_id: p.id, title: p.title, description: p.description, icon: p.icon_url.unwrap_or_default() })
+        .collect())
+}
+
 /// Скачать .mrpack: выбранную версию модпака или самую новую
 pub async fn download_from_modrinth(http: &HttpClient, project_id: &str, version_id: Option<&str>) -> Result<(PathBuf, String)> {
     #[derive(Deserialize)]
@@ -248,6 +305,7 @@ pub async fn download_from_modrinth(http: &HttpClient, project_id: &str, version
         None => http.get_json(&format!("{API}/project/{id}/version")).await?,
     };
     let file = versions.iter().find_map(|v| v.mrpack()).context("У модпака нет файла .mrpack")?;
+    crate::engine::core::diskgate::check(file.size)?;
 
     let dest = cache_dir()?.join("modpacks").join(format!("{}.mrpack", uuid::Uuid::new_v4()));
     let mut expected = VerifiedDownload::new().with_size(file.size);

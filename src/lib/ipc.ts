@@ -80,6 +80,7 @@ export const events = {
   progress: (h: (p: LaunchProgress) => void) => on<LaunchProgress>('launch-progress', h),
   log: (h: (p: GameLog) => void) => on<GameLog>('game-log', h),
   exit: (h: (p: GameExitWithHint) => void) => on<GameExitWithHint>('game-exit', h),
+  notice: (h: (text: string) => void) => on<string>('launch-notice', h),
   pack: (h: (p: PackProgress) => void) => on<PackProgress>('modpack-progress', h),
   friends: (h: (p: FriendsState) => void) => on<FriendsState>('friends-update', h),
   friendInvite: (h: (p: FriendInvite) => void) => on<FriendInvite>('friends-invite', h),
@@ -201,6 +202,10 @@ export const api = {
   openFile: (path: string) => call<void>('open_file', { path }),
   news: () => call<NewsItem[]>('mc_news'),
   modpackVersions: (projectId: string) => call<PackVersion[]>('modpack_versions', { projectId }),
+  /** Карточки модпаков по id или имени; пропавших с Modrinth в ответе нет */
+  modpackInfos: (ids: string[]) => call<PackPick[]>('modpack_infos', { ids }),
+  /** Подборка «Рекомендуем» (ROADMAP 12) */
+  picks: () => call<{ picks: PackPick[] }>('picks_list'),
   modpackInstall: (projectId: string, accent: string, memoryMb: number, versionId?: string) =>
     call<Instance>('modpack_install', { projectId, accent, memoryMb, versionId: versionId ?? null }),
   mrpackImport: (accent: string, memoryMb: number) => call<Instance | null>('mrpack_import', { accent, memoryMb }),
@@ -319,7 +324,7 @@ export const api = {
   achievementsSync: (accountId: string, ids: string[]) =>
     call<{ achievements: { id: string; icon: string; name: string; desc: string; at: number }[]; total: number }>('achievements_sync', { accountId, ids }),
   /** «Пригласи друга»: me | enter {code} | device {played} (метку компьютера добавляет лаунчер); код блогера: promo/me | promo/enter {code} */
-  referral: <T = ReferralView>(accountId: string, action: 'me' | 'enter' | 'device' | 'promo/me' | 'promo/enter' | 'rate/me' | 'rate/vote' | 'badges/me' | 'badges/main' | 'badges/of' | 'events/going' | 'servers/report' | 'plus/me' | 'plus/cape' | 'plus/profile' | 'plus/vote' | 'plus/claim' | 'plus/trial', body?: Record<string, unknown>) =>
+  referral: <T = ReferralView>(accountId: string, action: 'me' | 'enter' | 'device' | 'promo/me' | 'promo/enter' | 'rate/me' | 'rate/vote' | 'badges/me' | 'badges/main' | 'badges/of' | 'events/going' | 'servers/report' | 'plus/me' | 'plus/cape' | 'plus/profile' | 'plus/vote' | 'plus/claim' | 'plus/trial' | 'orders/mine' | 'orders/create' | 'orders/accept' | 'orders/cancel', body?: Record<string, unknown>) =>
     call<T>('referral_call', { accountId, action, body: body ?? null }),
   holidayGift: (accountId: string) => call<{ gift: { item: string; name: string } | null; granted: boolean }>('holiday_gift', { accountId }),
   sharedSkinsGet: () => call<SharedSkins>('shared_skins_get'),
@@ -373,6 +378,14 @@ export async function windowAction(action: 'minimize' | 'maximize' | 'close') {
 }
 
 /** Карточка партнёрского сервера, как её отдаёт сервер Hytpotchi (servers.ts → publicView) */
+/** Модпак в «Рекомендуем» */
+export interface PackPick {
+  projectId: string
+  title: string
+  description: string
+  icon: string
+}
+
 export interface PartnerServerCard {
   id: string
   name: string

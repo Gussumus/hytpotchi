@@ -22,7 +22,7 @@ const API: &str = "https://api.modrinth.com/v2";
 /// Папки с контентом, который ищем на Modrinth
 const CONTENT_DIRS: &[&str] = &["mods", "resourcepacks", "shaderpacks"];
 /// Что кладём в overrides целиком
-const OVERRIDE_DIRS: &[&str] = &["config", "defaultconfigs", "kubejs"];
+pub(crate) const OVERRIDE_DIRS: &[&str] = &["config", "defaultconfigs", "kubejs"];
 
 #[derive(Deserialize)]
 struct VFile {
@@ -145,6 +145,9 @@ pub async fn export_mrpack(
         .and_then(|p| p.description.lines().next())
         .map_or("Собрано в Hytpotchi".to_string(), |line| line.chars().take(256).collect());
 
+    // Настройки игры проекта — только заданные автором строки, без личных настроек
+    let options = project.as_ref().and_then(|p| p.game.as_ref()).map(|g| studio::apply_options("", g));
+
     let index = serde_json::json!({
         "formatVersion": 1,
         "game": "minecraft",
@@ -164,6 +167,11 @@ pub async fn export_mrpack(
         let opts = zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         zip.start_file("modrinth.index.json", opts)?;
         zip.write_all(serde_json::to_string_pretty(&index)?.as_bytes())?;
+
+        if let Some(options) = options {
+            zip.start_file("overrides/options.txt", opts)?;
+            zip.write_all(options.as_bytes())?;
+        }
 
         for (name, path) in overrides {
             zip.start_file(name, opts)?;

@@ -41,6 +41,9 @@ export interface StoredModel extends CustomItem {
   status?: ModelStatus
   /** Почему админ отклонил */
   note?: string
+  /** Сделана по личному заказу (orders.ts); exclusive — её никому больше не выдают и не продают */
+  own?: 'order' | 'exclusive'
+  orderId?: string
 }
 
 export type ModelStatus = 'draft' | 'review' | 'rejected'
@@ -142,6 +145,7 @@ export async function setItemState(env: ModelsEnv, id: unknown, state: unknown) 
   const item = typeof id === 'string' ? CATALOG.find((c) => c.id === id) : undefined
   if (!item || item.draft) throw new ModelError('Нет такого предмета')
   if (!STATES.includes(state as ItemState)) throw new ModelError('Состояние: в продаже, снят с продажи или убран')
+  if (state === 'sale' && (await exclusiveIds(env)).has(item.id)) throw new ModelError('Это эксклюзивный личный заказ — продавать его нельзя')
   const now = await itemStates(env)
   const retired = new Set(now.retired)
   const removed = new Set(now.removed)
@@ -401,6 +405,7 @@ export async function saveModel(env: ModelsEnv, body: Record<string, unknown>, a
   }
   if (!prev && list.length >= MAX_MODELS) throw new ModelError(`Загружено уже ${MAX_MODELS} моделей — удалите ненужные`)
   const { model, files } = prepareModel(body, prev, who.nick)
+  if (prev?.own) Object.assign(model, { own: prev.own, orderId: prev.orderId })
   if (!who.staff) {
     // Изменённый черновик заново ждёт отправки на рассмотрение
     model.status = 'draft'
@@ -477,6 +482,36 @@ export async function publishModel(env: ModelsEnv, id: unknown, actor: ModelActo
     list.map((m) => (m.id === model.id ? rest : m)),
   )
   return listModels(env, actor)
+}
+
+/** Эксклюзивные предметы личных заказов: их не выдают и не продают никому, кроме заказчика */
+export async function exclusiveIds(env: ModelsEnv): Promise<Set<string>> {
+  return new Set((await readIndex(env)).filter((m) => m.own === 'exclusive').map((m) => m.id))
+}
+
+/**
+ * Личный заказ: черновик выходит из черновиков сразу снятым с продажи — в магазине он не был ни минуты.
+ * Повторный вызов с тем же заказом ничего не меняет (на случай сбоя посреди выдачи).
+ */
+export async function publishForOrder(env: ModelsEnv, id: unknown, order: { id: string; price: number; exclusive: boolean }) {
+  const list = await readIndex(env)
+  const model = list.find((m) => m.id === id)
+  if (!model) throw new ModelError('Такой модели нет', 404)
+  if (model.orderId === order.id && !model.status) return model
+  if (!model.status) throw new ModelError('Эта модель уже в магазине — под заказ нужен черновик')
+  if (BASE_CATALOG.some((c) => c.id === model.id)) throw new ModelError('Это встроенный предмет — под заказ нужна новая модель')
+  // Сначала «снят с продажи», потом список: наоборот предмет на миг оказался бы в магазине
+  const retired = [...new Set([...(await itemStates(env)).retired, model.id])]
+  await env.SKINS.put(RETIRED_KEY, JSON.stringify(retired))
+  setRetired(retired)
+  const { status: _s, note: _n, ...rest } = model
+  const own = order.exclusive ? ('exclusive' as const) : ('order' as const)
+  const ready: StoredModel = { ...rest, price: order.price, own, orderId: order.id }
+  await writeIndex(
+    env,
+    list.map((m) => (m.id === model.id ? ready : m)),
+  )
+  return ready
 }
 
 /** Админ: вернуть модель автору с комментарием, что исправить */

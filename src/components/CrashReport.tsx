@@ -7,7 +7,7 @@ import { api } from '../lib/ipc'
  * Уходит хвост лога (без пути к папке пользователя и токенов), причина от анализатора
  * и версии игры, загрузчика и лаунчера. Комментарий — по желанию.
  */
-export function CrashReport({ instanceId, onRepair }: { instanceId: string; onRepair?: () => void }) {
+export function CrashReport({ instanceId }: { instanceId: string }) {
   const crash = useStore((s) => s.crashes[instanceId])
   const account = useStore(activeAccount)
   const toast = useStore((s) => s.toast)
@@ -59,11 +59,6 @@ export function CrashReport({ instanceId, onRepair }: { instanceId: string; onRe
         </>
       ) : (
         <div className="row">
-          {onRepair && (
-            <button className="btn primary sm" onClick={onRepair}>
-              Починить сборку
-            </button>
-          )}
           <button className="btn ghost sm" onClick={() => setOpen(true)}>
             Отправить отчёт о вылете
           </button>

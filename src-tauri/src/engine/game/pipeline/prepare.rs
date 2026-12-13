@@ -5,7 +5,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::engine::accounts::session::{AccountStore, require};
-use crate::engine::accounts::vault::{TokenVault, game_session};
+use crate::engine::accounts::vault::{TokenVault, launch_session};
 use crate::engine::core::http::HttpClient;
 use crate::engine::core::paths::{instance_game_dir, instance_natives_dir, version_json_path};
 use crate::engine::game::install::{
@@ -90,6 +90,11 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
     };
 
     let mut instance = store::get(instance_id)?;
+    // Есть ли сеть — узнаём, пока готовимся: запуск из-за этого не ждёт
+    let offline_check = tokio::spawn({
+        let http = http.clone();
+        async move { crate::engine::core::online::is_offline(&http).await }
+    });
     let java_progress = |done: u64, total: Option<u64>| emit("java", done, total.unwrap_or(0));
     let file_progress = |stage: &str, done: u64, total: u64| emit(stage, done, total);
     let console = |line: String| {
@@ -181,7 +186,17 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
     emit("account", 0, 1);
     let accounts = app.state::<AccountStore>();
     let account = require(accounts.active())?;
-    let mut session = game_session(&http, &vault, &accounts, &account).await?;
+    let (mut session, old_login) = launch_session(&http, &vault, &accounts, &account).await?;
+    let offline = offline_check.await.unwrap_or(false);
+    let notice = match (offline, old_login) {
+        (true, _) => Some("Играем без интернета"),
+        (false, true) => Some("Нет связи с Microsoft — играем с прежним входом"),
+        _ => None,
+    };
+    if let Some(text) = notice {
+        console(text.into());
+        let _ = app.emit("launch-notice", text);
+    }
 
     // Скины и плащи аккаунтов Hytpotchi: authlib-injector (на любой версии, и на ванилле),
     // а если он недоступен — CustomSkinLoader (только в сборках с загрузчиком)
@@ -308,6 +323,13 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
             Ok(None) => {}
             Err(e) => console(format!("Общие настройки не перенесены: {e:#}")),
         }
+    }
+
+    // Настройки игры из проекта Studio: один раз после изменения, поверх общих
+    if let Err(e) = crate::engine::core::paths::instance_path(instance_id)
+        .and_then(|dir| crate::engine::profiles::studio::apply_pending(&dir, &instance_game_dir(instance_id)?))
+    {
+        console(format!("Настройки проекта не записаны: {e:#}"));
     }
 
     // Миры друзей — сразу в списке серверов игры

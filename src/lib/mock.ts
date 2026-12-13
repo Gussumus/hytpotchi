@@ -1,7 +1,8 @@
 // Демо-бэкенд для предпросмотра интерфейса в обычном браузере (без Tauri).
 import { ALL_ACHIEVEMENTS } from './achievements'
+import type { CustomOrder } from './orders'
 import type { Friend, FriendInvite, FriendPerson, FriendsState, FriendStatus } from './types'
-import type { Account, Instance, LaunchStage, LocalContent, SearchHit, StudioProject } from './types'
+import type { Account, CrashHint, Instance, LaunchStage, LocalContent, SearchHit, StudioProject } from './types'
 import cosmeticsDemo from './cosmetics-demo.json'
 
 type Handler = (payload: unknown) => void
@@ -26,6 +27,14 @@ export function mockDrop(names: string[]) {
     return ext === 'jar' ? 'mod' : ext === 'mrpack' ? 'modpack' : ext === 'png' ? 'skin' : 'unknown'
   }
   emit('files-dropped', droppedNames.map((name, index) => ({ index, name, kind: kindOf(name) })))
+}
+
+/** Демо: имитация вылета игры с объяснением (hint = null — причина неизвестна) */
+export function mockCrash(instanceId: string, hint: CrashHint | null) {
+  emit('game-exit', { instanceId, exitCode: 1, crashed: true, killed: false, playedSecs: 42, hint })
+}
+if (import.meta.env.DEV && typeof window !== 'undefined') {
+  ;(window as unknown as { hytCrashDemo: typeof mockCrash }).hytCrashDemo = mockCrash
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -262,7 +271,7 @@ const mockFriends: {
       online: true,
       status: 'busy',
       activity: { instance: 'Техно-сборка', mc: '1.12.2', loader: null },
-      host: null,
+      host: { address: 'play.example.org', world: 'Заводы', mc: '1.12.2', loader: null },
       lastSeen: Date.now(),
     },
     { id: 'f3', nick: 'Timur', online: false, status: 'offline', activity: null, host: null, lastSeen: Date.now() - 3 * 3600e3 },
@@ -280,6 +289,17 @@ const mockFriends: {
       pack: 'f'.repeat(64),
       instance: { name: 'Выживание', mc: '1.21.4', loader: 'fabric' },
       note: 'Заходи, строим базу!',
+    },
+    {
+      id: 'i2',
+      from: 'f2',
+      fromNick: 'Maks_Q',
+      at: Date.now(),
+      address: 'old.example.org',
+      relay: false,
+      pack: null,
+      instance: { name: 'Техно-сборка', mc: '1.12.2', loader: null },
+      note: null,
     },
   ],
 }
@@ -322,6 +342,16 @@ function pickBrowserFile(accept: string): Promise<File | null> {
 let demoCosmetics: string[] = ['top_hat']
 // Демо-магазин: «оплата» проходит на второй проверке статуса
 let demoOwned: string[] = []
+/** «Рекомендуем» (ROADMAP 12): что «есть» на демо-Modrinth и что стоит в подборке */
+const demoPackInfos = [
+  { projectId: 'FAbricOp', slug: 'fabulously-optimized', title: 'Fabulously Optimized', description: 'Больше FPS и удобные мелочи поверх обычной игры.', icon: '' },
+  { projectId: 'CobbleMn', slug: 'cobblemon-fabric', title: 'Cobblemon', description: 'Покемоны в Minecraft: ловите, тренируйте и сражайтесь.', icon: '' },
+  { projectId: 'BetterMc', slug: 'better-mc', title: 'Better MC', description: 'Новые биомы, боссы и приключения для долгой игры с друзьями.', icon: '' },
+]
+let demoPicks = [...demoPackInfos.slice(0, 2).map((p) => ({ projectId: p.projectId, title: p.title, description: p.description, icon: p.icon })),
+  // Нет на «Modrinth»: игроку не показывается, в админке — пометка
+  { projectId: 'GonePack', title: 'Удалённая сборка', description: 'Её убрали с Modrinth.', icon: '' },
+]
 const demoPayments = new Map<string, { item: string; checks: number; to?: string; done?: boolean }>()
 /** Демо: колокольчик прочитан до этого времени */
 let demoNoticesRead = 0
@@ -603,6 +633,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       ])
     }
     case 'modpack_install':
+      return mockCall<T>('mrpack_import', args)
     case 'drop_import': {
       const name = droppedNames[args.index as number]
       if (!name) throw new Error('Файл уже недоступен — перетащите его ещё раз')
@@ -660,6 +691,17 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'instance_set_cover':
     case 'instance_clear_cover':
       return r(instances.find((i) => i.id === args.id) ?? null)
+    // «Рекомендуем» (ROADMAP 12)
+    case 'picks_list':
+      return { picks: demoPicks } as T
+    case 'modpack_infos': {
+      await sleep(200)
+      const ids = args.ids as string[]
+      return r(ids.flatMap((id) => {
+        const known = demoPackInfos.find((p) => p.projectId === id || p.slug === id)
+        return known ? [{ projectId: known.projectId, title: known.title, description: known.description, icon: known.icon }] : []
+      }))
+    }
     // Партнёрские серверы (ROADMAP 16)
     case 'partner_servers':
       return { servers: demoServers.filter((x) => !x.hidden && !x.status.autoHidden).map(demoServerCard), bot: 'hytpotchi_bot' } as T
@@ -700,6 +742,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'referral_call': {
       await sleep(250)
       const body = (args.body ?? {}) as Record<string, unknown>
+      if (String(args.action).startsWith('orders/')) return demoOrder(String(args.action), body) as T
       // Hytpotchi Plus (ROADMAP 26)
       if (String(args.action).startsWith('plus/')) {
         const a = String(args.action)
@@ -1634,7 +1677,35 @@ function demoBadgesOf(nick: string) {
   return { badges, main, grant: m.grant, revoke: m.revoke }
 }
 
+/** Демо личных заказов (ROADMAP 42): один чужой заказ в админке, свой появляется после заявки */
+let demoOrders: CustomOrder[] = [
+  { id: 'demo1', nick: 'Steve', type: 'hat', desc: 'Шляпа в виде чайника, из носика идёт пар', links: ['https://example.com/teapot.png'], exclusive: true, status: 'new', created: Date.now() - 3_600_000, price: 0, paid: 0, edits: 0 },
+]
+function demoOrder(action: string, body: Record<string, unknown>): unknown {
+  const mine = () => demoOrders.filter((o) => o.nick !== 'Steve')
+  if (action === 'orders/create') {
+    demoOrders = [{ id: `demo${Date.now()}`, nick: 'Player', type: String(body.type), desc: String(body.desc), links: body.links as string[], exclusive: !!body.exclusive, status: 'new', created: Date.now(), price: 0, paid: 0, edits: 0, mayCancel: true }, ...demoOrders]
+  }
+  if (action === 'orders/accept') demoOrders = demoOrders.map((o) => (o.id === body.id ? { ...o, status: 'agreed' } : o))
+  if (action === 'orders/cancel') demoOrders = demoOrders.map((o) => (o.id === body.id ? { ...o, status: 'cancelled', mayCancel: false } : o))
+  if (action === 'orders/update') {
+    demoOrders = demoOrders.map((o): CustomOrder => {
+      if (o.id !== body.id) return o
+      if (body.action === 'note') return { ...o, note: String(body.note) }
+      if (body.action === 'price') return { ...o, price: Number(body.price), status: 'priced' }
+      if (body.action === 'paid') return { ...o, paid: o.price, status: o.status === 'agreed' ? 'work' : o.status, deadline: o.deadline ?? Date.now() + 14 * 86_400_000 }
+      if (body.action === 'review') return { ...o, status: 'review', mayCancel: false }
+      if (body.action === 'revise') return { ...o, status: 'work', edits: body.ours ? o.edits : o.edits + 1, price: !body.ours && o.edits >= 1 ? o.price + 200 : o.price }
+      if (body.action === 'cancel') return { ...o, status: 'cancelled', refund: o.paid || undefined, mayCancel: false }
+      return { ...o, refunded: true }
+    })
+  }
+  if (action === 'orders/deliver') demoOrders = demoOrders.map((o) => (o.id === body.id ? { ...o, status: 'done', item: String(body.item), mayCancel: false } : o))
+  return { orders: action === 'orders/mine' ? mine() : demoOrders }
+}
+
 function demoAdmin(action: string, body: Record<string, unknown>): unknown {
+  if (action === 'orders' || action.startsWith('orders/')) return demoOrder(action, body)
   if (action === 'shots') return { userId: 'u-demo', shots: demoFriendShots() }
   if (action === 'shots/get') return { data: demoPicture(String(body.id)).split(',')[1] }
   if (action.startsWith('moderation/')) return demoModeration(action, body)
@@ -1756,7 +1827,7 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
   switch (action) {
     case 'me': {
       const access = demoStaff()
-        ? ['support', 'stats', 'sales', 'models', 'themes', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'money', 'payouts', 'servers', 'partner', 'events', 'plus', ...(role === 'owner' ? ['server'] : []), 'telegram']
+        ? ['support', 'stats', 'sales', 'models', 'themes', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal', 'moderation', 'money', 'payouts', 'servers', 'partner', 'events', 'plus', 'picks', 'orders', ...(role === 'owner' ? ['server'] : []), 'telegram']
         : role === 'support'
           ? ['support', 'players', 'telegram']
           : role === 'designer'
@@ -2006,6 +2077,11 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
     case 'gift/targets':
     case 'gift/run':
       return demoEventsOp(action, body)
+    case 'picks':
+      return { picks: demoPicks }
+    case 'picks/save':
+      demoPicks = body.picks as typeof demoPicks
+      return { picks: demoPicks }
     case 'servers':
     case 'servers/approve':
     case 'servers/reject':

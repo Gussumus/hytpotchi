@@ -50,12 +50,12 @@ import { checkServers, eventsCron, handlePartners, notifyServerAdmins } from './
 import type { Connect } from './servers.ts'
 import { seasonKey, THEMES } from './holiday.ts'
 import { serveDownload } from './backup.ts'
-import { handleTelegram, refreshBotAfterDeploy } from './tgadmin.ts'
+import { handleTelegram, notifyTeam, refreshBotAfterDeploy } from './tgadmin.ts'
 import { achievements } from './achievements.ts'
 import { BadgeError, badgesOf, BADGES, MAX_BATCH, mainBadges, setMain } from './badges.ts'
 import { isModRequest, MemoCache } from './modcache.ts'
 import { beatAllowed, cronCheck, onBeat, telegramDiag } from './monitor.ts'
-import { serveModelFile, syncCatalog } from './cosmetics-custom.ts'
+import { exclusiveIds, serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
 import {
   animatedCapeFor, capeFor, claimTrial, exclusiveItems, giveTrial, plusConfig, plusOf, PlusError, plusReminders, plusView, publicPlus, setCapeMode, setProfile, votePlus,
@@ -421,7 +421,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
 
     // Партнёрские серверы: список и картинки для лаунчера (через релей), «Играть» (partners.ts)
-    if (path.startsWith('/cosmetics/servers/') || path.startsWith('/cosmetics/srvimg/') || path.startsWith('/cosmetics/evimg/') || path === '/cosmetics/events/list.json' || path === '/cosmetics/themes/list.json' || path.startsWith('/cosmetics/themebg/') || path === '/api/servers/play') {
+    if (path.startsWith('/cosmetics/servers/') || path === '/cosmetics/picks/list.json' || path.startsWith('/cosmetics/srvimg/') || path.startsWith('/cosmetics/evimg/') || path === '/cosmetics/events/list.json' || path === '/cosmetics/themes/list.json' || path.startsWith('/cosmetics/themebg/') || path === '/api/servers/play') {
       const res = await handlePartners(request, env, path)
       if (res) return res
     }
@@ -441,13 +441,22 @@ async function route(request: Request, env: Env): Promise<Response> {
     const adminRes = await handleAdmin(request, env, path)
     if (adminRes) return adminRes
 
-    if (path.startsWith('/api/friends/') || path.startsWith('/api/account/') || path.startsWith('/api/promo/') || path.startsWith('/api/rate/') || path === '/api/events/going' || path === '/api/servers/report') {
+    if (path.startsWith('/api/friends/') || path.startsWith('/api/account/') || path.startsWith('/api/promo/') || path.startsWith('/api/rate/') || path.startsWith('/api/orders/') || path === '/api/events/going' || path === '/api/servers/report') {
       if (!env.FRIENDS) return error('Аккаунты на этом сервере не включены — обновите его (wrangler deploy)', 501)
       const res = await hubOf(env).fetch(request)
       if (path === '/api/servers/report' && res.ok) {
         const { text } = (await res.json()) as { text: string }
         await notifyServerAdmins(env, text)
         return json({ ok: true })
+      }
+      // Личные заказы (orders.ts): о новой заявке и отмене сообщаем админам
+      if ((path === '/api/orders/create' || path === '/api/orders/cancel') && res.ok) {
+        const { order } = (await res.clone().json()) as { order: { nick: string; refund?: number } }
+        const text =
+          path === '/api/orders/create'
+            ? `🎨 ${order.nick} прислал заявку на личный заказ косметики. «Админ» → «Заказы».`
+            : `🎨 ${order.nick} отменил личный заказ${order.refund ? ` — вернуть ${order.refund} ₽` : ''}.`
+        await notifyTeam(env, new URL(request.url).origin, text, 'staff').catch(() => {})
       }
       // Новый владелец ника — старый скин с этим ником (от прежних офлайн-игроков) убираем
       // Лицензия привязана к аккаунту с другим ником — косметику в игре ищем и по нику лицензии
@@ -806,6 +815,8 @@ async function route(request: Request, env: Env): Promise<Response> {
         if (!NAME_RE.test(nick)) return error('Ник: 3–16 символов, латиница, цифры и _', 400)
         const unknown = [...grant, ...revoke].filter((id) => isDraft(id) || !CATALOG.some((c) => c.id === id))
         if (unknown.length) return error(`Нет такого предмета: ${unknown.join(', ')}`, 400)
+        const exclusive = await exclusiveIds(env)
+        if (grant.some((id) => exclusive.has(id))) return error('Это эксклюзивный личный заказ — выдать его можно только выдачей заказа', 400)
         // Сотрудникам выдаёт и забирает только владелец (ROADMAP 32)
         if ((grant.length || revoke.length) && !role.owner && (await isTeamNick(env, nick))) return error('Сотруднику предметы выдаёт только владелец', 403)
         let list = await owned(env, nick)

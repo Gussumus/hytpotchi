@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod media;
 pub mod mirror;
 pub mod netif;
+pub mod online;
 pub mod pace;
 pub mod paths;
 pub mod prefs;

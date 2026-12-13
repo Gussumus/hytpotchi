@@ -47,7 +47,7 @@ export function Sidebar() {
               key={id}
               className={`nav-item ${screen === id ? 'on' : ''}`}
               onClick={() => setScreen(id)}
-              title={i < 10 ? `${label} · Ctrl+${(i + 1) % 10}` : label}
+              title={`${id === 'studio' ? `${label} (бета)` : label}${i < 10 ? ` · Ctrl+${(i + 1) % 10}` : ''}`}
             >
               <span className="nav-icon">
                 <Icon size={20} />
@@ -55,7 +55,10 @@ export function Sidebar() {
                 {id === 'friends' && friendsBadge === 0 && onlineFriends > 0 && <span className="nav-online">{onlineFriends}</span>}
                 {id === 'admin' && adminUnread > 0 && <span className="nav-badge">{adminUnread}</span>}
               </span>
-              <span className="nav-label">{label}</span>
+              <span className="nav-label">
+                {label}
+                {id === 'studio' && <span className="nav-beta">бета</span>}
+              </span>
             </button>
           ))}
         </nav>

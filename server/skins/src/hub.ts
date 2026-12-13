@@ -55,9 +55,11 @@ import { EMPTY_MONITOR, type MonitorState } from './monitor.ts'
 import type { SalesConfig } from './sales.ts'
 import { ledgerRow } from './money.ts'
 import { ServerError, Servers, type PingResult } from './servers.ts'
+import { Picks } from './picks.ts'
 import { EventError, Events } from './events.ts'
 import { ThemeError, Themes } from './themes.ts'
 import { MakerError, Makers, type MakerShare } from './makers.ts'
+import { MODELER_PERCENT, OrderError, Orders } from './orders.ts'
 import { PayClaims } from './payclaim.ts'
 import { PlusIndex } from './plusindex.ts'
 
@@ -404,12 +406,15 @@ export class Hub {
   shots: Shots
   /** Партнёрские серверы (ROADMAP 16, 34, 38) */
   servers: Servers
+  /** «Рекомендуем» на «Главной» (ROADMAP 12) */
+  picks: Picks
   /** События и объявления по расписанию (ROADMAP 37, 6) */
   events: Events
   /** Платные темы лаунчера (ROADMAP 20, 36) */
   themes: Themes
   /** 3D-модельеры: процент с продаж и выплаты */
   makers: Makers
+  orders: Orders
   /** Счёт начисляют один раз (payclaim.ts, аудит 1.1) */
   payClaims: PayClaims
   /** Подписчики Plus: по записи на ник (plusindex.ts, аудит 1.2) */
@@ -432,9 +437,11 @@ export class Hub {
     this.admin = new AdminStore(storage, now)
     this.inbox = new Inbox(storage, now)
     this.servers = new Servers(storage, now)
+    this.picks = new Picks(storage)
     this.events = new Events(storage, now)
     this.themes = new Themes(storage, now)
     this.makers = new Makers(storage, now)
+    this.orders = new Orders(storage, now)
     this.payClaims = new PayClaims(storage, now)
     this.plusIndex = new PlusIndex(storage)
     this.referrals = new Referrals({
@@ -823,6 +830,23 @@ export class Hub {
         return { designers: await this.themes.designers() }
       case 'themes/percent':
         return { designer: await this.themes.setPercent(String(body.nick ?? ''), body.percent) }
+      // Личные заказы 3D-косметики (orders.ts)
+      case 'orders': {
+        const orders = await this.orders.list()
+        for (const o of orders) o.nick = (await this.user(o.userId))?.nick ?? o.nick
+        return { orders }
+      }
+      case 'orders/staff':
+        return { order: await this.orders.staff(body.id, body.action, body) }
+      case 'orders/deliverable': {
+        const order = await this.orders.deliverable(body.id)
+        return { order: { ...order, nick: (await this.user(order.userId))?.nick ?? order.nick } }
+      }
+      case 'orders/done': {
+        const order = await this.orders.done(body.id, String(body.item ?? ''))
+        await this.makers.order(`custom:${order.id}`, String(body.modeler ?? ''), order.paid, MODELER_PERCENT)
+        return { order }
+      }
       case 'makers':
         return { makers: await this.makers.list() }
       case 'makers/percent':
@@ -957,6 +981,11 @@ export class Hub {
       }
       case 'money':
         return { rows: await this.admin.ledger() }
+      // «Рекомендуем» (picks.ts): права проверяет воркер
+      case 'picks/list':
+        return { picks: await this.picks.list() }
+      case 'picks/save':
+        return { picks: await this.picks.save(body.picks) }
       // Партнёрские серверы (servers.ts): права проверяет воркер
       case 'servers/all': {
         const list = await this.servers.all()
@@ -1839,6 +1868,14 @@ export class Hub {
           return json(await this.inbox.list(me.id, me.created))
         case '/api/account/notices/read':
           return json(await this.inbox.markRead(me.id, body.at, me.created))
+        case '/api/orders/mine':
+          return json({ orders: await this.orders.mine(me.id) })
+        case '/api/orders/create':
+          return json({ order: await this.orders.create(me, body) })
+        case '/api/orders/accept':
+          return json({ order: await this.orders.accept(me.id, body.id, body.price) })
+        case '/api/orders/cancel':
+          return json({ order: await this.orders.cancel(me.id, body.id) })
         case '/api/friends/sync':
           return json(await this.sync(me, body))
         case '/api/friends/offline':
@@ -1918,7 +1955,7 @@ export class Hub {
           throw new HttpError(404, 'Нет такого действия')
       }
     } catch (e) {
-      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError || e instanceof ServerError || e instanceof EventError || e instanceof ThemeError || e instanceof MakerError) return json({ error: e.message }, e.status)
+      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError || e instanceof ServerError || e instanceof EventError || e instanceof ThemeError || e instanceof MakerError || e instanceof OrderError) return json({ error: e.message }, e.status)
       return json({ error: 'Внутренняя ошибка сервера' }, 500)
     }
   }

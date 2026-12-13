@@ -285,7 +285,7 @@ fn loader_title(loader: &str) -> &str {
 }
 
 /// Много объектов одним запросом: `projects` или `versions`
-async fn fetch_many<T: serde::de::DeserializeOwned>(http: &HttpClient, what: &str, ids: &[String]) -> Result<Vec<T>> {
+pub(super) async fn fetch_many<T: serde::de::DeserializeOwned>(http: &HttpClient, what: &str, ids: &[String]) -> Result<Vec<T>> {
     let mut out = Vec::new();
     for chunk in ids.chunks(BATCH) {
         let url = format!("{API}/{what}?ids={}", urlencoding::encode(&serde_json::to_string(chunk)?));
@@ -373,7 +373,7 @@ pub struct InstallReport {
 }
 
 /// Причина простыми словами; подробности — в логе
-fn plain_reason(e: &anyhow::Error) -> String {
+pub(super) fn plain_reason(e: &anyhow::Error) -> String {
     let network = e.chain().any(|c| c.is::<reqwest::Error>() || c.is::<NetFault>());
     if network { "Не скачался: нет связи с Modrinth".into() } else { format!("{}", e.root_cause()) }
 }
@@ -420,6 +420,8 @@ async fn install_versions(
             None => report.failed.push(FailedMod { version_id: id, reason: "Этой версии больше нет на Modrinth".into() }),
         }
     }
+
+    crate::engine::core::diskgate::check(jobs.iter().filter_map(|(v, _)| v.file()).map(|f| f.size).sum())?;
 
     let total = jobs.len() as u64;
     let mut index = load_index(instance_id);

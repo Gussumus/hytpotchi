@@ -280,6 +280,12 @@ pub async fn modpack_versions(http: State<'_, HttpClient>, project_id: String) -
     mrpack::pack_versions(&http, &project_id).await.map_err(err)
 }
 
+/// Карточки модпаков по id или ссылке-имени; пропавших с Modrinth в ответе нет (ROADMAP 12)
+#[command]
+pub async fn modpack_infos(http: State<'_, HttpClient>, ids: Vec<String>) -> CmdResult<Vec<mrpack::PackInfo>> {
+    mrpack::pack_infos(&http, &ids).await.map_err(err)
+}
+
 /// Установить модпак с Modrinth как новую сборку
 #[command]
 pub async fn modpack_install(

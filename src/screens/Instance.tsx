@@ -6,13 +6,13 @@ import type { Instance as InstanceT, LocalContent, Screenshot, WorldInfo } from 
 import { InstanceArt } from '../components/InstanceArt'
 import { PlayButton } from '../components/PlayButton'
 import { CrashReport } from '../components/CrashReport'
+import { CrashExplain } from '../components/CrashExplain'
 import { RepairModal, SpeedupModal } from '../components/InstanceTools'
 import { Console } from '../components/Console'
 import { InstalledList } from './Content'
 import { ServersTab, UpdatesPanel } from '../components/InstanceExtras'
 import { compressShot } from '../lib/shotcompress'
 import {
-  IconAlert,
   IconArchive,
   IconClock,
   IconCoffee,
@@ -33,8 +33,7 @@ import {
 function Hero({ inst }: { inst: InstanceT }) {
   const setModal = useStore((s) => s.setModal)
   const error = useStore((s) => s.errors[inst.id])
-  const hint = useStore((s) => s.hints[inst.id])
-  const setTab = useStore((s) => s.setInstanceTab)
+  const crashed = useStore((s) => s.crashes[inst.id])
   const accent = inst.accent ?? '#3ddc84'
   const java = guessJava(inst.gameVersion)
   const [tool, setTool] = useState<'speed' | 'repair' | null>(null)
@@ -64,17 +63,12 @@ function Hero({ inst }: { inst: InstanceT }) {
           </span>
           <span>Последний запуск: {timeAgo(inst.lastPlayed)}</span>
         </div>
-        {hint ? (
-          <button className="hero-error hint" onClick={() => setTab('console')}>
-            <IconAlert size={16} />
-            <span>
-              <strong>{hint.title}.</strong> {hint.hint}
-            </span>
-          </button>
+        {crashed ? (
+          <CrashExplain inst={inst} onRepair={() => setTool('repair')} />
         ) : (
           error && <div className="hero-error">{error}</div>
         )}
-        <CrashReport instanceId={inst.id} onRepair={() => setTool('repair')} />
+        <CrashReport instanceId={inst.id} />
         <div className="hero-actions">
           <PlayButton inst={inst} />
           <button className="glass-btn" onClick={() => setModal({ type: 'edit', id: inst.id })} title="Настройки сборки">

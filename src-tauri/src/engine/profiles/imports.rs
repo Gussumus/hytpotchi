@@ -185,6 +185,16 @@ fn count_files(path: &Path) -> u64 {
     walkdir::WalkDir::new(path).into_iter().flatten().filter(|e| e.file_type().is_file()).count() as u64
 }
 
+fn files_size(path: &Path) -> u64 {
+    walkdir::WalkDir::new(path)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_type().is_file())
+        .filter_map(|e| e.metadata().ok())
+        .map(|m| m.len())
+        .sum()
+}
+
 /// Создать сборку и перенести файлы. `progress(сделано, всего)`
 pub fn import(
     detected: &Detected,
@@ -193,16 +203,17 @@ pub fn import(
     accent: Option<String>,
     progress: &dyn Fn(u64, u64),
 ) -> Result<Instance> {
-    let mut inst = store::create(&detected.name, game_version, detected.loader.clone(), memory_mb, accent)?;
-    inst.loader_version = detected.loader_version.clone();
-    store::save(&inst)?;
-    let target = instance_game_dir(&inst.id)?;
-
     let items: Vec<PathBuf> = COPY_ITEMS
         .iter()
         .map(|i| detected.game_dir.join(i))
         .filter(|p| p.exists())
         .collect();
+    crate::engine::core::diskgate::check(items.iter().map(|p| files_size(p)).sum())?;
+
+    let mut inst = store::create(&detected.name, game_version, detected.loader.clone(), memory_mb, accent)?;
+    inst.loader_version = detected.loader_version.clone();
+    store::save(&inst)?;
+    let target = instance_game_dir(&inst.id)?;
     let total: u64 = items.iter().map(|p| count_files(p)).sum();
     let mut done = 0u64;
     progress(0, total);

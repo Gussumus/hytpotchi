@@ -692,6 +692,14 @@ fn classify(e: &anyhow::Error) -> Failure {
     }
 }
 
+/// Сбой связи (нет сети, тайм-аут, обрыв), а не ответ сервера вроде «вход отклонён»
+pub fn is_network_error(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| match c.downcast_ref::<reqwest::Error>() {
+        Some(r) => r.status().is_none() && (r.is_connect() || r.is_timeout() || r.is_request() || r.is_body()),
+        None => matches!(c.downcast_ref::<NetFault>(), Some(NetFault::Stall(_))),
+    })
+}
+
 fn host_of(url: &str) -> String {
     url::Url::parse(url)
         .ok()

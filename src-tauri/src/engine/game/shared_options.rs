@@ -8,6 +8,9 @@
 //! - между сборками одной версии (1.20.1 и 1.20.4 — одна «1.20») переносим почти всё;
 //! - между разными — только строки, которые все версии понимают одинаково (STABLE), язык и клавиши —
 //!   с переводом в формат версии (ru_RU ↔ ru_ru, коды клавиш до 1.13 ↔ key.keyboard.* — только совпадающий).
+//!
+//! В options.txt обязана быть строка `version:` (номер формата). Без неё игра считает файл древним,
+//! не может разобрать клавиши `key.keyboard.*` и сбрасывает все настройки на стандартные.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -64,6 +67,9 @@ pub struct SharedOptions {
     pub instance_name: String,
     /// Когда запомнили (RFC 3339)
     pub at: String,
+    /// Строка `version:` из options.txt той сборки (формат настроек)
+    #[serde(default)]
+    pub data_version: Option<String>,
     pub options: BTreeMap<String, String>,
 }
 
@@ -146,6 +152,24 @@ pub fn merge(target: &str, shared: &SharedOptions, to_version: &str) -> String {
     out
 }
 
+/// Значение строки `version:` — номер формата настроек
+fn data_version(text: &str) -> Option<String> {
+    parse(text).into_iter().find(|(k, _)| k == "version").map(|(_, v)| v)
+}
+
+/// Готовый options.txt для сборки. Если своей строки `version:` у него нет (сборку ещё не запускали),
+/// берём номер формата источника; не знаем и его — клавиши не переносим, чтобы игра не сбросила всё
+fn build_file(current: &str, shared: &SharedOptions, to_version: &str, source_version: Option<&str>) -> String {
+    let merged = merge(current, shared, to_version);
+    if data_version(&merged).is_some() {
+        return merged;
+    }
+    match source_version {
+        Some(v) => format!("version:{v}\n{merged}"),
+        None => merged.split_inclusive('\n').filter(|l| !l.starts_with("key_")).collect(),
+    }
+}
+
 pub fn load() -> Option<SharedOptions> {
     let data = std::fs::read(app_dir().ok()?.join(FILE)).ok()?;
     serde_json::from_slice(&data).ok()
@@ -166,6 +190,7 @@ pub fn capture(instance: &Instance) -> Result<bool> {
     let Ok(text) = std::fs::read_to_string(&path) else {
         return Ok(false);
     };
+    let data_version = data_version(&text);
     let options: BTreeMap<String, String> = parse(&text)
         .into_iter()
         .filter(|(k, _)| !PER_INSTANCE.contains(&k.as_str()))
@@ -178,6 +203,7 @@ pub fn capture(instance: &Instance) -> Result<bool> {
         instance_id: instance.id.clone(),
         instance_name: instance.name.clone(),
         at: chrono::Utc::now().to_rfc3339(),
+        data_version,
         options,
     })?;
     Ok(true)
@@ -192,15 +218,20 @@ pub fn apply(instance: &Instance) -> Result<Option<String>> {
         return Ok(None);
     }
     let dir = instance_game_dir(&instance.id)?;
-    write_options(&dir, &shared, &instance.game_version)?;
+    // Настройки, запомненные старым лаунчером, номера формата не хранят — берём из сборки-источника
+    let source_version = shared.data_version.clone().or_else(|| {
+        let file = instance_game_dir(&shared.instance_id).ok()?.join("options.txt");
+        data_version(&std::fs::read_to_string(file).ok()?)
+    });
+    write_options(&dir, &shared, &instance.game_version, source_version.as_deref())?;
     Ok(Some(shared.instance_name))
 }
 
-fn write_options(dir: &Path, shared: &SharedOptions, version: &str) -> Result<()> {
+fn write_options(dir: &Path, shared: &SharedOptions, version: &str, source_version: Option<&str>) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join("options.txt");
     let current = std::fs::read_to_string(&path).unwrap_or_default();
-    let next = merge(&current, shared, version);
+    let next = build_file(&current, shared, version, source_version);
     if next != current {
         let tmp = dir.join("options.txt.hyt-tmp");
         std::fs::write(&tmp, &next)?;
@@ -230,6 +261,7 @@ mod tests {
             instance_id: "a".into(),
             instance_name: "A".into(),
             at: String::new(),
+            data_version: None,
             options: opts.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
         }
     }
@@ -261,6 +293,25 @@ mod tests {
     fn per_instance_lines_never_move() {
         let s = shared("1.20.1", &[("version", "3465"), ("lastServer", "mc.example.org"), ("resourcePacks", "[]")]);
         assert_eq!(merge("version:1343\n", &s, "1.20.1"), "version:1343\n");
+    }
+
+    #[test]
+    fn new_instance_always_gets_a_format_number() {
+        let s = shared("1.20.1", &[("key_key.jump", "key.keyboard.space"), ("lang", "ru_ru")]);
+        assert_eq!(build_file("", &s, "1.20.4", Some("3465")), "version:3465\nkey_key.jump:key.keyboard.space\nlang:ru_ru\n");
+        // У сборки свой номер формата — он главный
+        let own = build_file("version:3700\n", &s, "1.20.4", Some("3465"));
+        assert!(own.starts_with("version:3700\n") && !own.contains("3465"));
+        // Файл с одной строкой заставки (её пишет лаунчер до первого запуска игры) тоже без номера
+        assert!(build_file("darkMojangStudiosBackground:true\n", &s, "1.20.1", Some("3465")).starts_with("version:3465\n"));
+        // Номер формата неизвестен — без клавиш, иначе игра сбросит всё
+        assert_eq!(build_file("", &s, "1.20.1", None), "lang:ru_ru\n");
+    }
+
+    #[test]
+    fn capture_remembers_the_format_number() {
+        assert_eq!(data_version("version:3465\r\nfov:0.0\r\n"), Some("3465".into()));
+        assert_eq!(data_version("fov:0.0\n"), None);
     }
 
     #[test]

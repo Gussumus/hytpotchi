@@ -49,6 +49,7 @@ const OPS: Record<string, string> = {
   'models/reject': '3D-модель отклонена',
   'models/wear': '3D-модель: примерка',
   cosmetics: 'Выдал / забрал косметику',
+  'picks/save': '«Рекомендуем»: подборка изменена',
 }
 
 const SOURCES: Record<string, string> = { launcher: 'лаунчер', telegram: 'Telegram' }

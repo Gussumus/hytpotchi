@@ -89,6 +89,7 @@ await assert.rejects(hub2.forward(fwd, 10), (e) => e.status === 503)
 
 // Лаунчер и мод без VPN: https://<сайт>/hyt-api/<путь> → релей → связь (parseApi)
 assert.equal(apiPathAllowed('/api/friends/sync'), true)
+assert.equal(apiPathAllowed('/api/orders/mine'), true)
 assert.equal(apiPathAllowed('/api/admin/players?x=1'), true)
 assert.equal(apiPathAllowed('/api/cosmetics/catalog?retired=1'), true)
 assert.equal(apiPathAllowed('/cosmetics/jester_hat/tex0.png'), true)

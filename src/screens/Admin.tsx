@@ -14,6 +14,7 @@ import { ShotsAdmin } from '../components/ShotsAdmin'
 import { ModerationAdmin } from '../components/ModerationAdmin'
 import { MoneyAdmin } from '../components/MoneyAdmin'
 import { PartnerAdmin, ServersAdmin } from '../components/ServersAdmin'
+import { PicksAdmin } from '../components/PicksAdmin'
 import { AnnounceQueue, EventsAdmin, GiftAll } from '../components/EventsAdmin'
 import { ThemesAdmin } from '../components/ThemesAdmin'
 import { MyMakerEarnings, PayeesPanel, PayoutsTab } from '../components/PayoutsAdmin'
@@ -23,6 +24,7 @@ import { PromoAdmin, SmmAdmin } from '../components/SmmAdmin'
 // Конвертер моделей тяжёлый (glTF + упрощение сетки) — грузим, только когда открыли вкладку
 const ModelsAdmin = lazy(() => import('../components/ModelsAdmin').then((m) => ({ default: m.ModelsAdmin })))
 import { Thread, type SupportThread } from '../components/Support'
+import { OrdersAdmin } from '../components/OrdersAdmin'
 import { PageHead } from '../components/PageHead'
 import { BadgeMark, PlayerBadgesAdmin } from '../components/Badges'
 import { isPlusNick, useMainBadges, type PlayerBadges } from '../lib/badges'
@@ -81,6 +83,8 @@ type Tab =
   | 'plus'
   | 'payouts'
   | 'partner'
+  | 'orders'
+  | 'picks'
 
 /** Разделы, сгруппированные по смыслу, — в боковом меню админки */
 const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }[] }[] = [
@@ -96,6 +100,7 @@ const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }
   {
     title: 'Магазин',
     tabs: [
+      { id: 'orders', label: 'Заказы', icon: <IconInbox size={15} /> },
       { id: 'money', label: 'Деньги', icon: <IconReceipt size={15} /> },
       { id: 'payouts', label: 'Выплаты', icon: <IconWallet size={15} /> },
       { id: 'sales', label: 'Акции', icon: <IconPercent size={15} /> },
@@ -110,6 +115,7 @@ const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }
       { id: 'smm', label: 'SMM', icon: <IconMegaphone size={15} /> },
       { id: 'promo', label: 'Блогеры', icon: <IconUsers size={15} /> },
       { id: 'events', label: 'События', icon: <IconClock size={15} /> },
+      { id: 'picks', label: 'Рекомендуем', icon: <IconPackage size={15} /> },
       { id: 'servers', label: 'Серверы', icon: <IconServer size={15} /> },
       { id: 'partner', label: 'Мой сервер', icon: <IconServer size={15} /> },
       { id: 'announce', label: 'Объявление', icon: <IconMegaphone size={15} /> },
@@ -262,6 +268,8 @@ export function Admin() {
         {tab === 'promo' && <PromoAdmin accountId={account.id} />}
         {tab === 'servers' && <ServersAdmin accountId={account.id} />}
         {tab === 'partner' && <PartnerAdmin accountId={account.id} />}
+        {tab === 'picks' && <PicksAdmin accountId={account.id} />}
+        {tab === 'orders' && <OrdersAdmin accountId={account.id} />}
         {tab === 'money' && <MoneyAdmin accountId={account.id} />}
         {tab === 'payouts' && <PayoutsTab accountId={account.id} owner={admin.owner} canPay={admin.owner || admin.roles.includes('accountant')} />}
         {tab === 'plus' && <PlusAdmin accountId={account.id} canEdit={staff} />}

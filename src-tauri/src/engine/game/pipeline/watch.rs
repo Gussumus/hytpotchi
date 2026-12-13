@@ -224,7 +224,8 @@ impl GameWatcher {
                         text.push_str(&report);
                     }
                 }
-                crashcause::analyze(&text)
+                let memory_mb = crate::engine::profiles::store::get(&instance_id).ok().map(|i| i.memory_mb);
+                crashcause::analyze_for(&text, memory_mb)
             } else {
                 None
             };

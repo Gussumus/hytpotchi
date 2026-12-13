@@ -10,6 +10,7 @@ import { PageHead } from '../components/PageHead'
 import { CosmeticThumb } from '../components/CosmeticThumb'
 import { ThemesShop } from '../components/ThemesShop'
 import { Outfits } from '../components/Outfits'
+import { CustomOrderModal } from '../components/CustomOrder'
 import type { WearResult } from '../lib/outfits'
 
 /** Фильтры витрины: по месту на персонаже и «моё» */
@@ -91,6 +92,8 @@ export function Cosmetics() {
   /** Подарок: открыто ли поле ника и что в нём */
   const [giftTo, setGiftTo] = useState<string | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
+  /** «Свой предмет» — личный заказ (ROADMAP 42) */
+  const [orderOpen, setOrderOpen] = useState(false)
 
   // Надетое: что хотим (уже на экране) и что последним подтвердил сервер.
   // Запросы на сервер идут строго по одному — иначе ответ старого запроса мог прийти последним
@@ -375,10 +378,14 @@ export function Cosmetics() {
         title="Косметика"
         subtitle="Видна игрокам Hytpotchi в сборках Fabric и Quilt на 1.16.5, на всех версиях от 1.18.2 до 1.21.4 и на 26.3, а также Forge 1.20.1 — мод лаунчер ставит сам"
       >
+        <button className="btn ghost" onClick={() => setOrderOpen(true)}>
+          <IconCrown size={16} /> Свой предмет
+        </button>
         <button className="btn ghost" onClick={() => setHistoryOpen(true)}>
           <IconReceipt size={16} /> Мои покупки
         </button>
       </PageHead>
+      {orderOpen && <CustomOrderModal accountId={account.id} onClose={() => setOrderOpen(false)} />}
       {historyOpen && <PurchaseHistory accountId={account.id} catalog={catalog} sales={sales} themes={themes} onClose={() => setHistoryOpen(false)} />}
 
       <div className="shop-layout">

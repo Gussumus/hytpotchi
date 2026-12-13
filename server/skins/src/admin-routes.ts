@@ -70,6 +70,8 @@ import { cleanConfig } from './referral.ts'
 import {
   approveModel,
   deleteModel,
+  exclusiveIds,
+  publishForOrder,
   listModels,
   ModelError,
   ownDraft,
@@ -82,6 +84,7 @@ import {
   submitModel,
   type ModelActor,
 } from './cosmetics-custom.ts'
+import type { Order } from './orders.ts'
 import { activeSales, cleanCustomSale, EMPTY_SALES, salesOverview, type SalesConfig } from './sales.ts'
 import { activeHoliday, cleanHolidayConfig, EMPTY_HOLIDAY, type HolidayConfig } from './holiday.ts'
 import { downloadToken, listSnapshots, runBackup, type BackupEnv } from './backup.ts'
@@ -319,7 +322,7 @@ export interface StaffRole {
 /** Разделы вкладки «Админ» (у владельца и админов — все) */
 const ALL_TABS = [
   'support', 'stats', 'sales', 'models', 'smm', 'players', 'crashes', 'admins', 'announce', 'journal',
-  'moderation', 'servers', 'money', 'payouts', 'themes', 'events', 'plus',
+  'moderation', 'servers', 'money', 'payouts', 'themes', 'events', 'plus', 'picks', 'orders',
 ]
 /** Действия «Поддержки»: обращения, карточка игрока (смотреть, блокировать) и отчёт о вылете из обращения */
 const SUPPORT_OPS = [
@@ -598,11 +601,13 @@ const READ_OPS = new Set([
   'themes/designers',
   'makers',
   'makers/me',
+  'orders',
   'events',
   'announce/queue',
   'gift/targets',
   'servers',
   'servers/health',
+  'picks',
   'partner',
   'money',
   'money/csv',
@@ -673,6 +678,7 @@ export function brief(value: unknown, limit = 400): string {
 async function beforeOf(env: AdminEnv, op: string, body: Record<string, unknown>): Promise<string | null> {
   try {
     if (op === 'announce') return brief((await hubAdmin<{ announcement: { text: string } | null }>(env, 'announce')).announcement?.text ?? null)
+    if (op === 'picks/save') return brief((await hubAdmin<{ picks: { title: string }[] }>(env, 'picks/list')).picks.map((p) => p.title))
     if (op === 'holiday/set') return brief((await hubAdmin<{ config: unknown }>(env, 'holiday')).config)
     if (op === 'referral/set') return brief((await hubAdmin<{ config: unknown }>(env, 'referral')).config)
     if (op === 'sales/save' || op === 'sales/delete' || op === 'sales/holiday') {
@@ -726,6 +732,12 @@ export async function journaled(
     ok: res.ok, error, source,
   })
   return res
+}
+
+/** Ник заказчика сейчас (мог смениться после заявки) */
+async function orderNick(env: AdminEnv, order: Order): Promise<string> {
+  const { orders } = await hubAdmin<{ orders: Order[] }>(env, 'orders')
+  return orders.find((o) => o.id === order.id)?.nick ?? order.nick
 }
 
 /** Действие админки (права уже проверены) */
@@ -1072,6 +1084,8 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         const items = Array.isArray(body.items) ? body.items.map(String) : []
         const bad = items.find((id) => !CATALOG.some((c) => c.id === id && !c.draft))
         if (bad) return json({ error: `Нет такого предмета: ${bad}` }, 400)
+        const exclusive = await exclusiveIds(env)
+        if (items.some((id) => exclusive.has(id))) return json({ error: 'Эксклюзивный личный заказ не может быть призом' }, 400)
         return json(await hubAdmin(env, 'events/prizes/set', { items }))
       }
       case 'events/trust':
@@ -1100,6 +1114,7 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
       case 'gift/run': {
         const item = CATALOG.find((c) => c.id === body.item && !c.draft)
         if (!item) return json({ error: 'Нет такого предмета' }, 400)
+        if ((await exclusiveIds(env)).has(item.id)) return json({ error: 'Это эксклюзивный личный заказ — дарить его нельзя' }, 400)
         const nicks = (Array.isArray(body.nicks) ? body.nicks : []).map(String).filter((n: string) => NAME_RE.test(n)).slice(0, 100)
         const got: string[] = []
         for (const nick of nicks) {
@@ -1114,7 +1129,41 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         return json({ granted: got.length, notified: sent, count: nicks.length })
       }
 
+      // ---------- Личные заказы 3D-косметики (ROADMAP 42, orders.ts) ----------
+      // Только владелец и админы: здесь отмечают деньги (mayRun пускает остальных лишь по списку ops)
+      case 'orders':
+        return json(await hubAdmin(env, 'orders'))
+      case 'orders/update': {
+        const r = await hubAdmin<{ order: Order }>(env, 'orders/staff', { id: body.id, action: body.action, price: body.price, note: body.note, ours: body.ours })
+        const o = r.order
+        const text =
+          body.action === 'price'
+            ? `Личный заказ: цена ${o.price} ₽. Подтвердите в «Косметике»`
+            : body.action === 'review'
+              ? 'Личный заказ: черновик готов и проверяется. Картинку пришлём в поддержку'
+              : body.action === 'cancel'
+                ? 'Личный заказ отменён' + (o.refund ? `, вернём ${o.refund} ₽` : '')
+                : null
+        if (text) await hubAdmin(env, 'notify/many', { nicks: [await orderNick(env, o)], kind: 'gift', text }).catch(() => {})
+        return json(r)
+      }
+      // Выдать: черновик → снят с продажи → заказчику; модельеру 20% с оплаченного
+      case 'orders/deliver': {
+        const { order } = await hubAdmin<{ order: Order }>(env, 'orders/deliverable', { id: body.id })
+        const model = await publishForOrder(env, body.item, order)
+        const list = await owned(env, order.nick)
+        if (!list.includes(model.id)) await setOwned(env, order.nick, [...list, model.id])
+        const done = await hubAdmin(env, 'orders/done', { id: order.id, item: model.id, modeler: model.author ?? '' })
+        await hubAdmin(env, 'notify/many', { nicks: [order.nick], kind: 'gift', text: `🎁 Личный заказ готов: «${model.name}» — уже в «Косметике»` }).catch(() => {})
+        return json(done)
+      }
+
       // ---------- Партнёрские серверы (ROADMAP 16, 34, 38; partners.ts) ----------
+      // «Рекомендуем» (ROADMAP 12): только владелец и админы — ни у одной роли этих действий нет
+      case 'picks':
+        return json(await hubAdmin(env, 'picks/list'))
+      case 'picks/save':
+        return json(await hubAdmin(env, 'picks/save', { picks: body.picks }))
       case 'servers':
         return json(await hubAdmin(env, 'servers/all'))
       case 'servers/health':
@@ -1185,8 +1234,12 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         await hubAdmin(env, 'notify', { nick: target, kind: 'gift', text: `⭐ Вам выдан Hytpotchi Plus на ${Number(body.days)} дн.` }).catch(() => {})
         return json({ nick: target, until: rec.until })
       }
-      case 'plus/config':
+      case 'plus/config': {
+        const exclusive = await exclusiveIds(env)
+        const chosen = [body.item, ...(Array.isArray(body.options) ? body.options : [])]
+        if (chosen.some((id) => exclusive.has(String(id)))) return json({ error: 'Эксклюзивный личный заказ не может быть предметом Plus' }, 400)
         return json(await plusAdminConfig(env, body))
+      }
       case 'plus/cape': {
         if (body.data === null) return json(await plusAdminConfig(env, { capeHash: null }))
         const bytes = Uint8Array.from(atob(String(body.data ?? '')), (c) => c.charCodeAt(0))

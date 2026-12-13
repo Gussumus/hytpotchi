@@ -24,6 +24,85 @@ pub struct Meta {
     pub changelog: String,
     pub created_at: String,
     pub updated_at: String,
+    /// Настройки игры проекта (продвинутый режим): уходят в options.txt и в .mrpack
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<GameOptions>,
+    /// Настройки ещё не записаны в options.txt: запишем перед следующим запуском
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub game_pending: bool,
+}
+
+/// Настройки игры, которые задаёт автор проекта. Чего нет, то оставляем как есть.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameOptions {
+    /// Дальность прорисовки, чанки
+    pub render_distance: Option<u32>,
+    /// Угол обзора, градусы
+    pub fov: Option<u32>,
+    /// Яркость, проценты
+    pub brightness: Option<u32>,
+    /// Масштаб интерфейса; 0 — авто
+    pub gui_scale: Option<u32>,
+    /// Предел кадров; 260 — без предела
+    pub max_fps: Option<u32>,
+}
+
+impl GameOptions {
+    fn cleaned(self) -> Self {
+        GameOptions {
+            render_distance: self.render_distance.map(|v| v.clamp(2, 32)),
+            fov: self.fov.map(|v| v.clamp(30, 110)),
+            brightness: self.brightness.map(|v| v.min(100)),
+            gui_scale: self.gui_scale.map(|v| v.min(4)),
+            max_fps: self.max_fps.map(|v| v.clamp(10, 260)),
+        }
+    }
+
+    /// Строки options.txt в том виде, как их пишет игра
+    fn lines(&self) -> Vec<(&'static str, String)> {
+        [
+            ("renderDistance", self.render_distance.map(|v| v.to_string())),
+            // В файле угол обзора хранится долей: 0.0 = 70°, 1.0 = 110°
+            ("fov", self.fov.map(|v| format!("{:?}", (f64::from(v) - 70.0) / 40.0))),
+            ("gamma", self.brightness.map(|v| format!("{:?}", f64::from(v) / 100.0))),
+            ("guiScale", self.gui_scale.map(|v| v.to_string())),
+            ("maxFps", self.max_fps.map(|v| v.to_string())),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| Some((k, v?)))
+        .collect()
+    }
+}
+
+/// options.txt с настройками проекта; остальные строки не меняются
+pub fn apply_options(current: &str, game: &GameOptions) -> String {
+    let mut lines = crate::engine::game::shared_options::parse(current);
+    for (key, value) in game.lines() {
+        match lines.iter_mut().find(|(k, _)| k == key) {
+            Some(line) => line.1 = value,
+            None => lines.push((key.to_string(), value)),
+        }
+    }
+    lines.iter().map(|(k, v)| format!("{k}:{v}\n")).collect()
+}
+
+/// Перед запуском: записать ещё не применённые настройки проекта в options.txt.
+/// Дальше их меняет сам игрок в игре — повторно не пишем.
+pub fn apply_pending(dir: &Path, game_dir: &Path) -> Result<bool> {
+    let Some(mut meta) = read(dir)? else { return Ok(false) };
+    let Some(game) = meta.game.clone().filter(|_| meta.game_pending) else {
+        return Ok(false);
+    };
+    std::fs::create_dir_all(game_dir)?;
+    let path = game_dir.join("options.txt");
+    let current = std::fs::read_to_string(&path).unwrap_or_default();
+    let tmp = game_dir.join("options.txt.hyt-tmp");
+    std::fs::write(&tmp, apply_options(&current, &game))?;
+    std::fs::rename(tmp, path)?;
+    meta.game_pending = false;
+    write(dir, &meta)?;
+    Ok(true)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -32,6 +111,8 @@ pub struct Patch {
     pub version: Option<String>,
     pub description: Option<String>,
     pub changelog: Option<String>,
+    /// Заменяет настройки игры целиком; все поля пустые — не задавать их
+    pub game: Option<GameOptions>,
 }
 
 impl Meta {
@@ -42,6 +123,8 @@ impl Meta {
             changelog: String::new(),
             created_at: now.into(),
             updated_at: now.into(),
+            game: None,
+            game_pending: false,
         }
     }
 }
@@ -89,6 +172,11 @@ pub fn save(dir: &Path, patch: Patch) -> Result<Meta> {
     if let Some(v) = patch.changelog {
         meta.changelog = clean_text(&v, MAX_CHANGELOG, "Список изменений")?;
     }
+    if let Some(game) = patch.game {
+        let game = game.cleaned();
+        meta.game_pending = game != GameOptions::default();
+        meta.game = meta.game_pending.then_some(game);
+    }
     meta.updated_at = now;
 
     let path = dir.join(FILE);
@@ -96,10 +184,16 @@ pub fn save(dir: &Path, patch: Patch) -> Result<Meta> {
     if broken {
         std::fs::rename(&path, dir.join("studio.json.bad")).context("Файл проекта повреждён")?;
     }
-    let tmp = dir.join("studio.json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&meta)?)?;
-    std::fs::rename(tmp, path)?;
+    write(dir, &meta)?;
     Ok(meta)
+}
+
+/// Записать описание проекта как есть (после проверки значений)
+pub fn write(dir: &Path, meta: &Meta) -> Result<()> {
+    let tmp = dir.join("studio.json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(meta)?)?;
+    std::fs::rename(tmp, dir.join(FILE))?;
+    Ok(())
 }
 
 /// Убрать сборку из Studio: удаляется только описание проекта
@@ -115,7 +209,7 @@ mod tests {
     use super::*;
 
     fn patch(version: &str, description: &str) -> Patch {
-        Patch { version: Some(version.into()), description: Some(description.into()), changelog: None }
+        Patch { version: Some(version.into()), description: Some(description.into()), ..Patch::default() }
     }
 
     #[test]
@@ -160,5 +254,37 @@ mod tests {
         save(dir.path(), Patch::default()).unwrap();
         assert_eq!(std::fs::read_to_string(dir.path().join("studio.json.bad")).unwrap(), "{не json");
         assert!(read(dir.path()).unwrap().is_some());
+    }
+
+    /// Проект из мастера (этапы 1–2) открывается без новых полей
+    #[test]
+    fn old_project_file_still_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(FILE), r#"{"version":"1.0.0","createdAt":"a","updatedAt":"b"}"#).unwrap();
+        let meta = read(dir.path()).unwrap().unwrap();
+        assert_eq!((meta.game, meta.game_pending), (None, false));
+    }
+
+    #[test]
+    fn game_options_are_written_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let game_dir = dir.path().join("game");
+        std::fs::create_dir_all(&game_dir).unwrap();
+        std::fs::write(game_dir.join("options.txt"), "version:3955\nfov:0.0\nlang:ru_ru\n").unwrap();
+
+        let game = GameOptions { render_distance: Some(99), fov: Some(90), brightness: Some(100), ..Default::default() };
+        let meta = save(dir.path(), Patch { game: Some(game), ..Patch::default() }).unwrap();
+        assert!(meta.game_pending);
+        assert_eq!(meta.game.as_ref().unwrap().render_distance, Some(32));
+        assert!(apply_pending(dir.path(), &game_dir).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(game_dir.join("options.txt")).unwrap(),
+            "version:3955\nfov:0.5\nlang:ru_ru\nrenderDistance:32\ngamma:1.0\n"
+        );
+        assert!(!apply_pending(dir.path(), &game_dir).unwrap());
+
+        // Всё выключили — настройки проекта убраны
+        let meta = save(dir.path(), Patch { game: Some(GameOptions::default()), ..Patch::default() }).unwrap();
+        assert_eq!((meta.game, meta.game_pending), (None, false));
     }
 }

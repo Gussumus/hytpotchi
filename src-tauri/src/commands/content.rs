@@ -130,7 +130,7 @@ pub(crate) struct ModIndex {
     pub(crate) entries: HashMap<String, IndexEntry>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IndexEntry {
     pub(crate) project_id: String,

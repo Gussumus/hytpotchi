@@ -122,6 +122,21 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.friend-text .server-ping,
+.invite-text .server-ping {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.server-ping .online-dot {
+  flex: none;
+}
+.server-ping.off {
+  opacity: 0.7;
+}
 .friend-actions {
   display: flex;
   align-items: center;

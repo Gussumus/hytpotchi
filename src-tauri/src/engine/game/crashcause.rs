@@ -5,16 +5,34 @@ use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 
+/// Сколько ОЗУ предлагаем поставить, если игре не хватило памяти (6 ГБ)
+pub const SUGGESTED_MEMORY_MB: u32 = 6144;
+
+/// Одно действие, которое лаунчер предлагает под объяснением
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrashAction {
+    /// memory — поднять ОЗУ; repair — починить сборку; mods — открыть вкладку модов
+    pub kind: &'static str,
+    pub label: &'static str,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CrashHint {
     pub title: String,
     pub hint: String,
+    /// Одно действие-кнопка; None — только объяснение
+    pub action: Option<CrashAction>,
 }
 
-fn hint(title: &str, text: impl Into<String>) -> Option<CrashHint> {
-    Some(CrashHint { title: title.into(), hint: text.into() })
+fn hint(title: &str, text: impl Into<String>, action: Option<CrashAction>) -> Option<CrashHint> {
+    Some(CrashHint { title: title.into(), hint: text.into(), action })
 }
+
+const ACTION_MEMORY: CrashAction = CrashAction { kind: "memory", label: "Поднять память до 6 ГБ" };
+const ACTION_REPAIR: CrashAction = CrashAction { kind: "repair", label: "Починить сборку" };
+const ACTION_MODS: CrashAction = CrashAction { kind: "mods", label: "Открыть моды" };
 
 /// Найти мод из имени mixin-конфига: "mixins.sodium.json" / "sodium.mixins.json"
 fn mixin_mod(text: &str) -> Option<String> {
@@ -79,25 +97,46 @@ fn fabric_solution(text: &str) -> String {
     "Не хватает зависимости или версии модов несовместимы друг с другом.".into()
 }
 
-pub fn analyze(text: &str) -> Option<CrashHint> {
+/// Понятное объяснение причины вылета. `memory_mb` — ОЗУ сборки (None — неизвестно).
+/// Возвращает None, если причина не распознана: тогда лаунчер просто предлагает журнал.
+pub fn analyze_for(text: &str, memory_mb: Option<u32>) -> Option<CrashHint> {
     let has = |s: &str| text.contains(s);
 
-    if has("java.lang.OutOfMemoryError") || has("Could not reserve enough space") {
+    // Java не смогла получить память при старте: выделено больше, чем может дать компьютер
+    if has("Could not reserve enough space") {
         return hint(
-            "Не хватило памяти",
-            "Увеличьте ОЗУ в настройках сборки или закройте браузер и другие тяжёлые программы.",
+            "Выделено слишком много памяти",
+            "Компьютер не может дать игре столько памяти, сколько указано в настройках сборки. Уменьшите её там или закройте другие программы.",
+            None,
         );
     }
-    if has("UnsupportedClassVersionError") {
+    if has("java.lang.OutOfMemoryError") {
+        // Память уже не мала, а всё равно не хватает — поднимать нечего
+        if memory_mb.is_some_and(|mb| mb >= SUGGESTED_MEMORY_MB) {
+            return hint(
+                "Не хватило памяти",
+                "Игре не хватило памяти, даже когда ей выделено 6 ГБ и больше. Закройте браузер и другие тяжёлые программы.",
+                None,
+            );
+        }
         return hint(
-            "Мод требует более новую Java",
-            "Один из модов собран под более свежую Java, чем нужна этой версии игры. Обновите мод или удалите его.",
+            "Не хватило памяти",
+            "Игре мало выделенной памяти. Поднимите её до 6 ГБ — этого хватает большинству сборок. Если не поможет, закройте браузер и другие программы.",
+            Some(ACTION_MEMORY),
+        );
+    }
+    if has("UnsupportedClassVersionError") || has("Unsupported class file major version") {
+        return hint(
+            "Игре нужна другая версия Java",
+            "Игра или один из модов не подходят к этой версии Java. Обновите мод или временно отключите его во вкладке «Моды».",
+            Some(ACTION_MODS),
         );
     }
     if has("Failed to locate library") || has("UnsatisfiedLinkError") {
         return hint(
             "Не загрузились нативные библиотеки",
             "Запустите сборку ещё раз — лаунчер заново распакует нативы. Если не помогло, обновите драйвер видеокарты.",
+            Some(ACTION_REPAIR),
         );
     }
     if has("Pixel format not accelerated")
@@ -108,33 +147,53 @@ pub fn analyze(text: &str) -> Option<CrashHint> {
         return hint(
             "Проблема с драйвером видеокарты",
             "Обновите драйвер видеокарты с сайта NVIDIA / AMD / Intel. На ноутбуке выберите дискретную видеокарту для java.exe.",
+            None,
         );
     }
     if has("Incompatible mods found") || has("ModResolutionException") || has("requires any version of") {
-        return hint("Несовместимые моды", fabric_solution(text));
+        return hint("Несовместимые моды", fabric_solution(text), Some(ACTION_MODS));
     }
     if has("Mixin apply failed") || has("MixinApplyError") || has("InvalidMixinException") {
         return match mixin_mod(text) {
             Some(m) => hint(
                 "Конфликт модов",
                 format!("Мод «{m}» не смог встроиться в игру. Обновите его или временно отключите во вкладке «Моды»."),
+                Some(ACTION_MODS),
             ),
-            None => hint("Конфликт модов", "Один из модов несовместим с версией игры или с другим модом."),
+            None => hint(
+                "Конфликт модов",
+                "Один из модов несовместим с версией игры или с другим модом.",
+                Some(ACTION_MODS),
+            ),
         };
     }
     if has("Duplicate mod") || has("DuplicateModsFoundException") || has("found duplicate mods") {
-        return hint("Мод установлен дважды", "Удалите повторяющиеся файлы модов во вкладке «Моды».");
+        return hint(
+            "Мод установлен дважды",
+            "Удалите повторяющиеся файлы модов во вкладке «Моды».",
+            Some(ACTION_MODS),
+        );
     }
     if has("net.fabricmc") && has("NoClassDefFoundError") {
         return hint(
             "Не хватает Fabric API или библиотеки",
             "Похоже, моду нужна зависимость (чаще всего Fabric API). Найдите её во вкладке «Моды».",
+            Some(ACTION_MODS),
         );
     }
     if has("Exception in server tick loop") {
-        return hint("Ошибка в мире", "Игра упала при загрузке мира — попробуйте восстановить резервную копию мира.");
+        return hint(
+            "Ошибка в мире",
+            "Игра упала при загрузке мира — попробуйте восстановить резервную копию мира.",
+            None,
+        );
     }
     None
+}
+
+/// Без данных о памяти сборки (например, для отчёта о вылете)
+pub fn analyze(text: &str) -> Option<CrashHint> {
+    analyze_for(text, None)
 }
 
 /// Свежий crash-report (созданный в последние пару минут)
@@ -210,6 +269,57 @@ mod tests {
         let mixin = analyze("Mixin apply failed sodium.mixins.json:features.Foo").unwrap();
         assert!(mixin.hint.contains("sodium"));
         assert!(analyze("all good").is_none());
+    }
+
+    #[test]
+    fn low_memory_offers_raise_to_6gb() {
+        let h = analyze_for("java.lang.OutOfMemoryError: Java heap space", Some(4096)).unwrap();
+        assert_eq!(h.title, "Не хватило памяти");
+        let a = h.action.expect("действие для мало памяти");
+        assert_eq!(a.kind, "memory");
+        assert_eq!(a.label, "Поднять память до 6 ГБ");
+        assert!(h.hint.contains("6 ГБ"), "{}", h.hint);
+        // Без данных о памяти тоже предлагаем поднять
+        assert_eq!(analyze("java.lang.OutOfMemoryError: Java heap space").unwrap().action.unwrap().kind, "memory");
+    }
+
+    #[test]
+    fn enough_memory_gets_no_raise_button() {
+        let h = analyze_for("java.lang.OutOfMemoryError", Some(6144)).unwrap();
+        assert_eq!(h.title, "Не хватило памяти");
+        assert!(h.action.is_none(), "при 6 ГБ и больше кнопки памяти быть не должно");
+        assert!(!h.hint.contains("Поднимите"), "{}", h.hint);
+    }
+
+    #[test]
+    fn too_much_memory_gets_no_raise_button() {
+        let h = analyze_for("Could not reserve enough space for object heap", Some(4096)).unwrap();
+        assert_eq!(h.title, "Выделено слишком много памяти");
+        assert!(h.action.is_none());
+    }
+
+    #[test]
+    fn wrong_java_opens_mods() {
+        let h = analyze("java.lang.UnsupportedClassVersionError: x has been compiled by a more recent version").unwrap();
+        assert_eq!(h.title, "Игре нужна другая версия Java");
+        assert_eq!(h.action.unwrap().kind, "mods");
+        assert_eq!(analyze("Unsupported class file major version 65").unwrap().action.unwrap().kind, "mods");
+    }
+
+    #[test]
+    fn missing_dependency_and_mixin_open_mods() {
+        let mixin = analyze_for("Mixin apply failed sodium.mixins.json:features.Foo", None).unwrap();
+        assert_eq!(mixin.action.unwrap().kind, "mods");
+        let dup = analyze("Duplicate mod found: sodium").unwrap();
+        assert_eq!(dup.action.unwrap().kind, "mods");
+        let fabric_api = analyze("net.fabricmc.Foo NoClassDefFoundError").unwrap();
+        assert_eq!(fabric_api.title, "Не хватает Fabric API или библиотеки");
+        assert_eq!(fabric_api.action.unwrap().label, "Открыть моды");
+    }
+
+    #[test]
+    fn unknown_crash_has_no_explanation() {
+        assert!(analyze_for("Some strange text without known markers", Some(4096)).is_none());
     }
 
     #[test]

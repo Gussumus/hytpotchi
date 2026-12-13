@@ -1,0 +1,93 @@
+/* Личные заказы косметики: форма игрока, шаги и карточки в админке */
+.order-form,
+.order-open,
+.order-list,
+.order-past {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.order-past {
+  margin-top: 14px;
+  gap: 4px;
+}
+.order-prices {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.order-prices th,
+.order-prices td {
+  text-align: left;
+  padding: 3px 10px 3px 0;
+}
+.order-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.order-terms {
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.order-terms ul {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+.order-terms p {
+  font-weight: 600;
+}
+.order-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  font-size: 12px;
+}
+.order-steps li {
+  border: 1px solid currentColor;
+  border-radius: 99px;
+  padding: 3px 10px;
+  opacity: 0.45;
+}
+.order-steps li.passed {
+  opacity: 0.8;
+}
+.order-steps li.now {
+  opacity: 1;
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.order-desc {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.order-note {
+  border-left: 3px solid var(--accent);
+  padding-left: 10px;
+}
+.order-card {
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.order-link {
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.order-actions {
+  flex-wrap: wrap;
+}
+.order-note-input {
+  flex: 1;
+}
+.order-actions input.order-price {
+  width: 120px;
+  flex: 0 0 120px;
+}
