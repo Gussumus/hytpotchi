@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { activeAccount, useStore } from '../store'
 import { api } from '../lib/ipc'
+import { modelUpload } from '../lib/modelUpload'
 import type { CosmeticDef, CosmeticMeshPart } from '../lib/types'
 import { buildCosmetic, DEFAULT_SETTINGS, loadModel, naturalScale, type ImportResult, type ImportSettings, type LoadedModel } from '../lib/meshImport'
 import { ConfirmButton, Empty, Failed, Loading, PanelHead, RefreshButton } from './AdminUi'
@@ -109,17 +110,7 @@ function applyPreset(p: Preset, settings: ImportSettings, model: LoadedModel | n
 
 /** Файлы уже загруженной модели — чтобы поменять цену или название без повторной загрузки */
 async function filesFromServer(m: StoredModel) {
-  const files: Record<string, unknown> = {}
-  const parts = []
-  for (const part of m.meshes) {
-    const { mesh, textures } = await api.cosmeticsMesh(part.mesh)
-    const names = textures.map((_, k) => `tex${k}.png`)
-    textures.forEach((url, k) => (files[names[k]] = url.slice(url.indexOf(',') + 1)))
-    const file = part.mesh.endsWith('-left.json') ? 'mesh-left.json' : part.mesh.endsWith('-right.json') ? 'mesh-right.json' : 'mesh.json'
-    files[file] = { ...mesh, textures: names }
-    parts.push({ bone: part.bone, pivot: part.pivot ?? [0, 0, 0], ...(part.rot && { rot: part.rot }), ...(part.anim && { anim: part.anim }), file })
-  }
-  return { files, parts }
+  return modelUpload(m.meshes, path => api.cosmeticsMesh(path, true))
 }
 
 /**

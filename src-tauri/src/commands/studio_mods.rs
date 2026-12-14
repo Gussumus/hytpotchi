@@ -393,7 +393,8 @@ pub async fn studio_install(
     };
     store::get(&instance_id).map_err(err)?;
     let progress = |label: &str, done: u64, total: u64| emit_pack(&app, &job, label, done, total);
-    install_versions(http.inner(), &instance_id, version_ids, &progress).await.map_err(err)
+    let pause=super::studio_tools::Pause::start(&job).map_err(err)?;
+    install_versions(http.inner(), &instance_id, version_ids, &progress, &pause).await.map_err(err)
 }
 
 async fn install_versions(
@@ -401,6 +402,7 @@ async fn install_versions(
     instance_id: &str,
     version_ids: Vec<String>,
     progress: PackProgress<'_>,
+    pause: &super::studio_tools::Pause,
 ) -> Result<InstallReport> {
     progress("Готовим моды", 0, 1);
     let versions: Vec<MrVersion> = fetch_many(http, "versions", &version_ids).await?;
@@ -429,6 +431,7 @@ async fn install_versions(
         .map(|(version, project)| {
             let (http, instance_id) = (http.clone(), instance_id.to_string());
             async move {
+                pause.ready().await;
                 let file = download_version(&http, &instance_id, &project.project_type, &version).await;
                 (version, project, file)
             }
@@ -618,7 +621,7 @@ mod tests {
         let plan = make_plan(&http, GAME, "fabric", &["sodium".into(), "appleskin".into()]).await.unwrap();
         let mut ids: Vec<String> = plan.mods.iter().map(|m| m.version_id.clone()).collect();
         ids.push("AAAAAAAA".into());
-        let report = install_versions(&http, &inst.id, ids, &|label, done, total| println!("{label} {done}/{total}")).await.unwrap();
+        let report = install_versions(&http, &inst.id, ids, &|label, done, total| println!("{label} {done}/{total}"), &crate::commands::studio_tools::Pause::start("test").unwrap()).await.unwrap();
         println!("{:?}", mods(&inst.id));
         assert_eq!(report.installed.len(), 3, "Sodium, AppleSkin и Fabric API");
         assert_eq!(report.failed.len(), 1);

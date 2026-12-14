@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useStore } from '../store'
-import { api } from '../lib/ipc'
+import { api,marketDemo } from '../lib/ipc'
 import { loaderName, timeAgo } from '../lib/format'
 import { useWizard } from '../lib/studioWizard'
 import type { Instance, StudioProject } from '../lib/types'
@@ -9,6 +9,8 @@ import { InstanceArt } from '../components/InstanceArt'
 import { Modal } from '../components/Modal'
 import { EmptyState, PageHead } from '../components/PageHead'
 import { StudioWizard } from '../components/StudioWizard'
+import { StudioAdvanced } from '../components/StudioAdvanced'
+import { StudioOnline } from '../components/StudioOnline'
 import { IconArchive, IconArrowRight, IconFolder, IconPencil, IconPlus, IconStudio, IconUpload } from '../components/Icons'
 
 export function Studio() {
@@ -31,6 +33,8 @@ function Projects() {
   const [projects, setProjects] = useState<StudioProject[] | null>(null)
   const [picking, setPicking] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
+  const [advanced, setAdvanced] = useState<string | null>(marketDemo?'demo-1':null)
+  const [market, setMarket] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const reload = useCallback(
@@ -105,11 +109,15 @@ function Projects() {
   })
   const free = instances.filter((i) => !projects?.some((p) => p.instanceId === i.id))
   const edited = rows.find((r) => r.inst.id === editing)
+  const active = rows.find((r) => r.inst.id === advanced)
+  if(market)return <div className="screen sa"><button className="btn ghost sm" onClick={()=>setMarket(false)}>← Проекты</button><StudioOnline/></div>
+  if (active) return <StudioAdvanced {...active} onClose={() => { setAdvanced(null); void reload() }} />
 
   return (
     <div className="screen">
       <PageHead icon={<IconStudio size={22} />} title="Modpack Studio" subtitle="Creator Studio в бете: создавайте свои сборки бесплатно, всё хранится на этом компьютере">
         <span className="tag strong studio-beta">Бета</span>
+        <button className="btn ghost sm" onClick={()=>setMarket(true)}>Creator Market</button>
         <button className="btn primary" onClick={startWizard}>
           <IconPlus size={16} /> Новый проект
         </button>
@@ -166,7 +174,10 @@ function Projects() {
               <p className={project.description ? '' : 'muted'}>{project.description || 'Описания пока нет'}</p>
             </div>
             <div className="studio-actions">
-              <button className="btn primary sm" onClick={() => openInstance(inst.id, 'mods')}>
+              <button className="btn primary sm" disabled={busy} onClick={() => setAdvanced(inst.id)}>
+                <IconStudio size={15} /> Продвинутый режим
+              </button>
+              <button className="btn ghost sm" onClick={() => openInstance(inst.id, 'mods')}>
                 Моды и запуск <IconArrowRight size={14} />
               </button>
               <button className="btn ghost sm" onClick={() => setEditing(inst.id)}>

@@ -66,6 +66,7 @@ pub async fn install_mrpack(
     memory_mb: u32,
     progress: PackProgress<'_>,
 ) -> Result<Instance> {
+    let pause=crate::commands::studio_tools::Pause::start("mrpack")?;
     progress("Читаем модпак", 0, 1);
     let path = file.to_path_buf();
     let (index, unpacked): (Index, u64) = tokio::task::spawn_blocking(move || -> Result<(Index, u64)> {
@@ -133,7 +134,8 @@ pub async fn install_mrpack(
         let mut done = 0u64;
         let mut stream = futures::stream::iter(jobs.into_iter().map(|(urls, dest, expected)| {
             let http = http.clone();
-            async move { http.download_any(&urls, &dest, expected).await }
+            let gate=&pause;
+            async move { gate.ready().await; http.download_any(&urls, &dest, expected).await }
         }))
         .buffer_unordered(PACK_CONCURRENCY);
         while let Some(r) = stream.next().await {

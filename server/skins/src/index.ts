@@ -26,6 +26,9 @@
  */
 
 export { FriendsHub } from './hub.ts'
+import {creatorRoute,type CreatorEnv} from './creator.ts'
+import {roleOfNick as creatorRole} from './admin-routes.ts'
+export {CreatorHub} from './creator.ts'
 import { relayVia } from './hub.ts'
 export { TunnelRelay } from './tunnel.ts'
 import { SiteLinkCore, publicBase, siteLinkTick } from './sitelink.ts'
@@ -52,7 +55,7 @@ import { seasonKey, THEMES } from './holiday.ts'
 import { serveDownload } from './backup.ts'
 import { handleTelegram, notifyTeam, refreshBotAfterDeploy } from './tgadmin.ts'
 import { achievements } from './achievements.ts'
-import { BadgeError, badgesOf, BADGES, MAX_BATCH, mainBadges, setMain } from './badges.ts'
+import { BadgeError, badgesOf, MAX_BATCH, mainBadges, setMain } from './badges.ts'
 import { isModRequest, MemoCache } from './modcache.ts'
 import { beatAllowed, cronCheck, onBeat, telegramDiag } from './monitor.ts'
 import { exclusiveIds, serveModelFile, syncCatalog } from './cosmetics-custom.ts'
@@ -83,7 +86,7 @@ interface DONamespace {
   get(id: unknown): { fetch(req: Request): Promise<Response> }
 }
 
-export interface Env {
+export interface Env extends CreatorEnv {
   SKINS: KVNamespace
   /** Статические файлы (mesh JSON и PNG текстуры) из assets/ */
   ASSETS?: { fetch(request: Request): Promise<Response> }
@@ -411,6 +414,17 @@ function siteCors(res: Response): Response {
 async function route(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
     const path = decodeURIComponent(url.pathname)
+
+    if(path==='/api/creator'||path.startsWith('/api/creator/files/')){
+      if(!env.CREATOR || !env.FRIENDS)return error('Сервис Creator пока не подключён',503)
+      const who=await hubOf(env).fetch(new Request('https://hub/internal/whoami',{
+        method:'POST',headers:{authorization:request.headers.get('authorization')??''}
+      }))
+      if(!who.ok)return error('Войдите в Hytpotchi',401)
+      const {user}=await who.json() as {user:{id:string;nick:string}}
+      const role=await creatorRole(env,user.nick)
+      return creatorRoute(request,env,{id:user.id,nick:user.nick,admin:!!role?.owner})
+    }
 
     if (request.method === 'GET' && path === '/') {
       return json(
@@ -861,7 +875,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     // иначе опечатка унесла бы предмет на ник, которого нет
     if (path === '/api/shop/order' && request.method === 'OPTIONS') return cors(new Response(null, { status: 204 }))
     if (path === '/api/shop/order' && request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as { nick?: unknown; item?: unknown }
+      const body = (await request.json().catch(() => ({}))) as { nick?: unknown; item?: unknown; attempt?:unknown }
       const nick = typeof body.nick === 'string' ? body.nick.trim() : ''
       const item = typeof body.item === 'string' ? body.item : ''
       if (!NAME_RE.test(nick)) return cors(error('Ник — от 3 до 16 латинских букв, цифр или _', 400))
@@ -869,7 +883,24 @@ async function route(request: Request, env: Env): Promise<Response> {
         return cors(error('Такого игрока нет в Hytpotchi. Проверьте ник или зарегистрируйтесь на сайте (кнопка «Войти» → «Регистрация») или в лаунчере', 404))
       }
       try {
-        return cors(json(await createPayment(env, nick, item, url.origin, await currentSales(env), undefined, publicBase(request, env))))
+        const key=body.attempt
+        const checkout=async(result?:{paymentId:string;url:string})=>{
+          if(!env.FRIENDS)throw new ShopError('Сервис заказов недоступен',503)
+          const res=await hubOf(env).fetch(new Request('https://hub/internal/admin/pay/checkout',{
+            method:'POST',body:JSON.stringify({key,cart:JSON.stringify([nick.toLowerCase(),item]),result})
+          }))
+          if(!res.ok)throw new ShopError('Не удалось проверить заказ',503)
+          return await res.json() as {first?:boolean;result?:{paymentId:string;url:string}}
+        }
+        if(key!==undefined){
+          if(typeof key!=='string'||!/^[a-f0-9-]{36}$/.test(key))return cors(error('Неверный номер попытки',400))
+          const saved=await checkout()
+          if(saved.result)return cors(json(saved.result))
+          if(!saved.first)return cors(error('Счёт уже запрошен. Проверьте заказ перед повторной оплатой.',409))
+        }
+        const result=await createPayment(env,nick,item,url.origin,await currentSales(env),undefined,publicBase(request,env))
+        if(key!==undefined)await checkout(result)
+        return cors(json(result))
       } catch (e) {
         if (e instanceof ShopError) return cors(error(e.message, e.status))
         throw e

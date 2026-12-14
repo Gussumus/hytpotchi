@@ -241,7 +241,7 @@ export abstract class SiteLinkCore {
   }
 
   private async onMessage(ws: WebSocket, data: unknown) {
-    let m: { t?: string; id?: number; path?: string } & Partial<ReqMsg>
+    let m: { t?: string; id?: number; path?: string } & Partial<Omit<ReqMsg,'t'>>
     try {
       m = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data as ArrayBuffer))
     } catch {

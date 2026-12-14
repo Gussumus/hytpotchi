@@ -74,12 +74,14 @@ pub async fn export_mrpack(
     let files: Vec<LocalFile> = tokio::task::spawn_blocking(move || -> Result<Vec<LocalFile>> {
         let mut out = Vec::new();
         for dir in CONTENT_DIRS {
+            super::studio_history::reject_link(&gd.join(dir))?;
             let Ok(entries) = std::fs::read_dir(gd.join(dir)) else { continue };
             for e in entries.flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
                 if !(name.ends_with(".jar") || name.ends_with(".zip")) || !e.path().is_file() {
                     continue;
                 }
+                super::studio_history::reject_link(&e.path())?;
                 let (sha1, sha512, size) = hash_file(&e.path())?;
                 out.push(LocalFile { rel: format!("{dir}/{name}"), path: e.path(), sha1, sha512, size });
             }
@@ -179,10 +181,14 @@ pub async fn export_mrpack(
         }
         for dir in OVERRIDE_DIRS {
             let root = game_dir.join(dir);
+            super::studio_history::reject_link(&root)?;
             if !root.is_dir() {
                 continue;
             }
-            for e in walkdir::WalkDir::new(&root).into_iter().flatten().filter(|e| e.file_type().is_file()) {
+            for entry in walkdir::WalkDir::new(&root).follow_root_links(false) {
+                let e=entry?;
+                super::studio_history::reject_link(e.path())?;
+                if !e.file_type().is_file() || e.path().starts_with(game_dir.join("config/hytpotchi/backups")) { continue; }
                 let rel = e.path().strip_prefix(&game_dir).context("путь")?.to_string_lossy().replace('\\', "/");
                 zip.start_file(format!("overrides/{rel}"), opts)?;
                 std::io::copy(&mut std::fs::File::open(e.path())?, &mut zip)?;

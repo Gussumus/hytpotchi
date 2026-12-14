@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { StudioOnline } from '../components/StudioOnline'
 import { activeAccount, rememberTab, savedTab, useStore, type AdminRole } from '../store'
 import { api } from '../lib/ipc'
 import type { CosmeticDef } from '../lib/types'
@@ -61,6 +62,7 @@ import {
 } from '../components/Icons'
 
 type Tab =
+  | 'creator'
   | 'overview'
   | 'support'
   | 'stats'
@@ -96,6 +98,10 @@ const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }
       { id: 'moderation', label: 'Модерация', icon: <IconShield size={15} /> },
       { id: 'crashes', label: 'Вылеты', icon: <IconBug size={15} /> },
     ],
+  },
+  {
+    title: 'Studio',
+    tabs: [{id:'creator',label:'Заявки на сборки',icon:<IconInbox size={15}/>}],
   },
   {
     title: 'Магазин',
@@ -162,7 +168,7 @@ const ROLES: Record<AdminRole, { label: string; icon: ReactNode; strong?: boolea
 export function Admin() {
   const account = useStore(activeAccount)
   const admin = useStore((s) => s.admin)
-  const groups = GROUPS.map((g) => ({ ...g, tabs: g.tabs.filter((t) => admin?.access.includes(t.id)) })).filter((g) => g.tabs.length > 0)
+  const groups = GROUPS.map((g) => ({ ...g, tabs: g.tabs.filter((t) => t.id==='creator'?admin?.owner:admin?.access.includes(t.id)) })).filter((g) => g.tabs.length > 0)
   const available = groups.flatMap((g) => g.tabs.map((t) => t.id))
   // «Сводка» — тем, у кого разделов много (владелец, админы); у поддержки и модельера её нет
   const withOverview = available.length >= 4
@@ -238,6 +244,7 @@ export function Admin() {
           ))}
         </nav>
       <div className="admin-body" key={tab}>
+        {tab==='creator'&&admin.owner&&<div className="sa"><StudioOnline view="review"/></div>}
         {tab === 'overview' && <Overview admin={admin} nick={account.username} allowed={available} open={setTab} />}
         {tab === 'support' && (
           <SupportPanel

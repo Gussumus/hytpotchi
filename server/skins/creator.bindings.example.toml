@@ -1,0 +1,22 @@
+# Фрагмент для wrangler.toml основного Worker после создания ресурсов.
+# Значения тарифов должен утвердить владелец, ноль отключает подачу.
+[vars]
+CREATOR_BASE_RUB = "0"
+CREATOR_MB_RUB = "0"
+CREATOR_PAYMENTS = "disabled"
+
+[[durable_objects.bindings]]
+name = "CREATOR"
+class_name = "CreatorHub"
+
+[[migrations]]
+tag = "v4-creator"
+new_sqlite_classes = ["CreatorHub"]
+
+[[r2_buckets]]
+binding = "CREATOR_FILES"
+bucket_name = "hytpotchi-creator-files"
+
+[[services]]
+binding = "CREATOR_CHECK"
+service = "hytpotchi-creator-check"

@@ -192,9 +192,14 @@ r = await order({ nick: 'NoSuchPlayer', item: other.id })
 assert.equal(r.status, 404, 'незарегистрированный ник')
 assert.equal(r.headers.get('access-control-allow-origin'), '*')
 assert.equal((await order({ nick: 'steve', item: paid.id })).status, 409, 'уже куплено')
-r = await order({ nick: ' thief ', item: other.id })
+const checkout={ nick:' thief ', item:other.id, attempt:crypto.randomUUID() }
+const beforeCheckout=lavaInv.size
+r = await order(checkout)
 assert.equal(r.status, 200)
 const siteOrder = await r.json()
+assert.deepEqual(await (await order(checkout)).json(),siteOrder)
+assert.equal((await order({...checkout,item:paid.id})).status,409)
+assert.equal(lavaInv.size,beforeCheckout+1)
 assert.ok(siteOrder.url.startsWith('https://pay.lava.test/'))
 assert.equal(lavaInv.get(siteOrder.paymentId).sent.sum, other.price)
 setInv(siteOrder.paymentId, { status: 'success' })
@@ -595,7 +600,7 @@ assert.deepEqual((await (await call('GET', '/api/cosmetics/Steve')).json()).owne
   const cenv = { ...env, SKINS: counted }
   const at = (minute) => worker.scheduled({ cron: '* * * * *', scheduledTime: Date.UTC(2026, 11, 9, 12, minute) }, cenv)
   const pendLists = () => ops.list.filter((p) => p === 'pend:').length
-  for (const k of [...store.keys()]) if (k.startsWith('pend:') || k.startsWith('rfd:') || k.startsWith('flag:')) store.delete(k)
+  for (const k of store.keys()) if (k.startsWith('pend:') || k.startsWith('rfd:') || k.startsWith('flag:')) store.delete(k)
 
   // Сервер только что обновился: флага нет — один раз смотрим список и опускаем флаг
   await at(10)

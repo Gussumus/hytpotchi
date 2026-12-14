@@ -33,8 +33,8 @@ type Anim = 'flap_left' | 'flap_right' | 'sway' | 'spin'
 export interface CosmeticPart {
   bone: Bone
   color: string
-  pivot?: [number, number, number]
-  rot?: [number, number, number]
+  pivot?: readonly [number, number, number]
+  rot?: readonly [number, number, number]
   anim?: Anim
   cubes: Cube[]
 }
@@ -44,8 +44,8 @@ type Cube = [number, number, number, number, number, number]
 /** Деталь-сетка: mesh — путь к mesh.json от корня сервера (формат — в tools/cosmetics-import) */
 export interface MeshPart {
   bone: Bone
-  pivot?: [number, number, number]
-  rot?: [number, number, number]
+  pivot?: readonly [number, number, number]
+  rot?: readonly [number, number, number]
   anim?: Anim
   mesh: string
 }

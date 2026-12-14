@@ -72,12 +72,12 @@ const newbie = await register('Newbie')
 
 // Подменённая LAVA: счета в памяти, статус меняем вручную; подпись каждого запроса проверяем
 const lavaInv = new Map()
-let lavaCalls = 0
+
 const realFetch = globalThis.fetch
 globalThis.fetch = async (input, init = {}) => {
   const url = typeof input === 'string' ? input : input.url
   if (!url.startsWith(LAVA_API)) return realFetch(input, init)
-  lavaCalls++
+
   assert.equal(init.headers.signature, await lavaSign(init.body, 'test_secret'), 'подпись секретным ключом')
   const body = JSON.parse(init.body)
   assert.equal(body.shopId, SHOP)
@@ -304,7 +304,7 @@ assert.equal((await call('POST', '/api/admin/plus', { token: alex, body: {} })).
   const [ja, fe] = ['2031-01', '2031-02']
   const free = paid.filter((c) => !(r.months ?? []).some((m) => m.item === c.id)).slice(-2)
   const cfg = JSON.parse((await env.SKINS.get('plus:config')) ?? '{}')
-  cfg.monthItems = { ...(cfg.monthItems ?? {}), [ja]: free[0].id, [fe]: free[1].id }
+  cfg.monthItems = { ...cfg.monthItems, [ja]: free[0].id, [fe]: free[1].id }
   await env.SKINS.put('plus:config', JSON.stringify(cfg))
   await P.extendPlus(env, 'Latecomer', 30, { kind: 'paid', orderId: 'late-1' }, t0)
   assert.ok((await owned(env, 'Latecomer')).includes(free[0].id), 'январский предмет — сразу')

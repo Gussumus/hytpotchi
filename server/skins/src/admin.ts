@@ -286,7 +286,7 @@ export class AdminStore {
       await this.storage.put(`role:${role}`, clean)
     }
     const meta = (await this.storage.get<StaffMeta>('role:meta')) ?? {}
-    const m = { ...(meta[role] ?? {}) }
+    const m = { ...meta[role] }
     for (const n of clean) if (!before.includes(n)) m[n] = { by, at: this.now() }
     for (const n of Object.keys(m)) if (!clean.includes(n)) delete m[n]
     meta[role] = m

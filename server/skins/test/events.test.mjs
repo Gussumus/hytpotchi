@@ -5,7 +5,7 @@ const worker = (await import(new URL('../src/index.ts', import.meta.url).href)).
 const { FriendsHub } = await import(new URL('../src/hub.ts', import.meta.url).href)
 const E = await import(new URL('../src/events.ts', import.meta.url).href)
 const { CATALOG } = await import(new URL('../src/cosmetics.ts', import.meta.url).href)
-const TOKEN = '123456:test-token'
+
 
 // ---------- Очередь объявлений и напоминания — на подменённом времени ----------
 {

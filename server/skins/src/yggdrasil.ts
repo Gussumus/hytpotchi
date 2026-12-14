@@ -81,7 +81,7 @@ async function loadKeys(pem: string): Promise<Keys> {
   const priv = await crypto.subtle.importKey('pkcs8', pemBody(pem), algo, true, ['sign'])
   const jwk = (await crypto.subtle.exportKey('jwk', priv)) as JsonWebKey
   const pub = await crypto.subtle.importKey('jwk', { kty: 'RSA', n: jwk.n, e: jwk.e, ext: true }, algo, true, ['verify'])
-  const spki = b64(await crypto.subtle.exportKey('spki', pub))
+  const spki = b64(await crypto.subtle.exportKey('spki', pub) as ArrayBuffer)
   const publicPem = `-----BEGIN PUBLIC KEY-----\n${spki.match(/.{1,64}/g)!.join('\n')}\n-----END PUBLIC KEY-----\n`
   return { sign: priv, publicPem }
 }

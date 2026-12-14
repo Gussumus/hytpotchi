@@ -53,6 +53,22 @@ export class PayClaims {
     return run
   }
 
+  // A checkout key is bound to the exact cart. Never issue another invoice on an ambiguous retry.
+  checkout(key:string,cart:string,result?:{paymentId:string;url:string}){
+    return this.serial(async()=>{
+      const k='checkout:'+key
+      const old=await this.storage.get<{cart:string;result?:{paymentId:string;url:string}}>(k)
+      if(old){
+        if(old.cart!==cart)return {conflict:true}
+        if(result&&!old.result)await this.storage.put(k,{cart,result})
+        return {result:old.result??result}
+      }
+      if(result)return {conflict:true}
+      await this.storage.put(k,{cart})
+      return {first:true}
+    })
+  }
+
   private key(kind: unknown, orderId: unknown): string {
     if (!KINDS.includes(kind as ClaimKind)) throw new Error('Неизвестный вид столба оплаты')
     if (typeof orderId !== 'string' || !ORDER_RE.test(orderId)) throw new Error('Неверный номер счёта')

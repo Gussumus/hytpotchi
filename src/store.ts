@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { api, events, showWindow } from './lib/ipc'
+import { api, events, showWindow, marketDemo } from './lib/ipc'
 import { onGameExited, onGameLaunched } from './lib/achievements'
 import type {
   Account,
@@ -245,7 +245,7 @@ const NO_ADMIN = /нет доступа|войти|войдите|сеанс|н�
 let adminRetry: ReturnType<typeof setTimeout> | null = null
 
 export const useStore = create<State>((set, get) => ({
-  screen: 'home',
+  screen: marketDemo?'studio':'home',
   instanceTab: savedTab('hyt.instanceTab', ['mods', 'worlds', 'servers', 'screenshots', 'console'], 'mods'),
   modal: null,
   instances: [],

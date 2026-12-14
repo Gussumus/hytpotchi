@@ -1,0 +1,51 @@
+.sa, .sa fieldset, .sa-panel, .sa-panel section, .sa-panel label {
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+  min-width:0;
+}
+.sa fieldset {border:0; padding:0; margin:0}
+.sa fieldset:disabled {pointer-events:none; opacity:.65}
+.sa h2, .sa h3, .sa p {margin:0; overflow-wrap:anywhere}
+.sa p, .sa details, .sa-panel {font-size:13px; line-height:1.55}
+.sa small,.sa-panel p {opacity:.72}
+.sa-line {display:flex; align-items:center; flex-wrap:wrap; gap:8px}
+.sa-line h2 {font-size:20px}
+.sa input:not([type=checkbox]), .sa select, .sa textarea {
+  background:var(--glass); color:var(--text); border:1px solid var(--glass-edge);
+  border-radius:9px; font:inherit; font-size:13px; padding:8px; min-width:0; max-width:100%;
+}
+.sa input:focus, .sa textarea:focus,.sa select:focus {outline:1px solid var(--mint)}
+.sa select option {background:#19232c; color:white}
+.sa input[type=color] {width:100%;height:34px;padding:2px}
+.sa-line input {flex:1 1 100px}
+.sa-panel .sa-line input[type=number] {flex:0 0 58px}
+.sa-panel .sa-line {flex-wrap:nowrap}
+.sa-panel section .sa-line {flex-wrap:wrap}
+.sa-panel section .sa-line input:not([type=number]),.sa-panel section .sa-line select {flex-basis:100%}
+.sa details.sa-panel .sa-line {flex-wrap:wrap;margin:8px 0}
+.sa summary {cursor:pointer}
+.sa-panel section .sa-line input[type=number] {flex-grow:1}
+.sa-panel {background:var(--glass);border:1px solid var(--glass-edge);border-radius:16px;padding:14px;overflow:auto;overflow-wrap:anywhere}
+.sa-panel label {gap:4px}
+.sa-panel textarea {min-height:72px;resize:vertical}
+.sa-grid {display:grid;grid-template-columns:minmax(0,1fr) clamp(220px,27%,320px);gap:10px;height:clamp(340px,56vh,820px)}
+.sa-grid.files {grid-template-columns:clamp(195px,32%,380px) minmax(0,1fr)}
+.sa textarea.sa-code {flex:1; resize:none; font:14px/1.6 Consolas,monospace;white-space:pre;tab-size:2}
+.sa-file {display:flex;align-items:center;gap:4px}
+.sa-file>button:first-child {text-align:left;background:none;border:0;color:inherit;cursor:pointer;flex:1;min-width:0;overflow-wrap:anywhere;padding:5px}
+.sa-file>button:first-child:hover,.sa-file>button.active {color:var(--mint)}
+.sa-file small {display:block}
+.sa-file>button:disabled {opacity:.5}
+.q-scroll {position:relative;overflow:auto;border-radius:16px;background:var(--glass);border:1px solid var(--glass-edge)}
+.q-board {transform-origin:top left;position:relative;user-select:none;background:radial-gradient(var(--glass-edge) 1px, transparent 1.5px) 0 0/24px 24px}
+.q-empty {position:absolute;top:45%;width:100%;text-align:center;pointer-events:none;opacity:.7}
+.q-node {position:absolute;transform:translate(-50%,-50%);touch-action:none}
+.q-node.chosen {z-index:2;filter:drop-shadow(0 0 7px currentColor)}
+.q-shape,.q-pin {color:inherit;background:#18232c;border:2px solid currentColor;cursor:grab;width:100%;height:100%;border-radius:8px}
+.q-shape.circle,.q-pin {border-radius:50%}
+.q-shape.diamond {transform:rotate(45deg)}
+.q-shape.diamond b {display:block;transform:rotate(-45deg)}
+.q-pin {position:absolute;top:-12px;right:-15px;width:23px;height:23px;cursor:crosshair;padding:0}
+.q-node span {position:absolute;top:calc(100% + 13px);width:140px;left:50%;transform:translateX(-50%);font-size:12px;color:var(--text);font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
+@media(max-width:900px){.sa-grid,.sa-grid.files{grid-template-columns:1fr;height:auto;grid-template-rows:330px auto}.sa-grid.files{grid-template-rows:150px 340px}.sa-panel{max-height:380px}}

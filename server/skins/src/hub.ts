@@ -931,6 +931,8 @@ export class Hub {
       case 'plus/index/import':
         return await this.plusIndex.import(body.entries)
       // Столб оплаты (payclaim.ts): начисляет только застолбивший первым
+      case 'pay/checkout':
+        return this.payClaims.checkout(String(body.key),String(body.cart),body.result as {paymentId:string;url:string}|undefined)
       case 'pay/claim':
         return await this.payClaims.claim(body.kind, body.orderId)
       case 'pay/done':

@@ -8,6 +8,15 @@ declare const __APP_VERSION__: string
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0'
 
 export const WHATS_NEW: Record<string, { title?: string; items: string[] }> = {
+  '2.12.1': {
+    title: 'Большие сборки и исправления Studio',
+    items: [
+      '📦 Сборки до 512 МиБ загружаются частями, поддерживают паузу и продолжаются после сбоя.',
+      '🧩 Creator Market получил понятные переходы между заявками, модерацией и каталогом сборок сообщества.',
+      '🛠 Исправлены откат проектов Studio, повторные платежи и повторная публикация сборок.',
+      '🎨 Исправлено сохранение текстур модельера: PNG больше не превращается в повреждённый base64.',
+    ],
+  },
   '2.12.0': {
     title: 'Modpack Studio: свои сборки (бета)',
     items: [

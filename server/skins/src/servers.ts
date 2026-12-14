@@ -111,7 +111,7 @@ export function cleanAddress(v: unknown): string {
   if (port < 1 || port > 65535) throw new ServerError('Порт: от 1 до 65535')
   // Свои и локальные адреса — нет: проверка с нашего сервера ходила бы во внутреннюю сеть
   const host = a.split(':')[0]
-  if (host === 'localhost' || /^(10|127|0)\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host)) {
+  if (host === 'localhost' || /^(10|127|0)\./.test(host) || host.startsWith('192.168.') || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || host.startsWith('169.254.')) {
     throw new ServerError('Нужен внешний адрес сервера')
   }
   return a

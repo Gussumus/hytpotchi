@@ -1,5 +1,22 @@
 import { useStore } from '../store'
 import { IconPackage } from './Icons'
+import { useState } from 'react'
+import { api,isTauri } from '../lib/ipc'
+
+function Pause({job}:{job:string}) {
+  const [paused,set]=useState(false)
+  const [busy,lock]=useState(false)
+  const toast=useStore(s=>s.toast)
+  return <div>
+    <button className="btn ghost sm" disabled={busy} onClick={async()=>{
+      lock(true)
+      try {await api.packPause(job,!paused); set(!paused)}
+      catch(e){toast('info',(e as Error).message)}
+      finally{lock(false)}
+    }}>{paused?'Продолжить':'Пауза'}</button>
+    {paused && <p className="muted small">Текущие файлы докачаются. Новые подождут.</p>}
+  </div>
+}
 
 function heading(label: string, job?: string) {
   if (job?.startsWith('studio-')) return 'Ставим моды проекта'
@@ -22,6 +39,7 @@ export function PackProgress() {
         <div className="bar">
           <div style={{ width: `${pct}%` }} />
         </div>
+        {isTauri && (pack.job?.startsWith('studio-') || (!pack.job && pack.label==='Скачиваем моды')) && <Pause key={pack.job??'mrpack'} job={pack.job??'mrpack'}/>}
         <span className="muted small">
           {pack.total > 1 ? `${pack.done} из ${pack.total}` : 'Подождите…'}
         </span>

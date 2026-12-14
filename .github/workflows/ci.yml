@@ -14,7 +14,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
@@ -25,36 +25,12 @@ jobs:
 
       - run: npm ci
       - run: npm run build
-      - run: npx oxlint src server/skins server/relay
+      - run: npx tsc -p server
+      - run: npx oxlint src server/skins server/relay server/creator-check tools
 
       - name: Rust
         working-directory: src-tauri
         run: cargo test --locked
 
-      - name: Сервер скинов
-        run: |
-          node --experimental-strip-types server/skins/test/worker.test.mjs
-          node --experimental-strip-types server/skins/test/hub.test.mjs
-          node --experimental-strip-types server/skins/test/inbox.test.mjs
-          node --experimental-strip-types server/skins/test/referral.test.mjs
-          node --experimental-strip-types server/skins/test/tunnel.test.mjs
-          node --experimental-strip-types server/skins/test/yggdrasil.test.mjs
-          node --experimental-strip-types server/skins/test/events.test.mjs
-          node --experimental-strip-types server/skins/test/servers.test.mjs
-          node --experimental-strip-types server/skins/test/picks.test.mjs
-          node --experimental-strip-types server/skins/test/themes.test.mjs
-          node --experimental-strip-types server/skins/test/plus.test.mjs
-          node --experimental-strip-types server/skins/test/makers.test.mjs
-          node --experimental-strip-types server/skins/test/orders.test.mjs
-          node --experimental-strip-types server/skins/test/shots.test.mjs
-          node --experimental-strip-types server/skins/test/badges.test.mjs
-          node --experimental-strip-types server/skins/test/cosmetics.test.mjs
-          node --experimental-strip-types server/skins/test/shop.test.mjs
-          node --experimental-strip-types server/skins/test/payclaim.test.mjs
-          node --experimental-strip-types server/skins/test/curseforge.test.mjs
-          node --experimental-strip-types server/skins/test/admin.test.mjs
-          node --experimental-strip-types server/skins/test/microsoft.test.mjs
-          node --experimental-strip-types server/skins/test/telegram.test.mjs
-          node --experimental-strip-types server/skins/test/smm.test.mjs
-          node --experimental-strip-types server/relay/test/relay.test.mjs
-          node --experimental-strip-types server/relay/test/link.test.mjs
+      - name: Серверы, сайт и редактор
+        run: node --test "server/skins/test/*.test.mjs" "server/relay/test/*.test.mjs" "tools/*.test.mjs"

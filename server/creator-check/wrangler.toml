@@ -1,0 +1,18 @@
+name = "hytpotchi-creator-check"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+
+[vars]
+REQUIRE_LAUNCH = "yes"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "hytpotchi-creator-files"
+
+# Добавить привязку после настройки изолированного стенда.
+# [[services]]
+# binding = "RUNNER"
+# service = "hytpotchi-creator-runner"

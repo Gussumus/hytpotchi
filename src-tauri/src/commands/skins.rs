@@ -312,9 +312,9 @@ pub async fn partner_server_play(http: State<'_, HttpClient>, id: String) -> Cmd
 
 /// 3D-модель предмета косметики с текстурами (путь — из поля mesh в каталоге)
 #[command]
-pub async fn cosmetics_mesh(http: State<'_, HttpClient>, path: String) -> CmdResult<serde_json::Value> {
+pub async fn cosmetics_mesh(http: State<'_, HttpClient>, path: String, inline: Option<bool>) -> CmdResult<serde_json::Value> {
     let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
-    crate::engine::skins::cosmetics::mesh(&http, &server, &path).await.map_err(err)
+    crate::engine::skins::cosmetics::mesh(&http, &server, &path, inline.unwrap_or(false)).await.map_err(err)
 }
 
 /// Что надето у аккаунта Hytpotchi и что он купил

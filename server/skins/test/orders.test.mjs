@@ -64,7 +64,7 @@ const call = async (method, path, { body, token, raw } = {}) => {
 }
 const register = async (nick) => (await call('POST', '/api/account/register', { body: { nick, password: 'correct horse 42' } })).body.token
 const boss = await register('Boss')
-const helper = await register('Helper')
+await register('Helper')
 const player = await register('Player')
 
 const artist = await register('Artist')

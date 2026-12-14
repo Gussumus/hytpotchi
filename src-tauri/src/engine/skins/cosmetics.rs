@@ -560,9 +560,14 @@ fn valid_texture_name(name: &str) -> bool {
 /// Самая большая текстура модели, которую примем
 const MAX_TEXTURE: usize = 4 * 1024 * 1024;
 
-/// 3D-модель предмета (mesh.json) и её текстуры как data:-URL — для 3D-просмотра в лаунчере
+fn inline_png(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// Просмотр использует пути к кэшу, повторная загрузка модели — содержимое PNG.
 /// (интерфейсу нельзя ходить к серверу напрямую)
-pub async fn mesh(http: &HttpClient, server: &str, path: &str) -> Result<Value> {
+pub async fn mesh(http: &HttpClient, server: &str, path: &str, inline: bool) -> Result<Value> {
     if !valid_mesh_path(path) {
         bail!("Неверный путь к модели");
     }
@@ -587,6 +592,7 @@ pub async fn mesh(http: &HttpClient, server: &str, path: &str) -> Result<Value> 
         }
         let texture_relative = format!("{dir}/{name}");
         let texture_cache = cosmetic_asset_cache_path(server, &texture_relative)?;
+        let mut embed = inline;
         let bytes = match std::fs::read(&texture_cache) {
             Ok(bytes) if bytes.len() <= MAX_TEXTURE && bytes.starts_with(b"\x89PNG") => bytes::Bytes::from(bytes),
             _ => {
@@ -595,6 +601,7 @@ pub async fn mesh(http: &HttpClient, server: &str, path: &str) -> Result<Value> 
                     bail!("Текстура модели повреждена");
                 }
                 if let Err(e) = write_cache(&texture_cache, &bytes) {
+                    embed = true;
                     log::warn!("Не удалось сохранить кэш текстуры {}: {e}", texture_cache.display());
                 }
                 bytes
@@ -603,7 +610,11 @@ pub async fn mesh(http: &HttpClient, server: &str, path: &str) -> Result<Value> 
         if bytes.len() > MAX_TEXTURE || !bytes.starts_with(b"\x89PNG") {
             bail!("Текстура модели повреждена");
         }
-        textures.push(texture_cache.to_string_lossy().to_string());
+        textures.push(if embed {
+            inline_png(&bytes)
+        } else {
+            texture_cache.to_string_lossy().into_owned()
+        });
     }
     Ok(json!({ "mesh": mesh, "textures": textures }))
 }
@@ -886,6 +897,15 @@ fn strings(v: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_upload_encodes_png_bytes_not_cache_path() {
+        use base64::Engine as _;
+        let png = b"\x89PNG\r\n\x1a\n\x00\xff";
+        let url = inline_png(png);
+        let encoded = url.strip_prefix("data:image/png;base64,").unwrap();
+        assert_eq!(base64::engine::general_purpose::STANDARD.decode(encoded).unwrap(), png);
+    }
 
     /// depends.minecraft из fabric.mod.json вшитого jar
     /// Диапазон версий игры из вшитого jar: depends.minecraft (Fabric, "~1.16.5") или

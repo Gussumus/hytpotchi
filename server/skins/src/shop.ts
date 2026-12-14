@@ -241,7 +241,9 @@ function sameHex(a: string, b: string): boolean {
   return diff === 0
 }
 
-async function lava<T>(env: ShopEnv, method: string, params: Record<string, unknown>): Promise<T> {
+export class InvoiceDeclined extends ShopError {}
+
+export async function lava<T>(env: ShopEnv, method: string, params: Record<string, unknown>): Promise<T> {
   // Подписываем ровно ту строку, что уходит в теле
   const body = JSON.stringify(params)
   const res = await fetch(`${LAVA_API}/${method}`, {
@@ -256,6 +258,8 @@ async function lava<T>(env: ShopEnv, method: string, params: Record<string, unkn
   const json = (await res.json().catch(() => null)) as LavaResponse<T> | null
   if (!res.ok || !json?.data) {
     console.error('LAVA', method, res.status, JSON.stringify(json?.error ?? json).slice(0, 300))
+    if(method==='invoice/create'&&[400,422].includes(res.status)&&json?.error&&!json.data)
+      throw new InvoiceDeclined('Сервис отклонил создание счёта. Проверьте сумму и повторите попытку.',502)
     throw new ShopError('Платёжный сервис не ответил — попробуйте позже', 502)
   }
   return json.data

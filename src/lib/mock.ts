@@ -39,6 +39,9 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+const transfers=new Map<string,{paused:boolean}>()
+const demoMine:Record<string,unknown>[]=[{id:'example',name:'Выживание с друзьями',version:'1.2.0',nick:'Demo',owner:'demo',description:'Пример заявки для проверки модерации',digest:'example',state:'review',price:292,report:'Демо · 32 части приняты',size:96*1048576,time:Date.now(),rating:0,count:0}]
+let demoBio=''
 const now = Date.now()
 let studio: StudioProject[] = [
   {
@@ -364,6 +367,10 @@ const demoState = () => ({
   owned: demoOwned,
 })
 
+type DemoVersion = {id:string;createdAt:string;auto:boolean;project:StudioProject;files:Map<string,string>;items:LocalContent[]}
+const demoFiles = new Map<string,Map<string,string>>()
+const demoHistory = new Map<string,DemoVersion[]>()
+
 export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   await sleep(120)
   const r = (v: unknown) => v as T
@@ -432,8 +439,102 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       instances = instances.map((i) => (i.id === args.id ? { ...i, ...patch } : i))
       return r(instances.find((i) => i.id === args.id))
     }
+    case 'creator_request': {
+      const body=args.body as Record<string,unknown>
+      const owner=demoRole()==='owner'
+      if(body.action==='list')return r({admin:owner,me:'demo',profile:{nick:'Demo',bio:demoBio,score:0,pro:false},
+        profiles:{},catalog:[...demoMine.filter(p=>p.state==='live'),{id:'sample',digest:'sample',name:'Острова',owner:'sample',nick:'Studio',description:'Демо скачивания по частям',size:96*1048576,version:'1.0',time:now,count:3,rating:5}],
+        mine:demoMine,review:owner?demoMine.filter(p=>['review','live','blocked'].includes(String(p.state))):[],base:100,rate:2})
+      if(body.action==='submit'){
+        const id=crypto.randomUUID()
+        demoMine.unshift({...body,id,digest:id,owner:'demo',nick:'Demo',rating:0,count:0,time:Date.now(),state:'review',price:body.previous?0:292,report:'Демо · 32 части приняты',size:96*1048576})
+        return r({})
+      }
+      const item=demoMine.find(p=>p.id===body.id)
+      if(item){
+        if(body.action==='review'&&owner&&item.state==='review'&&String(body.reason??'').trim()){
+          if(body.approve&&!item.previous&&(!Number.isSafeInteger(body.price)||Number(body.price)<1))throw Error('Укажите цену в рублях')
+          item.reason=body.reason
+          item.price=body.price
+          item.state=!body.approve?'rejected':item.previous?'live':'quote'
+          if(item.state==='live'){
+            const old=demoMine.find(p=>p.id===item.previous)
+            if(old)old.state='previous'
+          }
+        }else if(body.action==='pay'&&item.state==='quote'&&body.confirm===item.price)item.state='live'
+        else if(body.action==='withdraw'&&item.state==='live')item.state='withdrawn'
+        else if(body.action==='block'&&owner&&item.state==='live')item.state='blocked'
+        else throw Error('Действие недоступно в демо')
+        return r({state:item.state})
+      }
+      if(body.action==='profile'){demoBio=String(body.bio);return r({})}
+      throw Error('Эта функция доступна в лаунчере')
+    }
+    case 'pack_pause': {
+      const transfer=transfers.get(String(args.job))
+      if(!transfer)throw Error('Передача завершена')
+      transfer.paused=Boolean(args.paused)
+      return r({})
+    }
+    case 'creator_pack': {
+      const job='creator-'+args.id,key='hyt.demo.'+job
+      if(args.action==='cached')return r({cached:localStorage.getItem(key)!==null})
+      if(args.action==='finish'){localStorage.removeItem(key);return r({})}
+      if(transfers.has(job))throw Error('Передача уже идёт')
+      const transfer={paused:false},install=args.action==='install'
+      transfers.set(job,transfer)
+      try{
+        const total=96*1048576
+        let done=args.action==='upload'?0:Number(localStorage.getItem(key)??0)
+        localStorage.setItem(key,String(done))
+        while(done<total){
+          emit('creator-progress',{job,done,total,stage:install?'Скачивание':'Отправка'})
+          await sleep(550)
+          done+=3*1048576
+          localStorage.setItem(key,String(done))
+          if(transfer.paused)return r({paused:true})
+        }
+        emit('creator-progress',{job,done,total,stage:'Проверка архива'})
+        await sleep(700)
+        if(install)localStorage.removeItem(key)
+        return r({digest:'demo',size:total,name:'Острова (демо)'})
+      }finally{transfers.delete(job)}
+    }
     case 'studio_list':
       return r(studio)
+    case 'studio_files':
+    case 'studio_read_file':
+    case 'studio_write_file':
+    case 'studio_remove_file':
+    case 'studio_versions':
+    case 'studio_version_save':
+    case 'studio_version_restore': {
+      const id=String(args.instanceId)
+      const path=String(args.path)
+      const files=demoFiles.get(id)??new Map([['config/studio.json','{\n  "demo": true\n}']])
+      demoFiles.set(id,files)
+      if(cmd==='studio_files') return r([...files].map(([path,text])=>({path,size:text.length,editable:true})))
+      if(cmd==='studio_read_file') return r(files.get(path))
+      if(cmd==='studio_write_file'){
+        if((files.get(path)??null)!==args.expected) throw Error('Файл уже существует или изменён')
+        files.set(path,String(args.text))
+        return r(undefined)
+      }
+      if(cmd==='studio_remove_file') return r(files.delete(path))
+      const versions=demoHistory.get(id)??[]
+      if(cmd==='studio_versions') return r(versions.map(v=>({...v,...v.project,mods:v.items.length,own:v.items.filter(i=>!i.projectId).length})))
+      const project=studio.find(p=>p.instanceId===id)!
+      const target=versions.find(v=>v.id===args.versionId)
+      if(!target) Object.assign(project,{version:args.version,changelog:args.changelog})
+      const saved=structuredClone({id:crypto.randomUUID(),createdAt:new Date().toISOString(),project,files,items:local,auto:!!target})
+      demoHistory.set(id,[saved,...versions].slice(0,3))
+      if(target){
+        Object.assign(project,target.project)
+        demoFiles.set(id,new Map(target.files))
+        local.splice(0,local.length,...structuredClone(target.items))
+      }
+      return r(undefined)
+    }
     case 'studio_save': {
       const at = new Date().toISOString()
       const old = studio.find((p) => p.instanceId === args.instanceId)

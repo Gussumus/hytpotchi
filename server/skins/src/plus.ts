@@ -452,6 +452,8 @@ export async function setProfile(env: ShopEnv, nick: string, bg: unknown, captio
   const rec = await plusRecord(env, nick)
   if (!plusActive(rec, now)) throw new PlusError('Красивый профиль — для подписчиков Plus', 403)
   if (typeof bg !== 'string' || !(PROFILE_BGS as readonly string[]).includes(bg)) throw new PlusError('Нет такого фона')
+  // Strip control characters from the public caption.
+  // oxlint-disable-next-line no-control-regex
   const text = (typeof caption === 'string' ? caption : '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60)
   rec.profile = { bg, caption: text }
   await saveRecord(env, nick, rec)

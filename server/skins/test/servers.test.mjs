@@ -62,7 +62,7 @@ assert.equal(await S.pingMinecraft(fakeConnect(null), 'x.ru'), null, 'закры
 assert.equal(await S.pingMinecraft(fakeConnect(undefined), 'x.ru', 50), null, 'молчит — таймаут')
 // Рукопожатие: протокол −1 (5 байт VarInt), адрес, порт, «статус»
 const req = S.statusRequest('ab.ru', 25565)
-assert.deepEqual([...req.slice(1, 7)], [0, 0xff, 0xff, 0xff, 0xff, 0x0f])
+assert.deepEqual(Array.from(req.slice(1, 7)), [0, 0xff, 0xff, 0xff, 0xff, 0x0f])
 
 // ---------- Падение и возвращение: сутки молчания — скрыть ----------
 {

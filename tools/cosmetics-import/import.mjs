@@ -75,7 +75,7 @@ function rotation([ax, ay, az]) {
 }
 
 function mul3(a, b) {
-  const r = new Array(9).fill(0)
+  const r = Array.from({ length: 9 }, () => 0)
   for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) r[i * 3 + j] += a[i * 3 + k] * b[k * 3 + j]
   return r
 }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 const worker = (await import(new URL('../src/index.ts', import.meta.url).href)).default
 const { FriendsHub } = await import(new URL('../src/hub.ts', import.meta.url).href)
 const T = await import(new URL('../src/themes.ts', import.meta.url).href)
-const TOKEN = '123456:test-token'
+
 
 // ---------- Контраст ----------
 assert.equal(Math.round(T.contrast('#ffffff', '#000000')), 21)
@@ -92,7 +92,7 @@ const register = async (nick) => (await call('POST', '/api/account/register', { 
 const boss = await register('Boss')
 const des = await register('Designer')
 const acc = await register('Counter')
-const player = await register('Player')
+await register('Player')
 const admin = (op, body = {}, token = boss) => call('POST', `/api/admin/${op}`, { token, body })
 assert.equal((await admin('admins', { add: 'Designer', role: 'designer' })).status, 200)
 assert.equal((await admin('admins', { add: 'Counter', role: 'accountant' })).status, 200)

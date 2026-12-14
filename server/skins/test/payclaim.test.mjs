@@ -24,6 +24,12 @@ let clock = 1_000_000
 const claims = new PayClaims(storage, () => clock)
 
 // Пять одновременных обработчиков одного счёта — начисляет один
+const requests=await Promise.all([claims.checkout('attempt','cart'),claims.checkout('attempt','cart')])
+assert.equal(requests.filter(r=>r.first).length,1)
+const invoice={paymentId:'p',url:'https://test.invalid/pay'}
+await claims.checkout('attempt','cart',invoice)
+assert.deepEqual((await claims.checkout('attempt','cart')).result,invoice)
+assert.equal((await claims.checkout('attempt','another')).conflict,true)
 const id = 'order-1'
 const all = await Promise.all([1, 2, 3, 4, 5].map(() => claims.claim('pay', id)))
 assert.equal(all.filter((r) => r.go).length, 1)

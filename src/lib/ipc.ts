@@ -52,6 +52,7 @@ import type { CosmeticDef, CosmeticMesh, CosmeticsState, FriendInvite, FriendsSt
 
 /** Запущено внутри Tauri (а не в обычном браузере для предпросмотра) */
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+export const marketDemo = !isTauri && typeof window !== 'undefined' && location.hash==='#market-demo'
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauri) return mockCall<T>(cmd, args)
@@ -115,6 +116,24 @@ export const api = {
   instanceRemove: (id: string) => call<void>('instance_remove', { id }),
   // Modpack Studio (ROADMAP 48)
   studioList: () => call<StudioProject[]>('studio_list'),
+  studioTrial: (instanceId:string) => call<Instance>('studio_trial',{instanceId}),
+  studioAudit: (instanceId:string) => call<{issues:string[];licenses:string[]}>('studio_audit',{instanceId}),
+  studioIcons: (instanceId:string,items:string[]) => call<Record<string,string>>('studio_icons',{instanceId,items}),
+  packPause: (job:string,paused:boolean)=>call<void>('pack_pause',{job,paused}),
+  creator: <T>(body:Record<string,unknown>)=>call<T>('creator_request',{body}),
+  creatorPack: (action:'upload'|'resume'|'cached'|'install'|'finish',id:string,size?:number,digest?:string)=>call<{digest?:string;size?:number;name?:string;paused?:boolean;cached?:boolean;metadata?:{name:string;version:string;description:string}}>('creator_pack',{action,id,size,digest}),
+  studioFiles: (instanceId: string) => call<{path:string; size:number; editable:boolean}[]>('studio_files',{instanceId}),
+  studioRead: (instanceId:string,path:string) => call<string>('studio_read_file',{instanceId,path}),
+  studioWrite: (instanceId:string,path:string,text:string,expected:string|null) =>
+    call<void>('studio_write_file',{instanceId,path,text,expected}),
+  studioDelete: (instanceId:string,path:string) => call<void>('studio_remove_file',{instanceId,path}),
+  studioAdd: (instanceId:string,folder:string) =>
+    call<{added:string[];failed:{name:string;reason:string}[]}>('studio_add_files',{instanceId,folder}),
+  studioVersions: (instanceId:string) =>
+    call<{id:string;createdAt:string;version:string;changelog:string;auto:boolean;mods:number;own:number}[]>('studio_versions',{instanceId}),
+  studioSnapshot: (instanceId:string,version:string,changelog:string) =>
+    call<void>('studio_version_save',{instanceId,version,changelog}),
+  studioRestore: (instanceId:string,versionId:string) => call<void>('studio_version_restore',{instanceId,versionId}),
   studioSave: (instanceId: string, patch: Partial<Pick<StudioProject, 'version' | 'description' | 'changelog'>>) =>
     call<StudioProject>('studio_save', { instanceId, patch }),
   studioRemove: (instanceId: string) => call<void>('studio_remove', { instanceId }),
@@ -282,9 +301,9 @@ export const api = {
     call<CustomBackground>('theme_bg_install', { id: t.id, name: t.name, mime: t.bg?.mime ?? '', parts: t.bg?.parts ?? 0 }),
   partnerServerImage: (id: string) => call<{ type: string; data: string }>('partner_server_image', { id }),
   partnerServerPlay: (id: string) => call<void>('partner_server_play', { id }),
-  cosmeticsMesh: async (path: string) => {
-    const data = await call<{ mesh: CosmeticMesh; textures: string[] }>('cosmetics_mesh', { path })
-    return { ...data, textures: data.textures.map((file) => (isTauri ? convertFileSrc(file) : file)) }
+  cosmeticsMesh: async (path: string, inline = false) => {
+    const data = await call<{ mesh: CosmeticMesh; textures: string[] }>('cosmetics_mesh', { path, inline })
+    return { ...data, textures: data.textures.map((file) => (isTauri && !file.startsWith('data:image/png;base64,') ? convertFileSrc(file) : file)) }
   },
   cosmeticsGet: (accountId: string) => call<CosmeticsState>('cosmetics_get', { accountId }),
   cosmeticsSet: (accountId: string, items: string[]) => call<CosmeticsState>('cosmetics_set', { accountId, items }),

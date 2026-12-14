@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { StudioOnline } from '../components/StudioOnline'
 import { rememberTab, savedTab, useStore } from '../store'
 import { api } from '../lib/ipc'
 import { ACCENTS, formatSize, loaderName } from '../lib/format'
@@ -348,12 +349,15 @@ export function Content() {
   const selectedId = useStore((s) => s.selectedId)
   const select = useStore((s) => s.select)
   const inst = instances.find((i) => i.id === selectedId) ?? instances[0] ?? null
+  const [community,showCommunity]=useState(()=>savedTab('hyt.catalogSource',['main','community'],'main')==='community')
   const [type, setTypeState] = useState<ProjectType>(() => {
     const saved = savedTab<ProjectType>('hyt.catalogType', ['modpack', 'mod', 'resourcepack', 'shader'], inst?.loader ? 'mod' : 'modpack')
     // Моды в ванильную сборку не ставятся — тогда открываем модпаки
     return !inst || (saved === 'mod' && !inst.loader) ? 'modpack' : saved
   })
   const setType = (t: ProjectType) => {
+    showCommunity(false)
+    rememberTab('hyt.catalogSource','main')
     setTypeState(t)
     rememberTab('hyt.catalogType', t)
   }
@@ -374,9 +378,9 @@ export function Content() {
       <PageHead
         icon={<IconCompass size={20} />}
         title="Каталог"
-        subtitle={isPack ? 'Готовые модпаки ставятся в один клик' : 'Подбираем совместимые версии и ставим зависимости автоматически'}
+        subtitle={community?'Бесплатная установка в отдельный профиль':isPack ? 'Готовые модпаки ставятся в один клик' : 'Подбираем совместимые версии и ставим зависимости автоматически'}
       >
-        {!isPack && inst && (
+        {!community && !isPack && inst && (
           <label className="instance-picker">
             <span className="muted small">Ставить в</span>
             <select value={inst.id} onChange={(e) => select(e.target.value)} aria-label="Сборка">
@@ -391,12 +395,13 @@ export function Content() {
       </PageHead>
       <div className="tabs">
         {TYPES.map((t) => (
-          <button key={t.id} className={type === t.id ? 'on' : ''} onClick={() => setType(t.id)} disabled={!inst && t.id !== 'modpack'}>
+          <button key={t.id} className={!community && type === t.id ? 'on' : ''} onClick={() => setType(t.id)} disabled={!inst && t.id !== 'modpack'}>
             {t.label}
           </button>
         ))}
+        <button className={community?'on':''} onClick={()=>{showCommunity(true);rememberTab('hyt.catalogSource','community')}}>Сборки сообщества</button>
       </div>
-      {!inst && !isPack ? null : (
+      {community?<div className="sa"><StudioOnline view="catalog"/></div>:!inst && !isPack ? null : (
         <Browse key={`${type}-${isPack ? '' : inst?.id}`} inst={inst} type={type} installedIds={installedIds} onInstalled={reload} />
       )}
     </div>
