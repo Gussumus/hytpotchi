@@ -128,6 +128,11 @@ pub fn run() {
             // Контент
             commands::content::modrinth_search,
             commands::content::modrinth_project,
+            commands::content::modrinth_categories,
+            commands::curseforge::cf_search,
+            commands::curseforge::cf_categories,
+            commands::curseforge::cf_install,
+            commands::curseforge::cf_modpack_install,
             commands::content::modrinth_install,
             commands::content::modrinth_versions,
             commands::content::modrinth_install_version,
@@ -147,6 +152,11 @@ pub fn run() {
             commands::extras::instance_open_subfolder,
             commands::extras::screenshot_list,
             commands::extras::screenshot_delete,
+            // Галерея скриншотов всех сборок (ROADMAP 44)
+            commands::gallery::gallery_list,
+            commands::gallery::gallery_reveal,
+            commands::gallery::gallery_delete,
+            commands::gallery::gallery_set_background,
             commands::extras::open_file,
             commands::extras::mc_news,
             commands::extras::modpack_install,
@@ -274,6 +284,7 @@ pub fn run() {
             commands::studio::studio_remove,
             commands::studio_mods::studio_plan,
             commands::studio_mods::studio_install,
+            commands::studio_mods::studio_add_preset,
             // Телеметрия
             commands::telemetry::telemetry_config,
             commands::telemetry::telemetry_set_enabled,

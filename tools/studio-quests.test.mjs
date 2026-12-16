@@ -27,6 +27,16 @@ test('new chapter uses stable FTB ids and typed counts',()=>{
   assert.equal(out.quests[0].rewards[0].kind,'xp')
   assert.deepEqual(parseSnbt(exportChapter(out,raw)),parseSnbt(raw))
 })
+test('repeated SNBT export keeps negative coordinates stable',()=>{
+  const chapter={...newChapter(1),quests:[newQuest(88,70)]}
+  const first=exportChapter(chapter,null)
+  assert.equal(exportChapter(chapter,first),first)
+  const imported=importChapter(first,chapterPath(chapter))
+  imported.quests[0].x+=24
+  imported.quests[0].y-=12
+  const moved=exportChapter(imported,first)
+  assert.equal(exportChapter(imported,moved),moved)
+})
 test('edits preserve foreign task types and external dependencies',()=>{
   const raw='{id:"1234567890123456",quests:[{id:"1234567890123457",title:"A",dependencies:["external"],tasks:[{id:"1234567890123458",type:"custom",extra:23b}]}]}'
   const c=importChapter(raw,'chapter.snbt')

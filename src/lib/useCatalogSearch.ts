@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { api } from './ipc'
-import type { ProjectType, SearchHit } from './types'
+import type { CatalogSource, ProjectType, SearchHit } from './types'
 
 function useDebounced<T>(value: T, ms: number) {
   const [v, setV] = useState(value)
@@ -12,19 +12,23 @@ function useDebounced<T>(value: T, ms: number) {
   return v
 }
 
-/** Поиск на Modrinth с догрузкой: каталог и мастер Studio */
+/** Поиск в каталоге (Modrinth или CurseForge) с догрузкой: каталог и мастер Studio */
 export function useCatalogSearch({
   query,
   type,
   gameVersion,
   loader,
   sort,
+  category,
+  source = 'modrinth',
 }: {
   query: string
   type: ProjectType
   gameVersion?: string
   loader?: string
   sort: string
+  category?: string
+  source?: CatalogSource
 }) {
   const toast = useStore((s) => s.toast)
   const [hits, setHits] = useState<SearchHit[]>([])
@@ -39,7 +43,7 @@ export function useCatalogSearch({
       const id = ++last.current
       setLoading(true)
       try {
-        const res = await api.search({ query: q, projectType: type, gameVersion, loader, sort, offset, limit: 20 })
+        const res = await api.search({ query: q, projectType: type, gameVersion, loader, sort, offset, limit: 20, category, source })
         if (id !== last.current) return
         setHits((prev) => (offset === 0 ? res.hits : [...prev, ...res.hits]))
         setTotal(res.total_hits)
@@ -49,7 +53,7 @@ export function useCatalogSearch({
         if (id === last.current) setLoading(false)
       }
     },
-    [q, type, sort, gameVersion, loader, toast],
+    [q, type, sort, gameVersion, loader, category, source, toast],
   )
   useEffect(() => {
     void search(0)

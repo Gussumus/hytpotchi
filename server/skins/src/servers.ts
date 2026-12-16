@@ -243,6 +243,9 @@ export class Servers {
       discord: cleanDiscord(data.discord),
     }
     const apps = await this.apps()
+    if (apps.some(a => a.status === 'open' && a.from.tg?.id === tg.id && a.data.address === fields.address)) {
+      throw new ServerError('Этот адрес уже на проверке. Откройте «Мои заявки».', 409)
+    }
     if (apps.filter((a) => a.status === 'open' && a.from.tg?.id === tg.id).length >= APPS_PER_TG) {
       throw new ServerError('У вас уже есть заявки на рассмотрении — дождитесь ответа', 429)
     }

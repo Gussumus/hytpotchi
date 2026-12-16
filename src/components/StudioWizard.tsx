@@ -9,6 +9,7 @@ import { LoaderPicker, VersionSelect } from './GamePicker'
 import { IconAlert, IconArrowRight, IconCheck, IconPlus, IconRefresh, IconSearch, IconStudio, IconX } from './Icons'
 import { EmptyState, PageHead } from './PageHead'
 import { ProjectIcon, ProjectRow } from './ProjectRow'
+import { StudioAssistant } from './StudioAssistant'
 
 const STEPS: { id: WizardStep; title: string }[] = [
   { id: 'game', title: 'Игра' },
@@ -138,6 +139,10 @@ function ModsStep() {
 
   return (
     <>
+      <details className="wizard-assist">
+        <summary>Помощник Studio · собрать по описанию</summary>
+        <StudioAssistant key={version+'-'+loader}/>
+      </details>
       <div className="wizard-presets">
         {PRESETS.map((preset) => {
           const mods = preset.mods(loader)

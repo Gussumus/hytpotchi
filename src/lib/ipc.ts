@@ -30,6 +30,8 @@ import type {
   LaunchProgress,
   LocalContent,
   ProjectType,
+  CatalogCategory,
+  CatalogSource,
   SearchResult,
   SystemInfo,
   VersionsList,
@@ -121,7 +123,7 @@ export const api = {
   studioIcons: (instanceId:string,items:string[]) => call<Record<string,string>>('studio_icons',{instanceId,items}),
   packPause: (job:string,paused:boolean)=>call<void>('pack_pause',{job,paused}),
   creator: <T>(body:Record<string,unknown>)=>call<T>('creator_request',{body}),
-  creatorPack: (action:'upload'|'resume'|'cached'|'install'|'finish',id:string,size?:number,digest?:string)=>call<{digest?:string;size?:number;name?:string;paused?:boolean;cached?:boolean;metadata?:{name:string;version:string;description:string}}>('creator_pack',{action,id,size,digest}),
+  creatorPack: (action:'prepare'|'resume'|'cached'|'install'|'finish',id:string,size?:number,digest?:string,excluded?:string[])=>call<{review?:PackReview;digest?:string;size?:number;name?:string;paused?:boolean;cached?:boolean;metadata?:{name:string;version:string;description:string;digest?:string;review?:PackReview}}>('creator_pack',{action,id,size,digest,excluded}),
   studioFiles: (instanceId: string) => call<{path:string; size:number; editable:boolean}[]>('studio_files',{instanceId}),
   studioRead: (instanceId:string,path:string) => call<string>('studio_read_file',{instanceId,path}),
   studioWrite: (instanceId:string,path:string,text:string,expected:string|null) =>
@@ -143,6 +145,9 @@ export const api = {
   /** Поставить версии из подбора (прогресс — событием modpack-progress) */
   studioInstall: (instanceId: string, versionIds: string[], job: string) =>
     call<StudioInstall>('studio_install', { instanceId, versionIds, job }),
+  /** Готовый набор с CurseForge: FTB Quests с обязательными зависимостями */
+  studioAddPreset: (instanceId: string, preset: 'ftb-quests') =>
+    call<{ added: string[]; already: boolean }>('studio_add_preset', { instanceId, preset }),
   instanceOpenFolder: (id: string) => call<void>('instance_open_folder', { id }),
   instanceLaunch: (id: string, server?: string) => call<number>('instance_launch', { id, server: server ?? null }),
   instanceStop: (id: string) => call<boolean>('instance_stop', { id }),
@@ -190,9 +195,32 @@ export const api = {
     sort?: string
     offset?: number
     limit?: number
-  }) => call<SearchResult>('modrinth_search', p),
-  install: (projectId: string, instanceId: string) =>
-    call<{ installed: string[] }>('modrinth_install', { projectId, instanceId }),
+    category?: string
+    source?: CatalogSource
+  }) => {
+    const { source, category, ...rest } = p
+    return source === 'curseforge'
+      ? call<SearchResult>('cf_search', { ...rest, category: category ? Number(category) : null })
+      : call<SearchResult>('modrinth_search', { ...rest, category: category ?? null })
+  },
+  /** Категории каталога для фильтра */
+  categories: async (source: CatalogSource, projectType: ProjectType): Promise<CatalogCategory[]> =>
+    source === 'curseforge'
+      ? (await call<{ id: number; name: string }[]>('cf_categories', { projectType })).map((c) => ({ id: String(c.id), name: c.name }))
+      : (await call<{ name: string; header: string }[]>('modrinth_categories', { projectType }))
+          .filter((c) => c.header !== 'resolutions' || projectType === 'resourcepack')
+          .map((c) => ({ id: c.name, name: c.name })),
+  /** Поставить проект в сборку. `anyVersion` — паки без пометки версии игры; `world` — мир для датапака. */
+  install: (projectId: string, instanceId: string, opts: { anyVersion?: boolean; world?: string } = {}) =>
+    call<{ installed: string[] }>(projectId.startsWith('cf:') ? 'cf_install' : 'modrinth_install', {
+      projectId,
+      instanceId,
+      anyVersion: opts.anyVersion ?? false,
+      world: opts.world ?? null,
+    }),
+  /** Модпак CurseForge → новая сборка; missing — моды, которые автор не разрешил раздавать */
+  cfModpackInstall: (projectId: string, accent: string, memoryMb: number) =>
+    call<{ instance: Instance; missing: string[] }>('cf_modpack_install', { projectId, accent, memoryMb }),
   modVersions: (projectId: string, instanceId: string) =>
     call<VersionChoice[]>('modrinth_versions', { projectId, instanceId }),
   installVersion: (versionId: string, instanceId: string) =>
@@ -398,6 +426,7 @@ export async function windowAction(action: 'minimize' | 'maximize' | 'close') {
 
 /** Карточка партнёрского сервера, как её отдаёт сервер Hytpotchi (servers.ts → publicView) */
 /** Модпак в «Рекомендуем» */
+export type PackReview={size:number;local:number;external:number;files:{path:string;bytes:number;source:string;warning?:boolean}[]}
 export interface PackPick {
   projectId: string
   title: string

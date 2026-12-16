@@ -236,20 +236,3 @@
   flex: 1;
   min-width: 0;
 }
-
-/* Бета-пометки: пункт меню и заголовок Studio */
-.nav-beta {
-  margin-left: 6px;
-  padding: 1px 6px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--mint);
-  border: 1px solid currentColor;
-  border-radius: 999px;
-  vertical-align: middle;
-}
-.studio-beta {
-  align-self: center;
-}

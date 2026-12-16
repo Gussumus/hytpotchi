@@ -115,8 +115,7 @@ function Projects() {
 
   return (
     <div className="screen">
-      <PageHead icon={<IconStudio size={22} />} title="Modpack Studio" subtitle="Creator Studio в бете: создавайте свои сборки бесплатно, всё хранится на этом компьютере">
-        <span className="tag strong studio-beta">Бета</span>
+      <PageHead icon={<IconStudio size={22} />} title="Modpack Studio" subtitle="Создавайте сборки бесплатно. Проекты хранятся на этом компьютере.">
         <button className="btn ghost sm" onClick={()=>setMarket(true)}>Creator Market</button>
         <button className="btn primary" onClick={startWizard}>
           <IconPlus size={16} /> Новый проект

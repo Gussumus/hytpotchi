@@ -89,7 +89,8 @@ import { activeSales, cleanCustomSale, EMPTY_SALES, salesOverview, type SalesCon
 import { activeHoliday, cleanHolidayConfig, EMPTY_HOLIDAY, type HolidayConfig } from './holiday.ts'
 import { downloadToken, listSnapshots, runBackup, type BackupEnv } from './backup.ts'
 import { EMPTY_MONITOR, telegram, type MonitorEnv, type MonitorState } from './monitor.ts'
-import { botName, linkCode, linkOf, LINK_TTL, notifyTeam, setup as setupTelegram, unlink } from './tgadmin.ts'
+import { botName, linkCode, linkOf, LINK_TTL, notifyTeam, setup as setupTelegram, unlink, teamRole } from './tgadmin.ts'
+import { cleanDigest, digestConfig, saveDigest } from './digest.ts'
 import { approveApp, health, imageType, MAX_IMAGE_BYTES, notifyServerAdmins, putImage, rejectApp } from './partners.ts'
 import { ServerError } from './servers.ts'
 import type { GameEvent } from './events.ts'
@@ -399,11 +400,11 @@ export const ROLE_DEFS: RoleDef[] = [
   { key: 'support', list: 'support', name: 'Поддержка', icon: '💬', tabs: ['support', 'players', 'telegram'], ops: SUPPORT_OPS, grantBy: 'staff' },
   { key: 'serveradmin', list: 'serveradmins', name: 'Админ серверов', icon: '🖥️', tabs: ['servers', 'telegram'], ops: [...TG_OPS, ...SERVERADMIN_OPS], grantBy: 'owner' },
   { key: 'organizer', list: 'organizers', name: 'Организатор', icon: '🎉', tabs: ['events', 'telegram'], ops: [...TG_OPS, ...ORGANIZER_OPS], grantBy: 'owner' },
-  { key: 'modeler', list: 'modelers', name: '3D-модельер', icon: '🧊', tabs: ['models'], ops: MODELER_OPS, grantBy: 'staff' },
+  { key: 'modeler', list: 'modelers', name: '3D-модельер', icon: '🧊', tabs: ['models', 'telegram'], ops: [...TG_OPS, ...MODELER_OPS], grantBy: 'staff' },
   { key: 'designer', list: 'designers', name: 'Дизайнер тем', icon: '🎨', tabs: ['themes', 'telegram'], ops: [...TG_OPS, ...DESIGNER_OPS], grantBy: 'owner' },
-  { key: 'smm', list: 'smm', name: 'SMM', icon: '📣', tabs: ['smm'], ops: SMM_OPS, grantBy: 'staff' },
+  { key: 'smm', list: 'smm', name: 'SMM', icon: '📣', tabs: ['smm', 'telegram'], ops: [...TG_OPS, ...SMM_OPS], grantBy: 'staff' },
   { key: 'partner', list: 'partners', name: 'Партнёр-сервер', icon: '🤝', tabs: ['partner', 'telegram'], ops: [...TG_OPS, ...PARTNER_OPS], grantBy: 'owner' },
-  { key: 'promoter', list: 'promoters', name: 'Блогер', icon: '🎥', tabs: ['promo'], ops: PROMOTER_OPS, grantBy: 'smm' },
+  { key: 'promoter', list: 'promoters', name: 'Блогер', icon: '🎥', tabs: ['promo', 'telegram'], ops: [...TG_OPS, ...PROMOTER_OPS], grantBy: 'smm' },
 ]
 export const ROLE_LIST_NAMES: RoleList[] = ROLE_DEFS.map((d) => d.list)
 export const roleDef = (key: unknown) => ROLE_DEFS.find((d) => d.key === key)
@@ -417,6 +418,7 @@ export function addRoleOps(key: RoleKey, ops: string[], tabs: string[] = []) {
 
 /** Роль владельца токена: owner — из ADMIN_NICKS, остальные — из списков в хабе. null — никто */
 export async function adminRole(request: Request, env: AdminEnv): Promise<StaffRole | null> {
+  if (request.headers.has('x-hyt-team')) return teamRole(env, request)
   if (!env.FRIENDS) return null
   const who = await env.FRIENDS.get(env.FRIENDS.idFromName('hub')).fetch(
     new Request('https://hub/internal/whoami', {
@@ -586,7 +588,7 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
     const op = path.slice('/api/admin/'.length)
     if (!mayRun(role, op, body)) return json({ error: 'Этот раздел вашей роли недоступен' }, 403)
-    return await journaled(env, role, op, body, 'launcher', () => adminOp(request, env, role, op, body))
+    return await journaled(env, role, op, body, request.headers.has('x-hyt-team') ? 'telegram' : 'launcher', () => adminOp(request, env, role, op, body))
   } catch (e) {
     if (e instanceof AdminError || e instanceof ShopError || e instanceof ModelError || e instanceof PlusError) return json({ error: e.message }, e.status)
     throw e
@@ -596,6 +598,7 @@ export async function handleAdmin(request: Request, env: AdminEnv, path: string)
 /** Действия админки, которые только смотрят, — в журнал не пишутся */
 const READ_OPS = new Set([
   'me',
+  'server/digest',
   'plus',
   'themes',
   'themes/designers',
@@ -1388,6 +1391,15 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
       case 'server/telegram': {
         if (!role.owner) return json({ error: 'Только для владельца' }, 403)
         return json(await setupTelegram(env, new URL(request.url).origin))
+      }
+      // Сводка дня в Telegram (digest.ts, ROADMAP 48): включить, выключить, время — только владелец
+      case 'server/digest':
+      case 'server/digest/save': {
+        if (!role.owner) return json({ error: 'Только для владельца' }, 403)
+        if (op === 'server/digest') return json(await digestConfig(env))
+        const config = cleanDigest(body)
+        if (!config) return json({ error: 'Время — ЧЧ:ММ, минуты кратны 5 (например, 23:00)' }, 400)
+        return json(await saveDigest(env, config))
       }
 
       case 'server':

@@ -4,6 +4,7 @@ import { Avatar } from './Avatar'
 import { InstanceArt } from './InstanceArt'
 import { IconCompass, IconCrown, IconHome, IconPlus, IconSearch, IconSettings, IconShield, IconShirt, IconStar, IconStudio, IconUser, IconUsers, Logo } from './Icons'
 import { openQuickSearch } from './QuickSearch'
+import { LauncherHelp } from './LauncherHelp'
 import type { Instance } from '../lib/types'
 
 const NAV: { id: Screen; label: string; icon: typeof IconHome }[] = [
@@ -47,7 +48,7 @@ export function Sidebar() {
               key={id}
               className={`nav-item ${screen === id ? 'on' : ''}`}
               onClick={() => setScreen(id)}
-              title={`${id === 'studio' ? `${label} (бета)` : label}${i < 10 ? ` · Ctrl+${(i + 1) % 10}` : ''}`}
+              title={`${label}${i < 10 ? ` · Ctrl+${(i + 1) % 10}` : ''}`}
             >
               <span className="nav-icon">
                 <Icon size={20} />
@@ -57,7 +58,6 @@ export function Sidebar() {
               </span>
               <span className="nav-label">
                 {label}
-                {id === 'studio' && <span className="nav-beta">бета</span>}
               </span>
             </button>
           ))}
@@ -78,6 +78,7 @@ export function Sidebar() {
           <span>Поиск</span>
           <kbd>Ctrl K</kbd>
         </button>
+        <LauncherHelp key={account?.id??'guest'}/>
         <div className="side-section">
           <div className="side-heading">
             <span>Мои сборки</span>

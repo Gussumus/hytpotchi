@@ -1,6 +1,6 @@
 [package]
 name = "hytpotchi"
-version = "2.12.1"
+version = "3.0.0"
 description = "Hytpotchi Minecraft Launcher"
 authors = ["Hytpotchi Team"]
 license = "GPL-3.0-only"
@@ -65,6 +65,8 @@ windows-sys = { version = "0.59", features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
+    # Удаление скриншотов в корзину (галерея, ROADMAP 44)
+    "Win32_UI_Shell",
 ] }
 
 # FS & archives

@@ -493,6 +493,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn project_restore_round_trip() -> Result<()> {
+        // Never change shared process paths while other tests are running.
+        if std::env::var_os("HYT_RESTORE_FIXTURE").is_none() {
+            let root = tempfile::tempdir()?;
+            let result = std::process::Command::new(std::env::current_exe()?)
+                .args(["project_restore_round_trip", "--nocapture"])
+                .env("HYTPOTCHI_HOME", root.path())
+                .env("HYT_RESTORE_FIXTURE", root.path())
+                .output()?;
+            assert!(result.status.success(), "{}{}", String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr));
+            assert!(root.path().join("passed").exists());
+            return Ok(());
+        }
+        let root = PathBuf::from(std::env::var("HYT_RESTORE_FIXTURE")?);
+        assert_eq!(root, PathBuf::from(std::env::var("HYTPOTCHI_HOME")?));
+        let inst = store::create("Studio round trip", "1.20.1", None, 2048, None)?;
+        let dir = instance_path(&inst.id)?;
+        assert!(dir.starts_with(&root));
+        let game = instance_game_dir(&inst.id)?;
+        let config = game.join("config/example.toml");
+        let world = game.join("saves/fixture/level.dat");
+        for path in [&config, &world] {
+            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::write(path, "old")?;
+        }
+        let save = |version: &str| studio::save(&dir, studio::Patch {
+            version: Some(version.into()), ..Default::default()
+        });
+        let first = snapshot(&inst, &save("1.0.0")?, "first", false)?;
+        save("2.0.0")?;
+        std::fs::write(&config, "new")?;
+        std::fs::write(&world, "progress")?;
+        restore(&inst.id, &first.id)?;
+        assert_eq!(project(&inst.id)?.1.version, "1.0.0");
+        assert_eq!(std::fs::read_to_string(&config)?, "old");
+        assert_eq!(std::fs::read_to_string(&world)?, "progress");
+        let backup = history::list(&dir).into_iter().find(|s| s.auto).context("missing auto backup")?;
+        restore(&inst.id, &backup.id)?;
+        assert_eq!(project(&inst.id)?.1.version, "2.0.0");
+        assert_eq!(std::fs::read_to_string(config)?, "new");
+        assert_eq!(std::fs::read_to_string(world)?, "progress");
+        std::fs::write(root.join("passed"), "ok")?;
+        Ok(())
+    }
+
+    #[test]
     fn failed_restore_reverts_prior_swaps() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let stage = tempfile::tempdir_in(dir.path())?;

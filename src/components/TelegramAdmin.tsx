@@ -9,6 +9,12 @@ interface Status {
   linked: { id: number; name: string } | null
 }
 
+interface Digest {
+  enabled: boolean
+  time: string
+  last: string | null
+}
+
 /**
  * «Админ» → «Telegram»: привязать свой Telegram к аккаунту, чтобы отвечать игрокам и одобрять модели
  * с телефона (мини-приложение бота) и получать уведомления о новых обращениях.
@@ -78,7 +84,7 @@ export function TelegramAdmin({ accountId, owner }: { accountId: string; owner: 
         <PanelHead
           icon={<IconSend size={18} />}
           title="Админка в Telegram"
-          hint="Отвечайте игрокам, закрывайте обращения и одобряйте 3D-модели прямо с телефона — в боте Hytpotchi. Туда же приходят уведомления о новых обращениях."
+          hint="Привяжите Telegram, чтобы открыть рабочие разделы с телефона. Бот покажет те же вкладки, которые доступны вашим ролям в лаунчере."
         />
         {!status ? (
           error ? <Failed error={error} onRetry={() => void load()} /> : <Loading />
@@ -136,6 +142,8 @@ export function TelegramAdmin({ accountId, owner }: { accountId: string; owner: 
         )}
       </section>
 
+      {owner && status?.ready && <DigestSettings accountId={accountId} />}
+
       {owner && status?.ready && (
         <section className="settings-block">
           <PanelHead
@@ -154,5 +162,75 @@ export function TelegramAdmin({ accountId, owner }: { accountId: string; owner: 
         </section>
       )}
     </>
+  )
+}
+
+/**
+ * Сводка дня (ROADMAP 48, только владелец): раз в день бот присылает в чат оповещений новых игроков,
+ * продажи, новые обращения и вылеты за сегодня. Включить, выключить и время отправки по Москве.
+ */
+function DigestSettings({ accountId }: { accountId: string }) {
+  const toast = useStore((s) => s.toast)
+  const [digest, setDigest] = useState<Digest | null>(null)
+  const [time, setTime] = useState('23:00')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    api
+      .adminCall<Digest>(accountId, 'server/digest')
+      .then((d) => {
+        setDigest(d)
+        setTime(d.time)
+      })
+      .catch(() => setDigest(null)) // Сервер старый — раздел просто не показываем
+  }, [accountId])
+
+  async function save(next: { enabled: boolean; time: string }) {
+    setBusy(true)
+    try {
+      const d = await api.adminCall<Digest>(accountId, 'server/digest/save', next)
+      setDigest(d)
+      setTime(d.time)
+      toast('success', d.enabled ? `Сводка будет приходить в ${d.time} по Москве` : 'Сводка дня выключена')
+    } catch (e) {
+      toast('error', (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!digest) return null
+  return (
+    <section className="settings-block">
+      <PanelHead
+        icon={<IconSend size={18} />}
+        title="Сводка дня"
+        hint="Раз в день бот пришлёт вам в Telegram: новых игроков, продажи, новые обращения в поддержку и вылеты — за сегодня, с полуночи по Москве. Поэтому время лучше ставить ближе к концу дня."
+      />
+      <div className="setting-row">
+        <div>
+          <h3>Присылать сводку</h3>
+          <p className="muted small">Придёт в чат, куда бот шлёт оповещения владельцу.</p>
+        </div>
+        <label className="switch">
+          <input type="checkbox" checked={digest.enabled} disabled={busy} onChange={(e) => void save({ enabled: e.target.checked, time: digest.time })} />
+          <span />
+        </label>
+      </div>
+      {digest.enabled && (
+        <div className="setting-row">
+          <div>
+            <h3>Время отправки (по Москве)</h3>
+            <p className="muted small">Шаг — 5 минут.</p>
+          </div>
+          <div className="admin-item-actions">
+            <input type="time" step={300} value={time} disabled={busy} onChange={(e) => setTime(e.target.value)} />
+            <button className="btn primary sm" disabled={busy || time === digest.time} onClick={() => void save({ enabled: true, time })}>
+              {busy ? <span className="spinner xs dark" /> : <IconCheck size={14} />} Сохранить
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
   )
 }

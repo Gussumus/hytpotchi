@@ -12,7 +12,7 @@ export function appPage(): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<title>Админка Hytpotchi</title>
+<title>Hytpotchi</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{
@@ -125,13 +125,25 @@ pre{white-space:pre-wrap;word-break:break-word;font:11.5px/1.45 ui-monospace,Men
 .stat b{display:block;font-size:19px;margin:2px 0}
 .row-sum{font-weight:700;flex:none}
 .toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:20;background:var(--text);color:var(--bg);padding:9px 16px;border-radius:99px;font-size:14px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.25);animation:pop .2s}
+main,header{max-width:760px;margin:auto}
+.card{overflow-wrap:anywhere;border:1px solid var(--sep)}
+.card .btn+.btn{margin-top:7px}
+.btns .btn+.btn{margin-top:0}
+.field{background:var(--bg);flex-wrap:wrap}
+.field input,.field select{font-size:16px;min-width:120px}
+.field option{background:var(--bg);color:var(--text)}
+.seg{flex-wrap:wrap;gap:3px}
+.seg[hidden]{display:none}
+.seg button.on{background:var(--accent);color:var(--accent-text)}
+.sheet{max-height:90vh;overflow:auto}
 </style>
 </head>
 <body>
 <header>
   <div class="brand">
-    <div class="logo">🛠</div>
-    <div class="brand-text"><div class="brand-title">Админка Hytpotchi</div><div class="brand-sub" id="who">Входим…</div></div>
+    <div class="logo">H</div>
+    <div class="brand-text"><div class="brand-title">Hytpotchi</div><div class="brand-sub" id="who">Входим…</div></div>
+    <button class="pill" id="refresh" hidden>Обновить</button>
     <span class="role" id="role" hidden></span>
   </div>
   <div class="seg" id="nav" hidden></div>
@@ -229,6 +241,7 @@ function renderNav(){
 }
 
 function show(t){
+  if(playerMode)return playerPage(t);
   tab = t; renderNav(); setBack(null); closeSheet(); main.className = '';
   if (t === 'models') models(); else if (t === 'servers') serverApps(); else if (t === 'review') review(); else if (t === 'money') money(); else threads();
 }
@@ -524,13 +537,77 @@ async function money(){
   } catch (e) { fail(e); }
 }
 
+var playerMode = new URLSearchParams(location.search).has('player');
+var draft = {};
+function playerRequest(data){
+  return post('/api/tg/player' + (data ? '/apply' : ''), {initData:tg.initData,data:data}, !data);
+}
+async function playerPage(t){
+  var old = document.getElementById('application');
+  if(old) draft = Object.fromEntries(new FormData(old));
+  tab=t;
+  setBack(t==='catalog'?null:function(){show('catalog')});
+  renderNav();
+  skeleton(2);
+  if(t==='apply'){
+    main.innerHTML='<form class="card" id="application"><h4>Добавить сервер</h4><p class="hint">Размещение бесплатное. После одобрения сервер появится на главной лаунчера. Для заявки с картинкой используйте /server в чате.</p>'+
+      '<label class="field"><span>Название</span><input name="name" required minlength="3" maxlength="40"></label>'+
+      '<label class="field"><span>Адрес</span><input required name="address" placeholder="play.example.org" autocapitalize="off"></label>'+
+      '<label class="field"><span>Версия</span><input required name="version" placeholder="1.20.1" maxlength="10"></label>'+
+      '<label class="field"><span>Загрузчик</span><select name="loader">'+Object.keys(LOADERS).map(function(k){return '<option value="'+k+'">'+LOADERS[k]+'</option>'}).join('')+'</select></label>'+
+      '<label>Описание<textarea class="input" required name="description" minlength="10" maxlength="300" placeholder="Чем интересен ваш сервер? От 10 до 300 символов"></textarea></label>'+
+      '<label class="field"><span>Discord</span><input name="discord" placeholder="Необязательно" maxlength="100"></label>'+
+      '<p class="hint">Модератор увидит ваше имя в Telegram. Ответ придёт в чат с ботом.</p><div role="alert"></div><button class="btn primary">Отправить на проверку</button></form>';
+    var form=document.getElementById('application');
+    Object.keys(draft).forEach(function(k){if(form.elements.namedItem(k))form.elements.namedItem(k).value=draft[k]});
+    form.onsubmit=async function(e){
+      e.preventDefault();
+      var btn=form.querySelector('button');
+      if(btn.disabled)return;
+      btn.disabled=true;
+      try{
+        await playerRequest(Object.fromEntries(new FormData(form)));
+        form.reset();draft={};toast('Заявка отправлена','ok');
+        if(form.isConnected){form.remove();show('mine')}
+      }catch(err){btn.disabled=false;form.querySelector('[role=alert]').textContent=err.message}
+    };
+    return;
+  }
+  try{
+    var result=await playerRequest();
+    if(tab!==t)return;
+    document.getElementById('who').textContent=result.name;
+    var mine=t==='mine', list=mine?result.apps:result.servers;
+    main.innerHTML='<div class="section-title">'+(mine?'Мои заявки':'Серверы Minecraft')+' · '+list.length+'</div>'+
+      list.map(function(a){
+        var d=mine?a.data:a;
+        var status=mine?({open:'На проверке',approved:'Одобрено',rejected:'Отклонено'})[a.status]:a.online?'В сети · '+a.players+'/'+a.max:a.down?'Не отвечает':'Нет данных';
+        return '<article class="card"><h4>'+esc(d.name)+'</h4><div class="kv"><span class="chip '+(a.status==='rejected'||a.down?'bad':a.status==='open'?'warn':'ok')+'">'+esc(status)+'</span><span class="hint">'+esc(d.version)+' · '+esc(LOADERS[d.loader])+'</span></div><b>'+esc(d.address)+'</b><div class="text">'+esc(d.description)+'</div>'+
+          (mine?'<div class="hint">'+dt(a.at)+'</div>':'')+(a.note?'<div class="notice bad">'+esc(a.note)+'</div>':'')+
+          (a.status==='rejected'?'<button class="btn edit">Исправить и подать заново</button>':'')+'</article>';
+      }).join('')+(!list.length?'<div class="card">'+(mine?'Вы ещё не подавали заявок.':'Здесь появятся одобренные серверы.')+'</div>':'')+
+      '<button class="btn primary" id="addServer">Добавить сервер</button>';
+    main.querySelector('#addServer').onclick=function(){show('apply')};
+    main.querySelectorAll('article').forEach(function(el,i){var edit=el.querySelector('.edit');if(edit)edit.onclick=function(){draft=list[i].data;show('apply')}});
+  }catch(e){if(tab===t)fail(e)}
+}
+
 // ── Вход ──
 (async function(){
   try {
     if (!tg || !tg.initData) throw new Error('Откройте эту страницу из бота Hytpotchi в Telegram');
+    var refresh=document.getElementById('refresh');
+    refresh.onclick=function(){show(tab)};
+    if(playerMode){
+      Object.assign(TABS,{catalog:'Серверы',apply:'Добавить',mine:'Мои заявки'});
+      me={access:['catalog','apply','mine']};
+      refresh.hidden=false;
+      return show('catalog');
+    }
     var r = await post('/api/tg/session', {initData: tg.initData}, true);
     session = r.session;
     me = r;
+    refresh.hidden=false;
     document.getElementById('who').textContent = r.nick;
     var role = document.getElementById('role');
     role.textContent = ROLES[r.role] || r.role; role.hidden = false;

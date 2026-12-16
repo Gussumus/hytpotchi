@@ -1,0 +1,17 @@
+html,body,#root{min-width:0!important;height:auto!important;overflow:auto!important;user-select:text}
+#root{display:block;padding-bottom:env(safe-area-inset-bottom)}
+.tgbar{display:flex;align-items:center;justify-content:space-between;padding:14px;gap:12px;flex-wrap:wrap}
+.tgbar a,.tgbar button{color:inherit;background:var(--tg-theme-secondary-bg-color,#25334b);padding:10px;border:0;border-radius:12px}
+.admin-screen.screen{height:auto;overflow:visible;padding:12px}
+@media(max-width:850px){
+  .admin-screen .admin-layout{display:block;height:auto}
+  .admin-screen .admin-side{display:flex;flex-direction:row;position:static;width:100%;overflow-x:auto;margin-bottom:12px;gap:6px}
+  .admin-screen .admin-side-group{display:contents}
+  .admin-screen .admin-side-title{display:none}
+  .admin-screen .admin-side-item{flex:none;width:auto;min-height:42px}
+  .admin-screen .admin-body{overflow:auto;max-width:100%;height:auto}
+  .admin-screen :is(.admin-queues,.admin-overview,.admin-hero){grid-template-columns:1fr}
+  .admin-screen :is(input,textarea,select){font-size:16px;max-width:100%}
+  .admin-screen .settings-block{padding:12px;overflow:auto}
+  .modal{max-width:96vw;max-height:90dvh;overflow:auto}
+}

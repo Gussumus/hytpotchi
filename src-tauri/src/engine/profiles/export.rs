@@ -23,6 +23,7 @@ const API: &str = "https://api.modrinth.com/v2";
 const CONTENT_DIRS: &[&str] = &["mods", "resourcepacks", "shaderpacks"];
 /// Что кладём в overrides целиком
 pub(crate) const OVERRIDE_DIRS: &[&str] = &["config", "defaultconfigs", "kubejs"];
+pub(crate) const EXTRA_DIRS: &[&str] = &["scripts", "global_packs", "datapacks", "patchouli_books"];
 
 #[derive(Deserialize)]
 struct VFile {
@@ -66,6 +67,14 @@ pub async fn export_mrpack(
     dest: &Path,
     progress: &(dyn Fn(&str, u64, u64) + Send + Sync),
 ) -> Result<()> {
+    export_selected(http,inst,dest,progress,None,Default::default()).await
+}
+
+pub async fn export_selected(
+    http: &HttpClient, inst: &Instance, dest: &Path,
+    progress: &(dyn Fn(&str,u64,u64)+Send+Sync),
+    token: Option<&str>, excluded: std::collections::HashSet<String>,
+) -> Result<()> {
     let game_dir = instance_game_dir(&inst.id)?;
     progress("Считаем хеши файлов", 0, 1);
 
@@ -106,16 +115,27 @@ pub async fn export_mrpack(
             .await?
     };
 
+    let mut cf = HashMap::new();
+    if let Some(token) = token {
+        use crate::engine::friends::pack::{LocalMod,curseforge_urls};
+        let mods: Vec<_> = files.iter().filter(|f| f.rel.starts_with("mods/") && f.rel.ends_with(".jar") && !found.contains_key(&f.sha1))
+            .map(|f| LocalMod{name:f.rel.clone(),path:f.path.clone(),sha1:f.sha1.clone(),sha512:f.sha512.clone(),size:f.size}).collect();
+        for batch in mods.chunks(100) {
+            let refs:Vec<_>=batch.iter().collect();
+            if let Ok(urls)=curseforge_urls(http,token,&refs).await { cf.extend(urls); }
+        }
+    }
     let mut index_files = Vec::new();
     let mut overrides: Vec<(String, PathBuf)> = Vec::new();
     for f in &files {
+        if excluded.contains(&f.rel) {continue;}
         let url = found.get(&f.sha1).and_then(|v| {
             v.files
                 .iter()
                 .find(|vf| vf.hashes.get("sha1").map(|h| h.eq_ignore_ascii_case(&f.sha1)) == Some(true))
                 .map(|vf| vf.url.clone())
         });
-        match url {
+        match url.or_else(||cf.get(&f.sha1).cloned()) {
             Some(url) => index_files.push(serde_json::json!({
                 "path": f.rel,
                 "hashes": { "sha1": f.sha1, "sha512": f.sha512 },
@@ -170,7 +190,7 @@ pub async fn export_mrpack(
         zip.start_file("modrinth.index.json", opts)?;
         zip.write_all(serde_json::to_string_pretty(&index)?.as_bytes())?;
 
-        if let Some(options) = options {
+        if let Some(options) = options.filter(|_| !excluded.contains("options.txt")) {
             zip.start_file("overrides/options.txt", opts)?;
             zip.write_all(options.as_bytes())?;
         }
@@ -179,7 +199,7 @@ pub async fn export_mrpack(
             zip.start_file(name, opts)?;
             std::io::copy(&mut std::fs::File::open(path)?, &mut zip)?;
         }
-        for dir in OVERRIDE_DIRS {
+        for dir in OVERRIDE_DIRS.iter().chain(EXTRA_DIRS) {
             let root = game_dir.join(dir);
             super::studio_history::reject_link(&root)?;
             if !root.is_dir() {
@@ -190,6 +210,7 @@ pub async fn export_mrpack(
                 super::studio_history::reject_link(e.path())?;
                 if !e.file_type().is_file() || e.path().starts_with(game_dir.join("config/hytpotchi/backups")) { continue; }
                 let rel = e.path().strip_prefix(&game_dir).context("путь")?.to_string_lossy().replace('\\', "/");
+                if excluded.contains(&rel) {continue;}
                 zip.start_file(format!("overrides/{rel}"), opts)?;
                 std::io::copy(&mut std::fs::File::open(e.path())?, &mut zip)?;
             }

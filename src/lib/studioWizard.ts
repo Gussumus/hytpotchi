@@ -72,6 +72,7 @@ interface Result {
 }
 
 interface WizardData {
+  description:string
   open: boolean
   step: WizardStep
   name: string
@@ -87,7 +88,7 @@ interface WizardData {
 interface Wizard extends WizardData {
   start: () => void
   close: () => void
-  set: (patch: Partial<Pick<WizardData, 'step' | 'name' | 'version' | 'loader'>>) => void
+  set: (patch: Partial<Pick<WizardData, 'step' | 'name' | 'version' | 'loader' | 'description'>>) => void
   toggle: (mod: PickedMod) => void
   /** Добавить весь набор, а если он уже выбран целиком — убрать */
   togglePreset: (mods: PickedMod[]) => void
@@ -97,6 +98,7 @@ interface Wizard extends WizardData {
 }
 
 const empty: WizardData = {
+  description:'',
   open: false,
   step: 'game',
   name: '',
@@ -146,7 +148,10 @@ export const useWizard = create<Wizard>((set, get) => ({
     planId++
     set({ ...empty })
   },
-  set: (patch) => set(patch),
+  set: (patch) => {
+    if('version' in patch||'loader' in patch){planId++;set({...patch,plan:null,planError:null})}
+    else set(patch)
+  },
   toggle: (mod) =>
     set((s) => ({
       picked: s.picked.some((p) => p.key === mod.key) ? s.picked.filter((p) => p.key !== mod.key) : [...s.picked, mod],
@@ -187,7 +192,7 @@ export const useWizard = create<Wizard>((set, get) => ({
         accent: ACCENTS[Math.floor(Math.random() * ACCENTS.length)],
       })
       // Сначала проект, потом скачивание: обрыв сети его уже не затронет
-      const saved = await api.studioSave(inst.id, {}).then(
+      const saved = await api.studioSave(inst.id, s.description?{description:s.description}:{}).then(
         () => true,
         () => false,
       )

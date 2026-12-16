@@ -27,6 +27,8 @@
 
 export { FriendsHub } from './hub.ts'
 import {creatorRoute,type CreatorEnv} from './creator.ts'
+import { CF_LOADERS, PRESETS, PresetError, presetFiles } from './curseforge.ts'
+import { CF_CLASS, CF_LOADER, CfError, cfCategories, cfClient, cfFiles, cfResolve, cfSearch } from './cfcatalog.ts'
 import {roleOfNick as creatorRole} from './admin-routes.ts'
 export {CreatorHub} from './creator.ts'
 import { relayVia } from './hub.ts'
@@ -42,6 +44,7 @@ import {
   currentHoliday,
   currentSales,
   handleAdmin,
+  hubAdmin,
   isTeamNick,
   journaled,
   monitorState,
@@ -54,6 +57,7 @@ import type { Connect } from './servers.ts'
 import { seasonKey, THEMES } from './holiday.ts'
 import { serveDownload } from './backup.ts'
 import { handleTelegram, notifyTeam, refreshBotAfterDeploy } from './tgadmin.ts'
+import { digestCron } from './digest.ts'
 import { achievements } from './achievements.ts'
 import { BadgeError, badgesOf, MAX_BATCH, mainBadges, setMain } from './badges.ts'
 import { isModRequest, MemoCache } from './modcache.ts'
@@ -87,6 +91,7 @@ interface DONamespace {
 }
 
 export interface Env extends CreatorEnv {
+  CURSEFORGE_API_KEY?: string
   SKINS: KVNamespace
   /** Статические файлы (mesh JSON и PNG текстуры) из assets/ */
   ASSETS?: { fetch(request: Request): Promise<Response> }
@@ -337,6 +342,12 @@ const worker = {
     } catch (e) {
       console.error('События и объявления', e)
     }
+    // Сводка дня владельцу в Telegram, раз в день в заданное время (ROADMAP 48)
+    try {
+      if (every(5) && (await digestCron(env, event.scheduledTime ?? Date.now()))) console.log('Telegram: сводка дня отправлена')
+    } catch (e) {
+      console.error('Сводка дня', e)
+    }
     // Plus: напомнить за 3 дня и в последний день (раз в час достаточно)
     if (minute === 0 && env.FRIENDS) {
       try {
@@ -417,6 +428,15 @@ async function route(request: Request, env: Env): Promise<Response> {
 
     if(path==='/api/creator'||path.startsWith('/api/creator/files/')){
       if(!env.CREATOR || !env.FRIENDS)return error('Сервис Creator пока не подключён',503)
+      if(request.headers.has('x-hyt-team')){
+        const role=await adminRole(request,env)
+        if(!role?.owner || path!=='/api/creator' || request.method!=='POST')return error('Нет доступа',403)
+        const data=await request.clone().json().catch(()=>null) as {action?:string}|null
+        if(!['list','pro','review','block','resolve','issueCode','hideComment','media','runner'].includes(data?.action??''))return error('Нет доступа',403)
+        const {id}=await hubAdmin<{id?:string}>(env,'tg/creator-id',{nick:role.nick})
+        if(!id)return error('Нет аккаунта',403)
+        return creatorRoute(request,env,{id,nick:role.nick,admin:true})
+      }
       const who=await hubOf(env).fetch(new Request('https://hub/internal/whoami',{
         method:'POST',headers:{authorization:request.headers.get('authorization')??''}
       }))
@@ -611,6 +631,71 @@ async function route(request: Request, env: Env): Promise<Response> {
       return json({ gift: h.gift, granted: true })
     }
 
+    // Каталог CurseForge (вкладки каталога лаунчера): поиск, категории, подбор файла, файлы модпака
+    const cfRoute = /^\/api\/cf\/(search|categories|resolve|files)$/.exec(path)
+    if (cfRoute && request.method === 'POST') {
+      const body = (await request.json().catch(() => null) ?? {}) as Record<string, unknown>
+      const kind = cfRoute[1]
+      const game = typeof body.gameVersion === 'string' && /^1\.\d{1,2}(\.\d{1,2})?$/.test(body.gameVersion) ? body.gameVersion : undefined
+      const loader = typeof body.loader === 'string' && Object.hasOwn(CF_LOADER, body.loader) ? body.loader : undefined
+      const type = typeof body.type === 'string' && Object.hasOwn(CF_CLASS, body.type) ? body.type : ''
+      let cacheable = ''
+      if (kind === 'search') {
+        const offset = Number(body.offset ?? 0)
+        if (!type || !Number.isInteger(offset) || offset < 0 || offset > 9_980) return error('Неверный запрос', 400)
+        cacheable = JSON.stringify([type, String(body.query ?? '').slice(0, 100).trim().toLowerCase(), game, loader, String(body.sort ?? ''), offset, Number(body.category) || 0])
+      } else if (kind === 'categories') {
+        if (!type) return error('Неверный запрос', 400)
+        cacheable = type
+      } else if (kind === 'resolve') {
+        if (!Number.isInteger(body.modId) || (body.modId as number) <= 0) return error('Неверный запрос', 400)
+        cacheable = JSON.stringify([body.modId, game, loader])
+      }
+      const cache = typeof caches === 'undefined' ? null : (caches as unknown as { default: Cache }).default
+      const cacheKey = cacheable ? new Request(`https://cache.hytpotchi/cf/${kind}/${encodeURIComponent(cacheable)}`) : null
+      const hit = cacheKey ? await cache?.match(cacheKey) : undefined
+      if (hit) return hit
+      try {
+        const call = cfClient(env.CURSEFORGE_API_KEY?.trim())
+        let out: unknown
+        if (kind === 'search') {
+          out = await cfSearch(call, { type, query: String(body.query ?? '').slice(0, 100).trim(), gameVersion: game, loader,
+            sort: String(body.sort ?? ''), offset: Number(body.offset ?? 0), category: Number.isInteger(body.category) ? body.category as number : undefined })
+        } else if (kind === 'categories') out = { categories: await cfCategories(call, type) }
+        else if (kind === 'resolve') out = { files: await cfResolve(call, body.modId as number, { game, loader }) }
+        else out = { files: await cfFiles(call, Array.isArray(body.fileIds) ? body.fileIds as number[] : []) }
+        const ttl = kind === 'categories' ? 86400 : kind === 'resolve' ? 3600 : 600
+        const res = json(out, 200, `public, max-age=${ttl}`)
+        if (cacheKey) await cache?.put(cacheKey, res.clone())
+        return res
+      } catch (e) {
+        if (e instanceof CfError) return error(e.message, 404)
+        console.error('CurseForge: каталог', e)
+        return error('CurseForge недоступен, попробуйте позже', 502)
+      }
+    }
+    // Studio: готовый набор модов с CurseForge (FTB Quests и зависимости) под версию игры и загрузчик
+    if (path === '/api/studio/curseforge' && request.method === 'POST') {
+      const body = await request.json().catch(() => null) as { preset?: unknown; game?: unknown; loader?: unknown } | null
+      const preset = String(body?.preset ?? ''), game = String(body?.game ?? ''), loader = String(body?.loader ?? '')
+      if (!Object.hasOwn(PRESETS, preset) || !/^1\.\d{1,2}(\.\d{1,2})?$/.test(game) || !Object.hasOwn(CF_LOADERS, loader)) {
+        return error('Неверный запрос', 400)
+      }
+      const cache = typeof caches === 'undefined' ? null : (caches as unknown as { default: Cache }).default
+      const cacheKey = new Request(`https://cache.hytpotchi/studio-cf/${preset}/${game}/${loader}`)
+      const hit = await cache?.match(cacheKey)
+      if (hit) return hit
+      try {
+        const files = await presetFiles(env.CURSEFORGE_API_KEY?.trim(), preset, game, loader)
+        const res = json({ files }, 200, 'public, max-age=21600')
+        await cache?.put(cacheKey, res.clone())
+        return res
+      } catch (e) {
+        if (e instanceof PresetError) return error(e.message, 404)
+        console.error('Studio: CurseForge', e)
+        return error('CurseForge недоступен, попробуйте позже', 502)
+      }
+    }
     // Косметика: каталог и что надето у игрока (менять — только владелец ника)
     if (path === '/api/cosmetics/catalog' && request.method === 'OPTIONS') return cors(new Response(null, { status: 204 }))
     if (path === '/api/cosmetics/catalog' && request.method === 'GET') {
@@ -842,7 +927,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       }
       // Выдача и изъятие — в журнал админов; просто посмотреть купленное — нет
       if (!grant.length && !revoke.length) return run()
-      return journaled(env, role, 'cosmetics', body as Record<string, unknown>, 'launcher', run)
+      return journaled(env, role, 'cosmetics', body as Record<string, unknown>, request.headers.has('x-hyt-team') ? 'telegram' : 'launcher', run)
     }
 
     // Магазин косметики (см. shop.ts)

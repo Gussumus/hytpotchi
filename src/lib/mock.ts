@@ -155,7 +155,21 @@ const hits: SearchHit[] = [
   ['terralith', 'Terralith', 'Почти сто новых биомов', 'Starmute', 11_000_000],
   ['tectonic', 'Tectonic', 'Высокие горы и глубокие океаны', 'Apollo', 6_000_000],
   ['natures-compass', "Nature's Compass", 'Компас, который ищет биомы', 'ChaosTheDude', 5_000_000],
-].map(([slug, title, description, author, downloads]) => ({
+  // Тематические моды для демо помощника Studio: он ищет по английским фразам
+  ['ad-astra', 'Ad Astra', 'Ракеты, планеты и космические станции', 'terrarium', 9_000_000, 'space planets rocket technology adventure'],
+  ['create', 'Create', 'Механизмы, шестерёнки и автоматизация', 'simibubi', 30_000_000, 'technology automation machines decoration'],
+  ['botania', 'Botania', 'Магия цветов и маны', 'Vazkii', 25_000_000, 'magic mana flowers'],
+  ['irons-spellbooks', "Iron's Spells 'n Spellbooks", 'Заклинания, посохи и маги', 'iron431', 12_000_000, 'magic spells combat'],
+  ['farmers-delight', "Farmer's Delight", 'Готовка, грядки и новые блюда', 'vectorwing', 28_000_000, 'food farming cooking crops'],
+  ['waystones', 'Waystones', 'Камни телепортации между точками мира', 'BlayTheNinth', 40_000_000, 'transportation exploration adventure'],
+  ['dungeons-and-taverns', 'Dungeons and Taverns', 'Новые подземелья и таверны', 'nova', 8_000_000, 'dungeons structures worldgen adventure loot'],
+  ['when-dungeons-arise', 'When Dungeons Arise', 'Огромные подземелья с боссами', 'Aureljz', 15_000_000, 'dungeons structures bosses adventure'],
+  ['iceandfire-community', 'Ice and Fire: Dragons', 'Драконы, змеи и мифические существа', 'alex', 10_000_000, 'dragons mobs creatures bosses'],
+  ['alexs-mobs', "Alex's Mobs", 'Почти сто новых животных и существ', 'sbom_xela', 35_000_000, 'animals mobs creatures wildlife'],
+  ['simple-voice-chat', 'Simple Voice Chat', 'Голосовой чат рядом с игроками', 'henkelmax', 30_000_000, 'social voice chat multiplayer'],
+  ['supplementaries', 'Supplementaries', 'Сотни декоративных и полезных блоков', 'MehVahdJukaar', 20_000_000, 'decoration building blocks furniture'],
+  ['sophisticated-backpacks', 'Sophisticated Backpacks', 'Рюкзаки с улучшениями', 'P3pp3rF1y', 25_000_000, 'storage backpacks'],
+].map(([slug, title, description, author, downloads, tags]) => ({
   project_id: String(slug),
   slug: String(slug),
   title: String(title),
@@ -165,12 +179,13 @@ const hits: SearchHit[] = [
   follows: Math.round(Number(downloads) / 400),
   icon_url: null,
   project_type: 'mod',
-  categories: ['fabric', 'optimization'],
+  categories: ['fabric', ...(tags ? String(tags).split(' ') : ['optimization'])],
   date_modified: new Date(now - 864e5 * 3).toISOString(),
 }))
 
 /** Демо мастера Studio: JEI «нет под версию», карта мира не скачивается с первого раза */
 const demoNeedsApi = ['entityculling', 'xaeros-minimap', 'xaeros-world-map', 'appleskin', 'mouse-tweaks', 'modmenu', 'terralith']
+const demoFtbQuests = new Set<string>()
 let demoDownloadFails = true
 function demoMod(key: string, requiredBy: string[] | null) {
   return {
@@ -478,13 +493,26 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     }
     case 'creator_pack': {
       const job='creator-'+args.id,key='hyt.demo.'+job
-      if(args.action==='cached')return r({cached:localStorage.getItem(key)!==null})
-      if(args.action==='finish'){localStorage.removeItem(key);return r({})}
+      const metaKey=key+'.review'
+      if(args.action==='prepare'){
+        const files=[
+          {path:'config/example.toml',bytes:4096,source:'Архив',warning:true},
+          {path:'resourcepacks/islands.zip',bytes:96*1048576,source:'Архив'},
+          {path:'mods/example.jar',bytes:10485760,source:'Modrinth'},
+        ].filter(f=>!(args.excluded as string[]|undefined)?.includes(f.path))
+        const local=files.filter(f=>f.source==='Архив').reduce((n,f)=>n+f.bytes,0)
+        const review={local,external:files.reduce((n,f)=>n+f.bytes,0)-local,size:local+512,files}
+        localStorage.setItem(metaKey,JSON.stringify({name:'Острова',version:'1.0',review,digest:'demo'}))
+        localStorage.setItem(key,'0')
+        return r({cached:true,review,digest:'demo'})
+      }
+      if(args.action==='cached')return r({cached:localStorage.getItem(key)!==null,metadata:JSON.parse(localStorage.getItem(metaKey)??'null')})
+      if(args.action==='finish'){localStorage.removeItem(key);localStorage.removeItem(metaKey);return r({})}
       if(transfers.has(job))throw Error('Передача уже идёт')
       const transfer={paused:false},install=args.action==='install'
       transfers.set(job,transfer)
       try{
-        const total=96*1048576
+        const total=JSON.parse(localStorage.getItem(metaKey)??'null')?.review.size??96*1048576
         let done=args.action==='upload'?0:Number(localStorage.getItem(key)??0)
         localStorage.setItem(key,String(done))
         while(done<total){
@@ -558,6 +586,14 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       if (args.loader === 'fabric' && needApi.length && !keys.includes('fabric-api')) mods.push(demoMod('fabric-api', needApi))
       const rejected = keys.includes('jei') ? [{ key: 'jei', title: 'JEI', reason: `Нет версии для ${loader} ${args.gameVersion}` }] : []
       return r({ mods, rejected })
+    }
+    case 'studio_add_preset': {
+      await sleep(600)
+      const inst = instances.find((i) => i.id === args.instanceId)
+      if (!inst?.loader) throw new Error('Для квестов FTB нужен загрузчик Forge, NeoForge или Fabric. Смените загрузчик в настройках сборки')
+      if (demoFtbQuests.has(inst.id)) return r({ added: [], already: true })
+      demoFtbQuests.add(inst.id)
+      return r({ added: ['FTB Quests', 'FTB Library', 'FTB Teams', 'Architectury API'], already: false })
     }
     case 'studio_install': {
       const ids = args.versionIds as string[]
@@ -645,12 +681,45 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       return r(null)
     case 'modrinth_search': {
       const q = String(args.query ?? '').toLowerCase()
-      const filtered = hits.filter((h) => !q || h.title.toLowerCase().includes(q))
+      // Как в Modrinth: ищем по названию, адресу и тегам; подходит любое слово фразы
+      const words = q.split(/\s+/).filter((w) => w.length > 2)
+      const filtered = hits.filter((h) => !q || h.title.toLowerCase().includes(q) ||
+        words.some((w) => h.slug.includes(w) || h.categories.includes(w)))
       return r({ hits: filtered, offset: 0, limit: 20, total_hits: filtered.length })
     }
     case 'modrinth_install':
       await sleep(900)
+      if (args.world === '') throw new Error('Выберите мир для датапака')
       return r({ installed: [hits.find((h) => h.project_id === args.projectId)?.title ?? 'Мод'] })
+    case 'modrinth_categories':
+      return r(['adventure', 'magic', 'optimization', 'technology', 'utility', 'worldgen', 'quests'].map((name) => ({ name, project_type: args.projectType, header: 'categories' })))
+    case 'cf_categories':
+      return r([{ id: 406, name: 'World Gen' }, { id: 412, name: 'Technology' }, { id: 419, name: 'Magic' }, { id: 423, name: 'Map and Information' }])
+    case 'cf_search': {
+      await sleep(300)
+      const q = String(args.query ?? '').toLowerCase()
+      const cf: SearchHit[] = [
+        ['238222', 'jei', 'Just Enough Items (JEI)', 'Рецепты всех предметов', 'mezz', 380_000_000, true],
+        ['32274', 'journeymap', 'JourneyMap', 'Карта мира в реальном времени', 'techbrew', 170_000_000, true],
+        ['223794', 'appliedenergistics2', 'Applied Energistics 2', 'Цифровое хранение предметов', 'AlgorithmX2', 140_000_000, true],
+        ['60089', 'mouse-tweaks', 'Mouse Tweaks', 'Удобнее раскладывать предметы мышью', 'YaLTeR', 120_000_000, true],
+        ['226447', 'optifine-like', 'Закрытый мод', 'Автор разрешил скачивание только с сайта', 'someone', 9_000_000, false],
+      ].map(([id, slug, title, description, author, downloads, distribution]) => ({
+        project_id: `cf:${id}`, slug: String(slug), title: String(title), description: String(description), author: String(author),
+        downloads: Number(downloads), follows: 0, icon_url: null, project_type: String(args.projectType), categories: ['forge'],
+        date_modified: '2026-12-01', source: 'curseforge' as const, distribution: Boolean(distribution),
+      })) as SearchHit[]
+      const filtered = cf.filter((h) => !q || h.title.toLowerCase().includes(q))
+      return r({ hits: filtered, offset: 0, limit: 20, total_hits: filtered.length })
+    }
+    case 'cf_install':
+      await sleep(900)
+      if (args.world === '') throw new Error('Выберите мир для датапака')
+      return r({ installed: ['Мод с CurseForge'] })
+    case 'cf_modpack_install': {
+      const instance = await mockCall<Instance>('mrpack_import', args)
+      return r({ instance, missing: ['Закрытый мод'] })
+    }
     case 'speedup_plan': {
       await sleep(700)
       const inst = instances.find((i) => i.id === args.instanceId)
@@ -1923,6 +1992,8 @@ function demoAdmin(action: string, body: Record<string, unknown>): unknown {
 }
 /** Демо: привязан ли Telegram к аккаунту */
 let demoTgLinked = false
+/** Демо: сводка дня в Telegram (ROADMAP 48) */
+let demoDigest = { enabled: true, time: '23:00' }
 function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
   const role = demoRole()
   switch (action) {
@@ -1971,6 +2042,11 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
       return { linked: null }
     case 'server/telegram':
       return { bot: 'hytpotchi_bot' }
+    case 'server/digest':
+      return { ...demoDigest, last: null }
+    case 'server/digest/save':
+      demoDigest = { enabled: body.enabled !== false, time: String(body.time ?? '23:00') }
+      return { ...demoDigest, last: null }
     case 'journal': {
       const e = (id: number, minutesAgo: number, by: string, role: string, op: string, target: string | null, details: string, before: string | null = null, error: string | null = null) => ({
         id, at: Date.now() - minutesAgo * 60_000, by, role, op, target, details, before, ok: !error, error, source: 'launcher',

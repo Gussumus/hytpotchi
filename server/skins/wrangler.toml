@@ -53,6 +53,32 @@ binding = "CF_VERSION_METADATA"
 tag = "v3-site-link"
 new_sqlite_classes = ["SiteLink"]
 
+[[durable_objects.bindings]]
+name = "CREATOR"
+class_name = "CreatorHub"
+
+[[migrations]]
+tag = "v4-creator"
+new_sqlite_classes = ["CreatorHub"]
+
+[ai]
+binding = "AI"
+
+[[services]]
+binding = "CREATOR_CHECK"
+service = "hytpotchi-creator-check"
+
+[vars]
+CREATOR_BASE_RUB = "199"
+CREATOR_MB_RUB = "0"
+CREATOR_PAYMENTS = "disabled"
+# Only deploy this configuration on Workers Free. Account-wide allowance is shared.
+AI_PROVIDER = "workers-free"
+AI_DAILY_NEURONS = "9000"
+AI_MONTHLY_KOPECKS = "0"
+AI_MAX_CALL_KOPECKS = "0"
+AI_DAILY_REQUESTS = "20"
+
 # Релей в России для игры без VPN (см. server/relay/README.md). Ключ — секретом:
 #   npx wrangler secret put RELAY_KEY
 # [vars]
@@ -60,6 +86,10 @@ new_sqlite_classes = ["SiteLink"]
 
 # Файлы меш-косметики (3D-модели и текстуры): /cosmetics/<id>/… — готовит tools/cosmetics-import.
 # Отдаются как статика, мимо кода Worker'а.
+[build]
+command = "npm run build:tg"
+cwd = "../.."
+
 [assets]
 directory = "./assets"
 binding = "ASSETS"

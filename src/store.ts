@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { api, events, showWindow, marketDemo } from './lib/ipc'
+import { api, events, showWindow, windowAction, marketDemo } from './lib/ipc'
+import { migrateQuietPrefs, quietWanted, setQuiet, shouldRestoreWindow, whenAwake, windowActionOnLaunch, type QuietPrefs } from './lib/quietMode'
 import { onGameExited, onGameLaunched } from './lib/achievements'
 import type {
   Account,
@@ -79,8 +80,7 @@ export interface LogLine {
   stderr: boolean
 }
 
-export interface Prefs {
-  hideOnLaunch: boolean
+export interface Prefs extends QuietPrefs {
   discord: boolean
   /** Праздничное оформление (снег, фон, цвет), когда идёт праздник */
   holiday: boolean
@@ -93,7 +93,7 @@ export interface Prefs {
 }
 
 const DEFAULT_PREFS: Prefs = {
-  hideOnLaunch: false,
+  ...migrateQuietPrefs({}),
   discord: true,
   holiday: true,
   holidayBg: true,
@@ -122,7 +122,7 @@ export function rememberTab(key: string, value: string) {
 function loadPrefs(): Prefs {
   try {
     const saved = JSON.parse(localStorage.getItem('hyt.prefs') ?? '{}') as Partial<Prefs>
-    return { ...DEFAULT_PREFS, ...saved, notify: { ...DEFAULT_PREFS.notify, ...saved.notify } }
+    return { ...DEFAULT_PREFS, ...saved, ...migrateQuietPrefs(saved), notify: { ...DEFAULT_PREFS.notify, ...saved.notify } }
   } catch {
     return DEFAULT_PREFS
   }
@@ -243,6 +243,15 @@ const LOG_LIMIT = 3000
 const NO_ADMIN = /нет доступа|войти|войдите|сеанс|не подключена|не аккаунт|заблокирован/i
 /** Отложенная повторная проверка админки после сбоя связи */
 let adminRetry: ReturnType<typeof setTimeout> | null = null
+/** Версия, которую игрок скрыл крестиком в этом сеансе */
+let dismissedUpdate = ''
+
+let windowMoved = false
+let windowQueue = Promise.resolve()
+function restoreGameWindow() {
+  windowMoved = false
+  windowQueue = windowQueue.then(() => showWindow(true)).catch(() => {})
+}
 
 export const useStore = create<State>((set, get) => ({
   screen: marketDemo?'studio':'home',
@@ -271,7 +280,10 @@ export const useStore = create<State>((set, get) => ({
   holiday: null,
   crashes: {},
   update: null,
-  dismissUpdate: () => set({ update: null }),
+  dismissUpdate: () => {
+    dismissedUpdate = get().update?.version ?? dismissedUpdate
+    set({ update: null })
+  },
   whatsNew: false,
 
   checkAdmin: async () => {
@@ -535,7 +547,7 @@ export const useStore = create<State>((set, get) => ({
         crashes: { ...s.crashes, [e.instanceId]: e.crashed ? { exitCode: e.exitCode } : undefined },
       }))
       // Окно возвращаем, когда закрылась последняя игра (или сразу, если игра упала)
-      if (get().prefs.hideOnLaunch && (e.crashed || !get().instances.some((i) => i.running))) showWindow(true)
+      if (shouldRestoreWindow(windowMoved, e.crashed, get().instances.some((i) => i.running))) restoreGameWindow()
       if (e.crashed) {
         const name = get().instances.find((i) => i.id === e.instanceId)?.name ?? 'Игра'
         const text = e.hint ? `${name}: ${e.hint.title}` : `${name} завершилась с ошибкой (код ${e.exitCode})`
@@ -583,13 +595,15 @@ export const useStore = create<State>((set, get) => ({
     const selectedId = instances.find((i) => i.id === saved)?.id ?? instances[0]?.id ?? null
     set({ selectedId, loaded: true })
     void get().checkAdmin()
-    void get().loadAnnouncement()
-    void get().loadHoliday()
+    const announcements = () => whenAwake('announcement', () => void get().loadAnnouncement())
+    const holiday = () => whenAwake('holiday', () => void get().loadHoliday())
+    announcements()
+    holiday()
     void referralHello(get().accounts.find((a) => a.active))
     // Объявление и праздник — раз в 30 минут; админам — раз в 3 минуты (новые обращения).
     // Реже нельзя без ущерба, чаще — дорого: бесплатный Cloudflare даёт 100 тыс. запросов в сутки на всех
-    setInterval(() => void get().loadAnnouncement(), 30 * 60_000)
-    setInterval(() => void get().loadHoliday(), 30 * 60_000)
+    setInterval(announcements, 30 * 60_000)
+    setInterval(holiday, 30 * 60_000)
     // Админам — раз в 3 минуты (новые обращения; один такой запрос — 9 обращений к хранилищу сервера);
     // остальным — раз в час, чтобы выданная роль (например, 3D-модельера) появилась без перезапуска
     let adminTicks = 0
@@ -603,13 +617,24 @@ export const useStore = create<State>((set, get) => ({
       .then(async (features) => {
         set({ features })
         if (!features.updater) return
+        // latest.json лежит на GitHub, а не на Cloudflare: частая проверка не тратит квоту сервера.
+        // Кнопка появляется через несколько минут после выхода версии, без перезапуска.
+        let lastCheck = 0
         const check = async () => {
+          lastCheck = Date.now()
           const update = await api.updateCheck()
-          if (update.version && !get().update?.installing) set({ update: { version: update.version } })
+          // Скрытую игроком версию не показываем снова, пока не выйдет следующая
+          if (update.version && update.version !== dismissedUpdate && !get().update?.installing) set({ update: { version: update.version } })
         }
-        await check()
-        // Лаунчер часто открыт часами: проверяем обновление каждые 3 часа
-        setInterval(() => void check().catch(() => {}), 3 * 3600_000)
+        const checkLater = () => whenAwake('updater', () => void check().catch(() => {}))
+        checkLater()
+        setInterval(checkLater, 10 * 60_000)
+        // Вернулся к окну — проверяем сразу, но не чаще раза в 2 минуты
+        const wake = () => {
+          if (!document.hidden && Date.now() - lastCheck > 2 * 60_000) checkLater()
+        }
+        window.addEventListener('focus', wake)
+        document.addEventListener('visibilitychange', wake)
       })
       .catch(() => {})
   },
@@ -669,8 +694,13 @@ export const useStore = create<State>((set, get) => ({
     try {
       await api.instanceLaunch(id, server)
       onGameLaunched()
-      if (get().prefs.hideOnLaunch) showWindow(false)
       await get().refreshInstances()
+      const { prefs, instances } = get()
+      const action = prefs.quietMode && windowActionOnLaunch(prefs.quietMinimize)
+      if (action && instances.some(i => i.id === id && i.running)) {
+        windowMoved = true
+        windowQueue = windowQueue.then(() => action === 'hide' ? showWindow(false) : windowAction('minimize')).catch(() => {})
+      }
       // «Пригласи друга»: первый запуск игры — награда за приглашение
       void referralPlayed(get().accounts.find((a) => a.active)).then(
         (got) => got && get().toast('success', '🎁 Награда за приглашение — уже в «Косметике»', { label: 'Надеть', run: () => get().setScreen('cosmetics') }),
@@ -704,6 +734,13 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 }))
+
+useStore.subscribe((s, prev) => {
+  if (s.instances === prev.instances && s.prefs === prev.prefs) return
+  const quiet = quietWanted(s.prefs, s.instances)
+  setQuiet(quiet)
+  if (windowMoved && (!quiet || s.prefs.quietMinimize === 'none')) restoreGameWindow()
+})
 
 export const selectedInstance = (s: State) => s.instances.find((i) => i.id === s.selectedId) ?? null
 export const activeAccount = (s: State) => s.accounts.find((a) => a.active) ?? null

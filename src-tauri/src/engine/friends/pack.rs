@@ -175,14 +175,14 @@ pub fn cf_fingerprint(data: &[u8]) -> u32 {
 }
 
 /// Ссылки только на CDN CurseForge
-fn trusted_cf_url(url: &str) -> bool {
+pub(crate) fn trusted_cf_url(url: &str) -> bool {
     (url.starts_with("https://edge.forgecdn.net/files/") || url.starts_with("https://mediafilez.forgecdn.net/files/"))
         && url.to_lowercase().ends_with(".jar")
         && !url.contains(['?', '#', ' '])
 }
 
 /// Найти моды на CurseForge через сервер Hytpotchi. Возвращает SHA-1 → ссылка.
-async fn curseforge_urls(http: &HttpClient, token: &str, mods: &[&LocalMod]) -> Result<HashMap<String, String>> {
+pub(crate) async fn curseforge_urls(http: &HttpClient, token: &str, mods: &[&LocalMod]) -> Result<HashMap<String, String>> {
     if mods.is_empty() {
         return Ok(HashMap::new());
     }

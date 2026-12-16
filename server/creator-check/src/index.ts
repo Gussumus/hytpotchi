@@ -1,8 +1,10 @@
 // Private service binding. No public route and no execution of code from a modpack.
 import {createHash} from 'node:crypto'
+import {vpsFiles} from '../../skins/src/creatorVps.ts'
 type Env = {
-  FILES:{get(key:string,options?:{range:{suffix:number}}):Promise<{size:number;body:ReadableStream<Uint8Array>;arrayBuffer():Promise<ArrayBuffer>}|null>}
-  RUNNER?:{fetch(request:Request):Promise<Response>}
+  FILES?:{get(key:string,options?:{range:{suffix:number}}):Promise<{size:number;body:ReadableStream<Uint8Array>;arrayBuffer():Promise<ArrayBuffer>}|null>}
+  CREATOR_VPS_TOKEN?:string
+  RUNNER_TOKEN?:string
   REQUIRE_LAUNCH?:string
 }
 const MiB=1024*1024
@@ -45,7 +47,7 @@ function cursor(stream:ReadableStream<Uint8Array>){
       }
     })
     const data=method===8?raw.pipeThrough(new DecompressionStream('deflate-raw')):raw
-    const r=data.getReader(),out=new Uint8Array(index?size:Math.min(size,2))
+    const r=data.getReader(),out=new Uint8Array(index?size:Math.min(size,4))
     let pos=0,v=0xffffffff
     for(;;){
       const {done,value}=await r.read()
@@ -130,10 +132,13 @@ async function inspectStream(stream:ReadableStream<Uint8Array>,lengthTotal:numbe
     requireValue(name.startsWith('overrides/'),'Неизвестный раздел '+name)
     const path=name.slice(10)
     addPath(names,path)
-    requireValue(content(path)||/^(config|defaultconfigs|kubejs)\//.test(path)||path==='options.txt','Недопустимый файл '+path)
+    requireValue(content(path)||/^(config|defaultconfigs|kubejs|scripts|global_packs|datapacks|patchouli_books)\//.test(path)||path==='options.txt','Недопустимый файл '+path)
     requireValue(!/\.(exe|com|bat|cmd|ps1|scr|dll|so|dylib|lnk|vbs|msi|key|pem|pfx|env)$/i.test(path)&&
       !(data[0]===77&&data[1]===90)&&!path.startsWith('config/hytpotchi/backups/'),'Проверьте содержимое '+path)
-    if(content(path)||/\.(js|zs|jar|snbt)$/i.test(path))manual.push(path)
+    requireValue(!/\.(sh|bash|cmd|psm1|reg|hta|class|cpl|sys|appimage)$/i.test(path)&&
+      !(data[0]===127&&data[1]===69&&data[2]===76&&data[3]===70),'Исполняемый файл в сборке — '+path)
+    requireValue(!/(^|\/)(launcher_accounts\.json|accounts\.json|\.env\..+|id_rsa|id_ed25519)$/i.test(path),'Возможны личные данные — '+path)
+    if(content(path)||/\.(js|zs|jar|snbt|lua|groovy|wasm)$/i.test(path))manual.push(path)
   }
   requireValue(pos===end&&offset===central&&index,'Отсутствует modrinth.index.json')
   await input.take(lengthTotal-central)
@@ -155,31 +160,72 @@ async function inspectStream(stream:ReadableStream<Uint8Array>,lengthTotal:numbe
     downloads+=f.fileSize
     requireValue(downloads<=16*1024*MiB&&Array.isArray(f.downloads)&&f.downloads.length===1,'Проверьте список загрузок')
     const url=new URL(f.downloads[0])
-    requireValue(url.origin==='https://cdn.modrinth.com'&&!url.username&&!url.password&&url.pathname.startsWith('/data/'),'Неизвестный источник '+f.path)
+    const cf=f.path.startsWith('mods/')&&f.path.endsWith('.jar')&&/^https:\/\/(edge|mediafilez)\.forgecdn\.net\/files\/\d+\/\d+\/[^/?#]+\.jar$/i.test(url.href)
+    requireValue(!url.username&&!url.password&&(cf||url.origin==='https://cdn.modrinth.com'&&url.pathname.startsWith('/data/')),'Неизвестный источник '+f.path)
+  }
+  const mods=new Map<string,string>()
+  const conflicts:string[]=[]
+  for(const path of names){
+    if(!path.startsWith('mods/')||!path.endsWith('.jar'))continue
+    const family=path.slice(5,-4).replace(/[-_]v?\d+\.\d+.*$/,'')
+    if(mods.has(family)&&conflicts.length<3)conflicts.push(mods.get(family)+' / '+path)
+    mods.set(family,path)
   }
   return {name:m.name,version:m.versionId,game:m.dependencies.minecraft,
-    report:'Minecraft '+m.dependencies.minecraft+' · из каталога '+m.files.length+' · локальных файлов '+(count-1)+
+    report:'Minecraft '+m.dependencies.minecraft+' · '+(deps.find(([k])=>k!=='minecraft')?.join(' ')??'без загрузчика')+
+      (conflicts.length?' · Возможные дубликаты по имени — '+conflicts.join(', '):'')+
+      ' · из каталога '+m.files.length+' · локальных файлов '+(count-1)+
       ' · распаковано '+total+' байт. Проверить права и содержимое: '+(manual.slice(0,20).join(', ')||'файлы каталога')+
       (manual.length>20?' и ещё '+(manual.length-20):'')}
 }
 
 export default {
   async fetch(request:Request,env:Env){
-    if(request.method!=='POST'||new URL(request.url).pathname!=='/validate')return new Response(null,{status:404})
+    const path=new URL(request.url).pathname
+    if(request.method!=='POST')return new Response(null,{status:404})
+    const auth={headers:{Authorization:'Bearer '+env.RUNNER_TOKEN},redirect:'error' as const,cache:'no-store' as const}
+    if(['/queue','/queue/pause','/queue/resume'].includes(path)){
+      if(!env.RUNNER_TOKEN)return new Response(null,{status:503})
+      return fetch('https://hytpotchi.hugitorch.ru/creator-runner'+path,{...auth,method:path==='/queue'?'GET':'POST',signal:AbortSignal.timeout(8000)})
+    }
+    if(path!=='/validate'&&path!=='/progress')return new Response(null,{status:404})
     try{
       const {key,digest}=await request.json() as {key:string;digest:string}
       requireValue(/^[a-f0-9]{64}$/.test(digest)&&/^uploads\/[a-zA-Z0-9_-]+\/[a-f0-9]{64}$/.test(key)&&key.endsWith('/'+digest),'Неверный объект')
-      const tail=await env.FILES.get(key,{range:{suffix:2*MiB}})
+      const store=env.CREATOR_VPS_TOKEN?vpsFiles(env.CREATOR_VPS_TOKEN):null
+      const job='https://hytpotchi.hugitorch.ru/creator-runner/jobs/'+digest
+      const pending=(report='Архив принят в очередь')=>Response.json({digest,passed:false,report},{status:202})
+      const status=env.RUNNER_TOKEN?await fetch(job,auth):null
+      if(status?.status===202){
+        const job=await status.json() as {stage?:string;position?:number;digest?:string}
+        return pending(job.digest===digest&&job.stage?job.stage+' · место '+job.position:undefined)
+      }
+      if(status)requireValue([200,404].includes(status.status),'Стенд запуска недоступен')
+      if(path==='/progress'){
+        requireValue(status?.status===200,'Задание не найдено. Повторите отправку.')
+        return Response.json({digest,complete:true})
+      }
+      const head=await store?.head(key)
+      const length=Math.min(head?.size??0,2*MiB)
+      const part=head&&head.size<=512*MiB&&length?await store!.get(key,{range:{offset:head.size-length,length}}):null
+      const tail=part&&head?{size:head.size,arrayBuffer:()=>new Response(part.body).arrayBuffer()}:await env.FILES?.get(key,{range:{suffix:2*MiB}})
       requireValue(tail&&tail.size<=512*MiB,'Архив не найден или превышен лимит')
       const buffer=await tail.arrayBuffer()
-      const obj=await env.FILES.get(key)
+      const obj=await (store??env.FILES)?.get(key)
       requireValue(obj&&obj.size===tail.size,'Архив изменился')
       const info=await inspectStream(obj.body,obj.size,buffer,digest)
-      if(env.RUNNER){
-        const tested=await env.RUNNER.fetch(new Request('https://runner/validate',{method:'POST',body:JSON.stringify({key,digest})}))
-        requireValue(tested.ok,'Стенд запуска недоступен')
-        const result=await tested.json() as {passed:boolean;digest:string;report:string}
-        requireValue(result.digest===digest&&result.passed===true,'Сборка не прошла тестовый запуск')
+      if(status){
+        if(status.status===404){
+          const archive=await (store??env.FILES)?.get(key)
+          requireValue(archive?.size===obj.size,'Архив изменился')
+          const upload={...auth,method:'PUT',body:archive.body,duplex:'half' as const}
+          const queued=await fetch(job,upload)
+          requireValue(queued.status===202,'Стенд не принял архив. Повторите позже.')
+          return pending()
+        }
+        const result=await status.json() as {passed:boolean;digest:string;report:string}
+        requireValue(result.digest===digest,'Стенд вернул результат другой сборки')
+        requireValue(result.passed===true,'Сборка не прошла тестовый запуск. '+String(result.report??'').slice(0,200))
         info.report+=' · '+String(result.report).slice(0,700)
       }else{
         requireValue(env.REQUIRE_LAUNCH==='no','Ожидается подключение изолированного стенда запуска')

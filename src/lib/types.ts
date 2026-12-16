@@ -304,7 +304,14 @@ export interface GameExit {
   playedSecs: number
 }
 
-export type ProjectType = 'mod' | 'resourcepack' | 'shader' | 'modpack'
+export type ProjectType = 'mod' | 'resourcepack' | 'shader' | 'modpack' | 'datapack'
+/** Откуда каталог: Modrinth или CurseForge (через сервер Hytpotchi) */
+export type CatalogSource = 'modrinth' | 'curseforge'
+export interface CatalogCategory {
+  /** Modrinth — имя тега, CurseForge — номер категории */
+  id: string
+  name: string
+}
 
 /** «Пригласи друга» (ROADMAP 22) — вид для «Аккаунтов» */
 export interface ReferralView {
@@ -335,7 +342,11 @@ export interface PackVersion {
 }
 
 export interface SearchHit {
+  /** У CurseForge — «cf:<номер>» */
   project_id: string
+  source?: CatalogSource
+  /** CurseForge: автор разрешил скачивание в сторонних лаунчерах */
+  distribution?: boolean
   slug: string
   title: string
   description: string

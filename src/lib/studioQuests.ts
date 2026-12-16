@@ -14,7 +14,7 @@ export type Quest = {
   rewards: Goal[]
   icon?: string
 }
-export type Chapter = { id: string; title: string; color: string; quests: Quest[]; source?:string }
+export type Chapter = { id: string; title: string; color: string; quests: Quest[]; source?:string; originX?:number; originY?:number }
 export type QuestBook = { format: 1; chapters: Chapter[] }
 
 export function newChapter(n: number): Chapter {
@@ -76,6 +76,9 @@ export function readBook(raw: string): QuestBook {
   for (const c of book.chapters) {
     register(c.id)
     if(c.source!==undefined && (typeof c.source!=='string'|| !/^config\/ftbquests\/quests\/chapters\/[^/\\:]+\.snbt$/i.test(c.source))) throw Error('Неверный путь главы')
+    for (const origin of [c.originX,c.originY]) {
+      if(origin!==undefined && (!Number.isFinite(origin)||Math.abs(origin)>1e8))throw Error('Неверное начало координат главы')
+    }
     if (!validName(c.title) || !/^#[0-9a-f]{6}$/i.test(c.color) || !Array.isArray(c.quests))
       throw Error('Проверьте название и цвет главы')
     for (const q of c.quests) {

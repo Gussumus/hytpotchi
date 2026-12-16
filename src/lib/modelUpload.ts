@@ -35,7 +35,7 @@ export async function modelUpload(meshes: CosmeticMeshPart[], load: LoadMesh) {
       const data = await textureData(url, mesh.textures[k])
       let name = byData.get(data)
       if (!name) {
-        if (byData.size >= 10) throw Error('В модели больше 10 разных текстур')
+        if (byData.size >= 8) throw Error('В модели больше 8 разных текстур')
         name = 'tex' + byData.size + '.png'
         byData.set(data, name)
         files[name] = data

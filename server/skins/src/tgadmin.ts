@@ -34,7 +34,8 @@ import { ModelError } from './cosmetics-custom.ts'
 import { ShopError } from './shop.ts'
 import { telegram } from './monitor.ts'
 import { appPage } from './tgapp.ts'
-import { serverBot } from './partners.ts'
+import { notifyServerAdmins, serverBot } from './partners.ts'
+import type { ServerApp } from './servers.ts'
 
 const API = 'https://api.telegram.org/bot'
 /** Код привязки действует 10 минут */
@@ -217,9 +218,9 @@ export async function setup(env: AdminEnv, origin: string): Promise<{ bot: strin
   return { bot: await botName(env) }
 }
 
-/** Меню бота: команды «/» для всех и кнопка «Админка» — только в чатах тех, кто привязал Telegram кодом */
+/** Общий каталог для игроков и персональная кнопка команды после привязки. */
 async function menus(env: AdminEnv, origin: string) {
-  await bot(env, 'setChatMenuButton', { menu_button: { type: 'commands' } })
+  await bot(env, 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'Серверы', web_app: { url: origin + '/tg/app?player' } } })
   if (env.FRIENDS) {
     const roles = await hubAdmin<Roles>(env, 'roles')
     const nicks = new Set<string>(owners(env))
@@ -232,6 +233,7 @@ async function menus(env: AdminEnv, origin: string) {
   // Меню «/» в Telegram обновляется только этим вызовом (ROADMAP: «бот не обновился»)
   await bot(env, 'setMyCommands', {
     commands: [
+      { command: 'app', description: 'Каталог серверов и мои заявки' },
       { command: 'server', description: 'Добавить свой сервер Minecraft в лаунчер' },
       { command: 'cancel', description: 'Отменить заявку' },
     ],
@@ -284,7 +286,7 @@ export async function handleHook(env: AdminEnv, request: Request): Promise<Respo
   const text = (msg.text ?? '').trim()
   try {
     // Заявка на партнёрский сервер (ROADMAP 16) — для всех, не только для команды
-    if (await serverBot(env, { text: msg.text, caption: msg.caption, photo: msg.photo, chat: msg.chat }, user)) return ok()
+    if (text !== '/app' && text !== '/start' && await serverBot(env, { text: msg.text, caption: msg.caption, photo: msg.photo, chat: msg.chat }, user)) return ok()
     const start = /^\/start(?:\s+(\S+))?$/.exec(text)
     if (start?.[1]) {
       const nick = await consumeCode(env, start[1], user)
@@ -305,8 +307,11 @@ export async function handleHook(env: AdminEnv, request: Request): Promise<Respo
       msg.chat.id,
       nick
         ? `Это служебный бот Hytpotchi. Вы вошли как ${nick}.\n\nДобавить свой сервер Minecraft в лаунчер — /server`
-        : 'Это бот Hytpotchi. Добавить свой сервер Minecraft в лаунчер — /server',
-      nick ? appButton(origin) : undefined,
+        : 'Откройте каталог Hytpotchi, предложите свой сервер и следите за проверкой в «Моих заявках». Для заявки с картинкой используйте /server.',
+      { inline_keyboard: [
+        [{ text: 'Серверы и мои заявки', web_app: { url: origin + '/tg/app?player' } }],
+        ...(nick ? appButton(origin).inline_keyboard : []),
+      ] },
     )
   } catch (e) {
     console.error('Telegram: вебхук', e)
@@ -366,13 +371,48 @@ async function sessionRole(env: AdminEnv, request: Request): Promise<StaffRole |
   return role && tgAccess(role).length ? role : null
 }
 
+export async function teamRole(env: AdminEnv, request: Request) {
+  const key = request.headers.get('x-hyt-team') ?? ''
+  if (!/^[a-f0-9]{48}$/.test(key)) return null
+  const login = await tgGet<{ nick: string; id: number }>(env, 'tgteam:' + key)
+  if (!login || await tgGet(env, 'tg:' + login.id) !== login.nick || (await linkOf(env, login.nick))?.id !== login.id) return null
+  return roleOfNick(env, login.nick)
+}
+
 /** Маршруты Telegram; null — путь не наш */
 export async function handleTelegram(request: Request, env: AdminEnv, path: string): Promise<Response | null> {
   if (path === '/api/telegram/hook' && request.method === 'POST') return handleHook(env, request)
   if (path === '/tg/app' && request.method === 'GET') {
+    const params = new URL(request.url).searchParams
+    if (!params.has('player') && !params.has('quick')) {
+      return new Response(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+        <title>Hytpotchi · Команда</title><link rel="stylesheet" href="/tg-team/team.css">
+        <script src="https://telegram.org/js/telegram-web-app.js"></script>
+        <body><div id="root">Загрузка кабинета…</div><script type="module" src="/tg-team/team.js"></script></body></html>`,
+        { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
+    }
     return new Response(appPage(), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
   }
-  if (path === '/api/tg/session' && request.method === 'POST') {
+  if ((path === '/api/tg/player' || path === '/api/tg/player/apply') && request.method === 'POST') {
+    if (!env.TELEGRAM_TOKEN || !env.FRIENDS) return json({ error: 'Сервис временно недоступен' }, 503)
+    const body = await request.json().catch(() => null) as { initData?: unknown; data?: unknown } | null
+    const tg = await verifyInitData(env.TELEGRAM_TOKEN, typeof body?.initData === 'string' ? body.initData : '')
+    if (!tg) return json({ error: 'Откройте приложение заново через бота' }, 401)
+    try {
+      if (path.endsWith('/apply')) {
+        const { app } = await hubAdmin<{ app: ServerApp }>(env, 'servers/apply-new', { tg, data: body?.data })
+        await notifyServerAdmins(env, `🖥️ Заявка на сервер «${app.data.name}» (${app.data.address}) от ${tg.name}. Откройте раздел «Серверы» в админке.`)
+        return json({ ok: true })
+      }
+      const { apps } = await hubAdmin<{ apps: unknown[] }>(env, 'servers/tg-mine', { telegramId: tg.id })
+      const { servers } = await hubAdmin<{ servers: unknown[] }>(env, 'servers/visible')
+      return json({ name: tg.name, apps, servers })
+    } catch (e) {
+      if (e instanceof AdminError) return json({ error: e.message }, e.status)
+      throw e
+    }
+  }
+  if ((path === '/api/tg/session' || path === '/api/tg/team') && request.method === 'POST') {
     if (!env.TELEGRAM_TOKEN || !env.FRIENDS) return json({ error: 'Админка в Telegram не подключена' }, 503)
     const body = (await request.json().catch(() => ({}))) as { initData?: unknown }
     const user = await verifyInitData(env.TELEGRAM_TOKEN, typeof body.initData === 'string' ? body.initData : '')
@@ -380,6 +420,11 @@ export async function handleTelegram(request: Request, env: AdminEnv, path: stri
     const nick = await tgGet<string>(env, `tg:${user.id}`)
     if (!nick) return json({ error: 'Этот Telegram не привязан. В лаунчере: «Админ» → «Telegram» → «Привязать».' }, 403)
     const role = await roleOfNick(env, nick)
+    if (path === '/api/tg/team' && role && (await linkOf(env, nick))?.id === user.id) {
+      const session = hex(crypto.getRandomValues(new Uint8Array(24)).buffer)
+      await tgPut(env, 'tgteam:' + session, { nick, id: user.id }, SESSION_TTL)
+      return json({ session, nick })
+    }
     if (!role || !tgAccess(role).length) return json({ error: 'Для вашей роли в Telegram-админке разделов нет — всё в лаунчере.' }, 403)
     const session = hex(crypto.getRandomValues(new Uint8Array(24)).buffer)
     await tgPut(env, `tgs:${session}`, role.nick, SESSION_TTL)

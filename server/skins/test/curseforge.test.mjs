@@ -82,4 +82,44 @@ const off = new Hub(memoryStorage(), null)
 const t2 = (await call(off, '/api/account/register', { nick: 'CfOff', password: 'password-123' })).body.token
 assert.deepEqual((await call(off, '/api/friends/cf/fingerprints', { fingerprints: [1] }, t2)).body, { enabled: false, matches: [] })
 
+// Набор FTB Quests: корень по slug, обязательные зависимости, стабильная версия, только разрешённые ссылки
+{
+  const { presetFiles, PresetError } = await import(new URL('../src/curseforge.ts', import.meta.url).href)
+  const h = (c) => [{ algo: 1, value: c.repeat(40) }]
+  const file = (id, modId, name, extra = {}) => ({
+    id, modId, fileName: name, fileLength: 100 + id, releaseType: 1, isAvailable: true,
+    downloadUrl: `https://edge.forgecdn.net/files/${id}/1/${name}`, hashes: h('a'), ...extra,
+  })
+  const calls = []
+  const api = {
+    '/mods/search': [{ id: 7, slug: 'ftb-quests-forge-addon' }, { id: 1, slug: 'ftb-quests-forge' }],
+    '/mods/1/files': [
+      file(11, 1, 'ftb-quests-beta.jar', { releaseType: 2, dependencies: [] }),
+      file(10, 1, 'ftb-quests.jar', { dependencies: [{ modId: 2, relationType: 3 }, { modId: 9, relationType: 2 }] }),
+    ],
+    '/mods/2/files': [
+      file(21, 2, 'no-distribution.jar', { downloadUrl: null }),
+      file(20, 2, 'ftb-library.jar', { dependencies: [{ modId: 3, relationType: 3 }, { modId: 1, relationType: 3 }] }),
+    ],
+    '/mods/3/files': [file(30, 3, 'architectury.jar')],
+    '/mods': [{ id: 1, name: 'FTB Quests' }, { id: 2, name: 'FTB Library' }, { id: 3, name: 'Architectury API' }],
+  }
+  const fake = async (url, init) => {
+    calls.push(url)
+    assert.equal(init.headers['x-api-key'], 'key')
+    const path = new URL(url).pathname.replace('/v1', '')
+    return { ok: true, status: 200, json: async () => ({ data: api[path] }) }
+  }
+  const files = await presetFiles('key', 'ftb-quests', '1.20.1', 'forge', fake)
+  assert.deepEqual(files.map((f) => [f.title, f.fileId]), [['FTB Quests', 10], ['FTB Library', 20], ['Architectury API', 30]])
+  assert.equal(files[0].sha1, 'a'.repeat(40))
+  assert.ok(calls.some((u) => u.includes('/mods/1/files?gameVersion=1.20.1&modLoaderType=1')))
+  assert.ok(!calls.some((u) => u.includes('/mods/9/')), 'необязательные зависимости не ставим')
+  await assert.rejects(presetFiles('key', 'ftb-quests', '1.20.1', 'vanilla', fake), PresetError)
+  await assert.rejects(presetFiles('key', 'create', '1.20.1', 'forge', fake), PresetError)
+  await assert.rejects(presetFiles(null, 'ftb-quests', '1.20.1', 'forge', fake), PresetError)
+  api['/mods/3/files'] = []
+  await assert.rejects(presetFiles('key', 'ftb-quests', '1.20.1', 'fabric', fake), /зависимость/)
+}
+
 console.log('curseforge: ok')

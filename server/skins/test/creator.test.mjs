@@ -57,8 +57,18 @@ test('relay limit applies even without Content-Length and disabled markets rejec
  const {env}=fixture()
  const put=()=>creatorRoute(new Request('https://unit/api/creator/files/'+'a'.repeat(64),{method:'PUT',body:new Uint8Array(4194305)}),env,alice)
  assert.equal((await put()).status,413)
+ env.CREATOR_PAYMENTS='disabled'
+ assert.equal((await put()).status,503)
+ delete env.CREATOR_PAYMENTS
  env.CREATOR_BASE_RUB='0'
  assert.equal((await put()).status,503)
+})
+test('closing submissions also stops previously uploaded archives entering review',async()=>{
+ const {call,env,upload}=fixture()
+ const digest=await upload(archive('1'))
+ env.CREATOR_PAYMENTS='disabled'
+ await call(alice,'submit',{name:'Pack',rights:true,version:'1',digest},503)
+ assert.deepEqual((await call(admin,'list')).review,[])
 })
 test('room invitations, concurrent writes, wakeup, close',async()=>{
  const {call}=fixture()
@@ -82,10 +92,15 @@ test('room invitations, concurrent writes, wakeup, close',async()=>{
 function archive(versionId,extra={}){
  return zipSync({'modrinth.index.json':strToU8(JSON.stringify({versionId,name:'Pack',game:'minecraft',formatVersion:1,
   dependencies:{minecraft:'1.20.1',forge:'47.4.10'},files:[]})),
-  'overrides/config/settings.json':strToU8('{}'),...extra})
+  'overrides/config/settings.json':strToU8('{}'),
+  'overrides/scripts/example.zs':strToU8('// test'),
+  'overrides/patchouli_books/demo/book.json':strToU8('{}'),
+  'overrides/datapacks/demo/pack.mcmeta':strToU8('{}'),
+  'overrides/global_packs/demo/pack.mcmeta':strToU8('{}'),...extra})
 }
 test('multipart resumes, isolates owners, verifies the assembled hash and serves ranges',async t=>{
  const {call,env}=fixture()
+ Object.assign(env,{CREATOR_BASE_RUB:'199',CREATOR_MB_RUB:'0',CREATOR_PAYMENTS:'enabled'})
  const previous=globalThis.FixedLengthStream
  globalThis.FixedLengthStream=class extends TransformStream{constructor(){super()}}
  t.after(()=>{globalThis.FixedLengthStream=previous})
@@ -107,7 +122,34 @@ test('multipart resumes, isolates owners, verifies the assembled hash and serves
  const release=await call(alice,'submit',{name:'Pack',rights:true,version:'1',digest:plan.digest})
  assert.equal(release.size,bytes.length)
  assert.equal((await route(plan.digest+'/0')).status,403)
- await env.CREATOR.get('market').db.put('release:'+release.id,{...release,state:'live',votes:{}})
+ assert.equal(release.price,199)
+ const id=release.id
+ const review={id,approve:true,reason:'checked'}
+ await call(admin,'review',{...review,price:200},400)
+ await call(admin,'review',{...review,price:199})
+ let invoices=0
+ t.mock.method(globalThis,'fetch',async(url,params)=>{
+   const req=JSON.parse(params.body)
+   if(String(url).endsWith('/create')){
+     invoices++
+     return Response.json({data:{url:'https://test.invalid/pay'}})
+   }
+   return Response.json({data:{status:'success',shop_id:'unit',order_id:req.orderId,amount:199}})
+ })
+ await call(alice,'pay',{id,confirm:199})
+ await call(bob,'download',{digest:plan.digest},403)
+ await env.CREATOR.get('market').alarm()
+ await env.CREATOR.get('market').alarm()
+ assert.equal(invoices,1)
+ assert.deepEqual((await call(bob,'list')).catalog.map(item=>item.id),[id])
+ const received=createHash('sha256')
+ for(const i of [0,1,2]){
+   const response=await creatorRoute(new Request('https://unit/api/creator/files/'+plan.digest+'/'+i),env,bob)
+   assert.equal(response.status,200)
+   received.update(new Uint8Array(await response.arrayBuffer()))
+ }
+ assert.equal(received.digest('hex'),plan.digest)
+ await call(bob,'installed',{id})
  for(const i of [0,1,2])assert.equal(sha(new Uint8Array(await (await route(plan.digest+'/'+i)).arrayBuffer())),plan.parts[i])
  assert.equal((await route(plan.digest+'/3')).status,416)
 })
@@ -179,6 +221,138 @@ test('streaming verifier accepts a large compressed override and rejects a diffe
  await call(alice,'submit',{name:'Pack',rights:true,version:'1',digest:fake},400)
  await call(alice,'parts',{digest,parts:[digest],size:512*1048576+1},400)
 })
+test('runner queues verified bytes once and gates moderation by digest',async t=>{
+ const {env,upload,call}=fixture()
+ const bytes=archive('1')
+ const digest=await upload(bytes)
+ const body={name:'Pack',rights:true,version:'1',digest}
+ env.CREATOR_CHECK.fetch=r=>verifier.fetch(r,{CREATOR_VPS_TOKEN:'storage',RUNNER_TOKEN:'runner'})
+ let status=404,uploads=0,answer={}
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+   if(url.startsWith('https://hytpotchi.hugitorch.ru/creator-store/')){
+     assert.equal(init.headers.get('Authorization'),'Bearer storage')
+     return new Response(init.method==='HEAD'?null:bytes,{status:init.headers.has('Range')?206:200,headers:{'content-length':String(bytes.length)}})
+   }
+   assert.equal(url,'https://hytpotchi.hugitorch.ru/creator-runner/jobs/'+digest)
+   assert.equal(init.headers.Authorization,'Bearer runner')
+   assert.equal(init.redirect,'error')
+   if(init.method==='PUT'){
+     uploads++
+     assert.equal(sha(new Uint8Array(await new Response(init.body).arrayBuffer())),digest)
+     status=202
+   }
+   return Response.json(answer,{status})
+ })
+ for(let i=0;i<2;i++)assert.equal((await call(alice,'submit',body,202)).state,'testing')
+ assert.equal(uploads,1)
+ answer={digest,stage:'Подготовка',position:1}
+ assert.equal((await call(alice,'testProgress',{digest})).stage,'Подготовка · место 1')
+ await call(bob,'testProgress',{digest},404)
+ status=200
+ assert.equal((await call(alice,'testProgress',{digest})).complete,true)
+ answer={passed:true,digest:'a'.repeat(64)}
+ await call(alice,'submit',body,400)
+ answer={passed:false,digest}
+ await call(alice,'submit',body,400)
+ answer={passed:true,digest,report:'OK'}
+ assert.equal((await call(alice,'submit',body)).state,'review')
+})
+test('assistant requires consent, strips unrelated context and reserves one budget for all players',async t=>{
+ const {env,call}=fixture()
+ const data={task:'Сборка',prompt:'Космос',version:'1.20.1',loader:'forge',consent:true,logs:'private'}
+ assert.equal((await call(alice,'assistantStatus')).enabled,false)
+ await call(alice,'assistant',data,503)
+ Object.assign(env,{AI_KEY:'fixture',AI_MODEL:'test',AI_ENDPOINT:'https://unit.invalid/chat/completions',
+   AI_MONTHLY_KOPECKS:'20',AI_MAX_CALL_KOPECKS:'10',AI_DAILY_REQUESTS:'1'})
+ await call(alice,'reserveAI',{},403)
+ await call(alice,'assistant',{...data,consent:false},400)
+ let count=0
+ t.mock.method(globalThis,'fetch',async(url,params)=>{
+   count++
+   assert.equal(url,env.AI_ENDPOINT)
+   assert.equal(params.headers.Authorization,'Bearer fixture')
+   assert.equal(params.body.includes('private'),false)
+   assert.equal(params.body.includes('fixture'),false)
+   if(count===2)return new Response('unavailable',{status:503})
+   return Response.json({choices:[{message:{content:JSON.stringify({answer:'Готово',mods:['ad-astra','../bad','ad-astra']})}}]})
+ })
+ assert.deepEqual((await call(alice,'assistant',data)).mods,['ad-astra'])
+ await call(alice,'assistant',data,429)
+ await call(bob,'assistant',data,502)
+ await call(admin,'assistant',data,429)
+ assert.equal(count,2)
+})
+test('assistant concurrent reservations cannot overspend',async t=>{
+ const {env,call}=fixture()
+ Object.assign(env,{AI_KEY:'fixture',AI_MODEL:'test',AI_ENDPOINT:'https://unit.invalid/chat',
+   AI_MONTHLY_KOPECKS:'10',AI_MAX_CALL_KOPECKS:'10',AI_DAILY_REQUESTS:'5'})
+ let count=0
+ t.mock.method(globalThis,'fetch',async()=>{count++;return Response.json({choices:[{message:{content:'{"answer":"ok"}'}}]})})
+ const data={task:'Квесты',prompt:'Ферма',version:'1.20.1',loader:'forge',consent:true}
+ await Promise.all([call(alice,'assistant',data),call(bob,'assistant',data,429)])
+ assert.equal(count,1)
+})
+test('Workers AI routes launcher questions, normalizes both formats and protects the shared meter',async t=>{
+ const {env,call}=fixture()
+ const models=[]
+ const data={task:'launcher',prompt:'Где каталог?',screen:'home',consent:true}
+ Object.assign(env,{AI_PROVIDER:'workers-free',AI_DAILY_NEURONS:'9000',AI_DAILY_REQUESTS:'20',
+   AI:{run:async(model,input)=>{
+     models.push(model)
+     if(model.includes('granite')){
+       assert.equal(input.max_tokens,320)
+       return {response:'Откройте каталог.',usage:{prompt_tokens:1000,completion_tokens:250}}
+     }
+     assert.equal(input.max_completion_tokens,640)
+     return {choices:[{message:{content:'<think>hidden</think>Проверьте журнал.'}}],usage:{prompt_tokens:1000,completion_tokens:250}}
+   }}})
+ t.mock.method(globalThis,'fetch',async()=>{throw Error('unexpected network')})
+ assert.equal((await call(alice,'assistantStatus')).workers,true)
+ await call(alice,'assistant',{...data,consent:false},400)
+ await call(bob,'settleAI',{ticket:{units:10000},actual:0},403)
+ assert.equal((await call(alice,'assistant',data)).model,'Granite 4.0 Micro')
+ assert.equal((await call(alice,'assistant',{...data,prompt:'Почему вылетает игра?'})).answer,'Проверьте журнал.')
+ assert.deepEqual(models,['@cf/ibm-granite/granite-4.0-h-micro','@cf/zai-org/glm-4.7-flash'])
+ const meter=await env.CREATOR.get('assistant-budget').db.get('neurons')
+ assert.equal(meter.units,4082+14600)
+ assert.equal(globalThis.fetch.mock.callCount(),0)
+})
+test('Workers AI refuses over-budget jobs, keeps failed reservations and never retries via paid API',async t=>{
+ const {env,call}=fixture()
+ let count=0
+ Object.assign(env,{AI_PROVIDER:'workers-free',AI_DAILY_NEURONS:'1',AI_DAILY_REQUESTS:'20',
+   AI_ENDPOINT:'https://unit.invalid/chat',AI_MODEL:'test',AI_KEY:'fixture',AI_MONTHLY_KOPECKS:'100',AI_MAX_CALL_KOPECKS:'1',
+   AI:{run:async()=>{count++;throw Error('unavailable')}}})
+ t.mock.method(globalThis,'fetch',async()=>{throw Error('unexpected network')})
+ const data={task:'launcher',prompt:'Как запустить игру?',screen:'home',consent:true}
+ await call(alice,'assistant',data,429)
+ assert.equal(count,0)
+ env.AI_DAILY_NEURONS='9000'
+ await call(alice,'assistant',data,502)
+ assert.ok((await env.CREATOR.get('assistant-budget').db.get('neurons')).units>0)
+ assert.equal(count,1)
+ assert.equal(globalThis.fetch.mock.callCount(),0)
+})
+test('only owner can control the isolated queue',async t=>{
+ const {env,call}=fixture()
+ env.CREATOR_CHECK.fetch=r=>verifier.fetch(r,{RUNNER_TOKEN:'runner'})
+ await call(alice,'runner',{command:'pause'},403)
+ await call(admin,'runner',{command:'other'},400)
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+   assert.equal(init.headers.Authorization,'Bearer runner')
+   assert.equal(init.method,url.endsWith('/queue')?'GET':'POST')
+   return Response.json({paused:url.endsWith('/pause')})
+ })
+ for(const command of ['pause','resume','status'])assert.equal((await call(admin,'runner',{command})).paused,command==='pause')
+})
+test('archive warnings distinguish similar mods and rejected private files',async()=>{
+ const {call,upload}=fixture()
+ const submit=async(files,status)=>call(alice,'submit',{name:'Pack',rights:true,version:'1',digest:await upload(archive('1',files))},status)
+ await submit({'overrides/config/accounts.json':strToU8('{}')},400)
+ await submit({'overrides/config/data.txt':new Uint8Array([127,69,76,70])},400)
+ const r=await submit({'overrides/mods/a-1.0.jar':strToU8('example'),'overrides/mods/a-2.0.jar':strToU8('example')},200)
+ assert.match(r.report,/Возможные дубликаты/)
+})
 test('invalid archives and mismatched versions cannot enter review',async()=>{
  const {call,upload}=fixture()
  for(const bytes of [Buffer.from('bad'),archive('2'),archive('1',{'overrides/saves/world/level.dat':strToU8('private')})]){
@@ -244,6 +418,16 @@ test('market moderation, price confirmation, payment, update and blocking',async
  assert.equal(view.catalog[0].rating,5)
  assert.equal(view.profiles.a.pro,true)
  assert.equal(view.review.length,0)
+ await call(bob,'recordStart',{digest},403)
+ for(let i=0;i<2;i++){
+   const res=await creatorRoute(new Request('https://unit/api/creator/files/'+digest+'/0'),env,bob)
+   assert.equal(res.status,200)
+   await res.arrayBuffer()
+   await call(bob,'installed',{id})
+ }
+ const stats=(await call(alice,'list')).mine.find(r=>r.id===id)
+ assert.equal(stats.starts,1)
+ assert.equal(stats.downloads,1)
  const next=await call(alice,'submit',{...body,previous:id,version:'2',digest:await upload(archive('2'))})
  assert.equal(next.price,0)
  await call(bob,'download',{digest})

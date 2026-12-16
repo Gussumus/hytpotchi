@@ -661,3 +661,141 @@ mod tests {
         }
     }
 }
+
+/// Что поставил набор с CurseForge
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetReport {
+    /// Названия добавленных модов
+    added: Vec<String>,
+    /// Мод уже был в сборке — ничего не делали
+    already: bool,
+}
+
+/// FTB Quests уже лежит в mods/ (в том числе выключенный)
+fn has_ftb_quests(mods: &std::path::Path) -> bool {
+    std::fs::read_dir(mods).into_iter().flatten().flatten().any(|e| {
+        let name = e.file_name().to_string_lossy().to_lowercase();
+        (name.ends_with(".jar") || name.ends_with(".jar.disabled"))
+            && (name.starts_with("ftb-quests") || name.starts_with("ftbquests"))
+    })
+}
+
+/// Имя файла с CurseForge без путей и странных символов
+fn safe_jar_name(name: &str) -> Option<&str> {
+    let ok = name.len() <= 160
+        && name.to_lowercase().ends_with(".jar")
+        && !name.starts_with('.')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || "._+- ".contains(c));
+    ok.then_some(name)
+}
+
+fn loader_for_preset(loader: Option<&str>) -> Result<&'static str> {
+    match loader.map(str::to_lowercase).as_deref() {
+        Some("forge") => Ok("forge"),
+        Some("neoforge") => Ok("neoforge"),
+        Some("fabric") => Ok("fabric"),
+        Some("quilt") => Ok("quilt"),
+        _ => bail!("Для квестов FTB нужен загрузчик Forge, NeoForge или Fabric. Смените загрузчик в настройках сборки"),
+    }
+}
+
+/// Поставить готовый набор с CurseForge (сейчас — FTB Quests с обязательными зависимостями).
+/// Файлы подбирает сервер Hytpotchi; лаунчер сверяет размер и SHA-1 перед записью.
+#[command]
+pub async fn studio_add_preset(
+    http: State<'_, HttpClient>,
+    watcher: State<'_, GameWatcher>,
+    instance_id: String,
+    preset: String,
+) -> CmdResult<PresetReport> {
+    add_preset(http.inner(), &watcher, &instance_id, &preset).await.map_err(err)
+}
+
+async fn add_preset(http: &HttpClient, watcher: &GameWatcher, instance_id: &str, preset: &str) -> Result<PresetReport> {
+    use sha1::{Digest, Sha1};
+    anyhow::ensure!(preset == "ftb-quests", "Неизвестный набор модов");
+    let inst = store::get(instance_id)?;
+    let loader = loader_for_preset(inst.loader.as_deref())?;
+    let mods = crate::engine::core::paths::instance_mods_dir(instance_id)?;
+    if has_ftb_quests(&mods) {
+        return Ok(PresetReport { added: vec![], already: true });
+    }
+    let Some(_guard) = watcher.begin_prepare(instance_id) else {
+        bail!("Сборка сейчас запущена — закройте игру, и FTB Quests добавится");
+    };
+    let reply = crate::engine::accounts::hytpotchi::post(
+        http,
+        "/api/studio/curseforge",
+        None,
+        serde_json::json!({ "preset": preset, "game": inst.game_version, "loader": loader }),
+    )
+    .await?;
+    let files = reply["files"].as_array().context("Сервер не прислал список файлов")?;
+    std::fs::create_dir_all(&mods)?;
+    let present: HashSet<String> = {
+        let dir = mods.clone();
+        tokio::task::spawn_blocking(move || {
+            std::fs::read_dir(&dir).into_iter().flatten().flatten()
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".jar"))
+                .filter_map(|e| crate::engine::friends::files::hashes(&e.path()).ok().map(|h| h.0.to_lowercase()))
+                .collect()
+        })
+        .await?
+    };
+    let mut wanted = Vec::new();
+    for f in files {
+        let (Some(title), Some(name), Some(size), Some(sha1), Some(url)) =
+            (f["title"].as_str(), f["fileName"].as_str(), f["size"].as_u64(), f["sha1"].as_str(), f["url"].as_str())
+        else {
+            bail!("Сервер прислал неполные данные о файле");
+        };
+        let name = safe_jar_name(name).context("Недопустимое имя файла с CurseForge")?;
+        anyhow::ensure!(crate::engine::friends::pack::trusted_cf_url(url), "Недоверенная ссылка CurseForge");
+        anyhow::ensure!(size > 0 && size <= 256 << 20, "Слишком большой файл {name}");
+        if present.contains(&sha1.to_lowercase()) {
+            continue;
+        }
+        wanted.push((title.to_string(), name.to_string(), size, sha1.to_lowercase(), url.to_string()));
+    }
+    crate::engine::core::diskgate::check(wanted.iter().map(|w| w.2).sum())?;
+    let mut report = PresetReport::default();
+    for (title, name, size, sha1, url) in wanted {
+        let bytes = http.client.get(&url).send().await
+            .with_context(|| format!("Не скачался {title}: нет связи с CurseForge"))?
+            .error_for_status()?
+            .bytes().await?;
+        anyhow::ensure!(bytes.len() as u64 == size, "{title}: размер не совпал с CurseForge");
+        anyhow::ensure!(format!("{:x}", Sha1::digest(&bytes)) == sha1, "{title}: файл повреждён при скачивании");
+        let target = mods.join(&name);
+        let part = mods.join(format!("{name}.part"));
+        std::fs::write(&part, &bytes)?;
+        std::fs::rename(&part, &target)?;
+        report.added.push(title);
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+mod preset_tests {
+    use super::*;
+
+    #[test]
+    fn ftb_quests_detection_and_names() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        assert!(!has_ftb_quests(dir.path()));
+        std::fs::write(dir.path().join("ftb-library-forge-2001.2.13.jar"), "x")?;
+        assert!(!has_ftb_quests(dir.path()));
+        std::fs::write(dir.path().join("ftb-quests-forge-2001.4.22.jar.disabled"), "x")?;
+        assert!(has_ftb_quests(dir.path()));
+        assert_eq!(safe_jar_name("ftb-quests-forge-2001.4.22.jar"), Some("ftb-quests-forge-2001.4.22.jar"));
+        for bad in ["../evil.jar", "a/b.jar", "a\\b.jar", ".hidden.jar", "mod.zip", "мод.jar"] {
+            assert_eq!(safe_jar_name(bad), None, "{bad}");
+        }
+        assert_eq!(loader_for_preset(Some("Forge"))?, "forge");
+        assert_eq!(loader_for_preset(Some("quilt"))?, "quilt");
+        assert!(loader_for_preset(None).is_err());
+        assert!(loader_for_preset(Some("vanilla")).is_err());
+        Ok(())
+    }
+}

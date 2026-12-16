@@ -8,11 +8,4 @@ preview_urls = false
 [vars]
 REQUIRE_LAUNCH = "yes"
 
-[[r2_buckets]]
-binding = "FILES"
-bucket_name = "hytpotchi-creator-files"
-
-# Добавить привязку после настройки изолированного стенда.
-# [[services]]
-# binding = "RUNNER"
-# service = "hytpotchi-creator-runner"
+# Secrets: CREATOR_VPS_TOKEN, RUNNER_TOKEN

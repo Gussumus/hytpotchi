@@ -62,6 +62,7 @@ export function AppBackground() {
   const appearance = useStore((s) => s.appearance)
   const backgrounds = useStore((s) => s.backgrounds)
   const gameRunning = useStore((s) => s.instances.some((i) => i.running))
+  const quiet = useStore((s) => s.prefs.quietMode) && gameRunning
   // Праздник: зимний фон и снег поверх фона игрока (его настройки не меняются).
   // Игрок выбрал свой фон в праздник (или выключил «Зимний фон») — его фон, снег остаётся
   const theme = useStore((s) => themeOf(s.holiday, s.prefs.holiday))
@@ -89,7 +90,7 @@ export function AppBackground() {
   useEffect(() => {
     const el = host.current
     if (!el) return
-    if (!appearance.parallax || motionReduced()) {
+    if (quiet || !appearance.parallax || motionReduced()) {
       el.style.setProperty('--px', '0px')
       el.style.setProperty('--py', '0px')
       return
@@ -109,9 +110,9 @@ export function AppBackground() {
       cancelAnimationFrame(raf)
       window.removeEventListener('pointermove', move)
     }
-  }, [appearance.parallax, appearance.motion])
+  }, [appearance.parallax, appearance.motion, quiet])
 
-  const paused = appearance.pauseVideoInGame && gameRunning
+  const paused = quiet || (appearance.pauseVideoInGame && gameRunning)
 
   return (
     <div ref={host} className="app-bg" aria-hidden="true">

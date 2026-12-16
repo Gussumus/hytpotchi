@@ -243,6 +243,7 @@ export function applyTheme(t: ThemeLook | null) {
 
 /** Анимации выключены пользователем или системой */
 export function motionReduced(): boolean {
+  if (document.documentElement.dataset.quiet === '1') return true
   const level = document.documentElement.dataset.motion
   if (level === 'off' || level === 'reduced') return true
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false

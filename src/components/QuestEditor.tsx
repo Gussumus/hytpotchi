@@ -8,13 +8,14 @@ import { useStore } from '../store'
 
 type Drag = { id:string; dx:number; dy:number; wire:boolean; moved:boolean }
 
-export function QuestEditor({instanceId,files,refresh,book, change}: {instanceId:string;files:{path:string;editable:boolean}[];refresh:()=>Promise<void>;book:QuestBook;change:(b:QuestBook,record?:boolean)=>void}) {
+export function QuestEditor({instanceId,files,refresh,book,change,initialChapter}: {initialChapter?:string;instanceId:string;files:{path:string;editable:boolean}[];refresh:()=>Promise<void>;book:QuestBook;change:(b:QuestBook,record?:boolean)=>void}) {
   const toast = useStore(s => s.toast)
-  const [chapterId, select] = useState(book.chapters[0].id)
+  const [chapterId, select] = useState(initialChapter??book.chapters[0].id)
   const [selected, pick] = useState('')
   const [preview, show] = useState(false)
   const [zoom, scale] = useState(1)
   const drag = useRef<Drag|null>(null)
+  const questMod = useRef(false)
   const [wire, setWire] = useState<{x:number;y:number}|null>(null)
   const canvas = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
@@ -75,9 +76,23 @@ export function QuestEditor({instanceId,files,refresh,book, change}: {instanceId
     while (quests.some(q => Math.abs(q.x-x)<72 && Math.abs(q.y-y)<80)) y+=108
     if (y>10000 || x>10000) return toast('error','Нет места в этой части главы')
     const q = newQuest(x,y)
+    const first = book.chapters.every(c => c.quests.length === 0)
     update({quests:[...quests,q]})
+    if (first) void addQuestMod()
     pick(q.id)
     requestAnimationFrame(() => {view.scrollTop=Math.max(0,y*zoom-view.clientHeight/2)})
+  }
+  // Первый квест в проекте: сразу ставим FTB Quests, без него глава в игре не откроется
+  async function addQuestMod() {
+    if (questMod.current) return
+    questMod.current = true
+    try {
+      const r = await api.studioAddPreset(instanceId,'ftb-quests')
+      if (r.added.length) toast('success','В сборку добавлены '+r.added.join(', ')+' — без них квесты не откроются в игре')
+    } catch (e) {
+      questMod.current = false
+      toast('error','FTB Quests не добавлен: '+(e as Error).message)
+    }
   }
   function point(e:PointerEvent) {
     const box=canvas.current!.getBoundingClientRect()

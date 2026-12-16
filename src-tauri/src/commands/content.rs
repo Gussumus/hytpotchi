@@ -22,8 +22,9 @@ pub(crate) fn err(e: anyhow::Error) -> String {
     format!("{e:#}")
 }
 
-/// Поиск проектов. `project_type`: mod | modpack | resourcepack | shader
+/// Поиск проектов. `project_type`: mod | modpack | resourcepack | shader | datapack
 #[command]
+#[allow(clippy::too_many_arguments)]
 pub async fn modrinth_search(
     http: State<'_, HttpClient>,
     query: String,
@@ -33,6 +34,7 @@ pub async fn modrinth_search(
     sort: Option<String>,
     offset: Option<u32>,
     limit: Option<u32>,
+    category: Option<String>,
 ) -> CmdResult<serde_json::Value> {
     let mut facets: Vec<Vec<String>> = vec![vec![format!(
         "project_type:{}",
@@ -49,6 +51,9 @@ pub async fn modrinth_search(
             facets.push(vec![format!("categories:{l}")]);
         }
     }
+    if let Some(c) = category.filter(|c| !c.is_empty() && c.len() <= 40 && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')) {
+        facets.push(vec![format!("categories:{c}")]);
+    }
     let url = format!(
         "{API}/search?query={}&facets={}&index={}&offset={}&limit={}",
         urlencoding::encode(&query),
@@ -58,6 +63,22 @@ pub async fn modrinth_search(
         limit.unwrap_or(20).min(100)
     );
     http.get_json(&url).await.map_err(err)
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct MrCategory {
+    name: String,
+    project_type: String,
+    header: String,
+}
+
+/// Категории Modrinth для фильтра каталога (без загрузчиков — они выбираются сборкой)
+#[command]
+pub async fn modrinth_categories(http: State<'_, HttpClient>, project_type: String) -> CmdResult<Vec<MrCategory>> {
+    let all: Vec<MrCategory> = http.get_json(&format!("{API}/tag/category")).await.map_err(err)?;
+    let mut out: Vec<MrCategory> = all.into_iter().filter(|c| c.project_type == project_type).collect();
+    out.sort_by(|a, b| a.header.cmp(&b.header).then(a.name.cmp(&b.name)));
+    Ok(out)
 }
 
 #[command]
@@ -216,6 +237,52 @@ pub(crate) async fn versions_for(
     http.get_json(&url).await
 }
 
+/// Версии проекта без учёта версии игры — переключатель «Все версии» для ресурспаков и шейдеров
+async fn versions_any(http: &HttpClient, project_id: &str, loaders: &[String]) -> Result<Vec<MrVersion>> {
+    let url = format!(
+        "{API}/project/{}/version?loaders={}",
+        urlencoding::encode(project_id),
+        urlencoding::encode(&serde_json::to_string(loaders)?)
+    );
+    http.get_json(&url).await
+}
+
+/// Папка мира сборки: только имя папки внутри saves/, и она должна существовать
+pub(crate) fn world_dir(instance_id: &str, world: &str) -> Result<PathBuf> {
+    if world.is_empty() || world == "." || world == ".." || world.contains(['/', '\\', ':']) {
+        bail!("Неверный мир");
+    }
+    let dir = crate::engine::core::paths::instance_game_dir(instance_id)?.join("saves").join(world);
+    if !dir.join("level.dat").is_file() {
+        bail!("Мир «{world}» не найден — запустите его хотя бы раз");
+    }
+    Ok(dir)
+}
+
+/// Датапак ставится в выбранный мир (saves/<мир>/datapacks). В индекс сборки не попадает.
+async fn install_datapack(http: &HttpClient, instance: &Instance, project_id: &str, title: &str, world: &str, any_version: bool) -> Result<Vec<String>> {
+    let dir = world_dir(&instance.id, world)?.join("datapacks");
+    let loaders = vec!["datapack".to_string()];
+    let mut versions = versions_for(http, project_id, &instance.game_version, &loaders).await?;
+    if versions.is_empty() && any_version {
+        versions = versions_any(http, project_id, &loaders).await?;
+    }
+    let version = pick_best(&versions)
+        .with_context(|| format!("{title}: нет версии датапака для Minecraft {}", instance.game_version))?;
+    let file = version.file().context("У версии нет файлов")?;
+    let filename = safe_file_name(&file.filename)?;
+    std::fs::create_dir_all(&dir)?;
+    let mut expected = VerifiedDownload::new().with_size(file.size);
+    if let Some(sha1) = file.hashes.get("sha1") {
+        expected = expected.with_sha1(sha1);
+    }
+    if let Some(sha512) = file.hashes.get("sha512") {
+        expected = expected.with_sha512(sha512);
+    }
+    http.download_verified(&file.url, &dir.join(&filename), expected).await?;
+    Ok(vec![title.to_string()])
+}
+
 /// Лучшая версия: самая новая стабильная, бета — только если релизов нет
 pub(crate) fn pick_best(versions: &[MrVersion]) -> Option<&MrVersion> {
     ["release", "beta", "alpha"]
@@ -224,7 +291,7 @@ pub(crate) fn pick_best(versions: &[MrVersion]) -> Option<&MrVersion> {
         .or_else(|| versions.first())
 }
 
-async fn fetch_version(http: &HttpClient, version_id: &str) -> Result<MrVersion> {
+pub(crate) async fn fetch_version(http: &HttpClient, version_id: &str) -> Result<MrVersion> {
     http.get_json(&format!("{API}/version/{}", urlencoding::encode(version_id)))
         .await
 }
@@ -264,7 +331,7 @@ pub(crate) fn record_version(instance_id: &str, index: &mut ModIndex, entry: Ind
 }
 
 /// Поставить конкретную версию (заменяя прежний файл проекта) и её зависимости
-async fn install_version(
+pub(crate) async fn install_version(
     http: &HttpClient,
     instance: &Instance,
     index: &mut ModIndex,
@@ -352,18 +419,42 @@ pub struct InstallResult {
     pub installed: Vec<String>,
 }
 
-/// Установить проект Modrinth в сборку (стабильная совместимая версия + зависимости)
+/// Установить проект Modrinth в сборку (стабильная совместимая версия + зависимости).
+/// `any_version` — для ресурспаков, шейдеров и датапаков взять новую версию, даже если она не помечена
+/// для версии игры сборки. `world` — мир для датапака.
 #[command]
 pub async fn modrinth_install(
     http: State<'_, HttpClient>,
     project_id: String,
     instance_id: String,
+    any_version: Option<bool>,
+    world: Option<String>,
 ) -> CmdResult<InstallResult> {
     let instance = store::get(&instance_id).map_err(err)?;
     let mut index = load_index(&instance_id);
-    let installed = install_project(&http, &instance, &mut index, &project_id, 0)
-        .await
-        .map_err(err)?;
+    let any_version = any_version.unwrap_or(false);
+    let installed = async {
+        let project: MrProject = http
+            .get_json(&format!("{API}/project/{}", urlencoding::encode(&project_id)))
+            .await?;
+        // Modrinth отдаёт у датапаков project_type «mod», поэтому датапак — всё, что ставят в мир
+        if world.is_some() || project.project_type == "datapack" {
+            let world = world.as_deref().context("Выберите мир для датапака")?;
+            return install_datapack(&http, &instance, &project_id, &project.title, world, any_version).await;
+        }
+        if any_version && matches!(project.project_type.as_str(), "resourcepack" | "shader") && !index.entries.contains_key(&project_id) {
+            let loaders = loaders_for(&instance, &project.project_type)?;
+            let mut versions = compatible_versions(&http, &project_id, &instance, &loaders).await?;
+            if versions.is_empty() {
+                versions = versions_any(&http, &project_id, &loaders).await?;
+            }
+            let version = pick_best(&versions).cloned().with_context(|| format!("{}: нет версий", project.title))?;
+            return install_version(&http, &instance, &mut index, version, 0).await;
+        }
+        install_project(&http, &instance, &mut index, &project_id, 0).await
+    }
+    .await
+    .map_err(err)?;
     save_index(&instance_id, &index).map_err(err)?;
     Ok(InstallResult { installed })
 }
@@ -387,6 +478,9 @@ pub async fn modrinth_versions(
     project_id: String,
     instance_id: String,
 ) -> CmdResult<Vec<VersionChoice>> {
+    if project_id.starts_with("cf:") {
+        return Ok(vec![]);
+    }
     let instance = store::get(&instance_id).map_err(err)?;
     let index = load_index(&instance_id);
     let current = index.entries.get(&project_id).and_then(|e| e.version_id.clone());
@@ -624,7 +718,8 @@ pub async fn content_check_updates(
     }
     save_index(&instance_id, &index).map_err(err)?;
 
-    let entries: Vec<IndexEntry> = index.entries.values().cloned().collect();
+    // Проекты CurseForge («cf:…») на Modrinth не проверяем
+    let entries: Vec<IndexEntry> = index.entries.values().filter(|e| !e.project_id.starts_with("cf:")).cloned().collect();
     let mut updates = Vec::new();
     for chunk in entries.chunks(8) {
         let checks = chunk.iter().map(|e| {

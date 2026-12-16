@@ -151,7 +151,7 @@ assert.equal((await admin('admins', { add: 'Helper' }, boss)).status, 200)
 assert.equal((await admin('admins', { add: 'Smmer', role: 'smm' }, helper)).status, 200)
 let me = (await admin('me', {}, smm)).body
 assert.equal(me.role, 'smm')
-assert.deepEqual(me.access, ['smm'])
+assert.deepEqual(me.access, ['smm', 'telegram'])
 assert.equal((await admin('admins', { add: 'Other', role: 'support' }, smm)).status, 403, 'SMM не раздаёт другие роли')
 assert.equal((await admin('admins', {}, smm)).status, 403, 'и не видит команду')
 let r = await admin('admins', { add: 'Streamer', role: 'promoter' }, smm)
@@ -159,7 +159,7 @@ assert.equal(r.status, 200, JSON.stringify(r.body))
 assert.deepEqual(r.body, { promoters: ['streamer'] })
 me = (await admin('me', {}, blogger)).body
 assert.equal(me.role, 'promoter')
-assert.deepEqual(me.access, ['promo'])
+assert.deepEqual(me.access, ['promo', 'telegram'])
 
 // Блогер видит только себя
 for (const op of ['smm/posts', 'smm/bloggers', 'stats', 'admins']) assert.equal((await admin(op, {}, blogger)).status, 403, `блогеру нельзя ${op}`)

@@ -57,6 +57,30 @@ pub async fn creator_request(
 const PART: u64 = 3 * 1024 * 1024;
 const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
 
+fn resume_download(path: &Path, total: u64) -> Result<(std::fs::File, u64)> {
+    use std::io::{Seek, SeekFrom};
+    // Windows append-only handles cannot truncate an interrupted part.
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path)?;
+    let len = file.metadata()?.len();
+    let done = if len == total {
+        total
+    } else if len > total {
+        // An oversized cache cannot represent an interrupted download of this archive.
+        0
+    } else {
+        len / PART * PART
+    };
+    if done != len {
+        file.set_len(done)?;
+    }
+    file.seek(SeekFrom::Start(done))?;
+    Ok((file, done))
+}
+
 fn archive_plan(path: &Path) -> Result<Value> {
     use sha2::{Digest, Sha256};
     let mut file = std::fs::File::open(path)?;
@@ -77,6 +101,35 @@ fn archive_plan(path: &Path) -> Result<Value> {
     Ok(json!({"size":size,"parts":parts,"digest":format!("{:x}",hash.finalize())}))
 }
 
+fn inspect_pack(path: &Path) -> Result<Value> {
+    let mut zip=zip::ZipArchive::new(std::fs::File::open(path)?)?;
+    let index:Value=serde_json::from_reader(zip.by_name("modrinth.index.json")?)?;
+    let mut files=Vec::new();
+    let mut external=0u64;
+    for f in index["files"].as_array().context("Нет списка файлов")? {
+        let bytes=f["fileSize"].as_u64().context("Нет размера")?;
+        external+=bytes;
+        let source=if f["downloads"][0].as_str().unwrap_or("").contains("forgecdn.net/"){"CurseForge"}else{"Modrinth"};
+        files.push(json!({"path":f["path"],"bytes":bytes,"source":source}));
+    }
+    let mut local=0u64;
+    for i in 0..zip.len(){
+        let mut entry=zip.by_index(i)?;
+        let Some(rel)=entry.name().strip_prefix("overrides/").map(str::to_owned) else {continue};
+        local+=entry.size();
+        let lower=rel.to_lowercase();
+        let mut warning=["password","secret","token","account","credential","session",".pem",".key",".env","webhook"].iter().any(|k|lower.contains(k));
+        if entry.size()<=1024*1024 && !lower.ends_with(".zip") && !lower.ends_with(".jar"){
+            let mut buf=Vec::new();
+            entry.read_to_end(&mut buf)?;
+            let text=String::from_utf8_lossy(&buf).to_lowercase();
+            warning |= ["password","access_token","accesstoken","api_key","apikey","private key","discord.com/api/webhooks","c:\\users\\","/home/"].iter().any(|k|text.contains(k));
+        }
+        files.push(json!({"path":rel,"bytes":entry.size(),"source":"Архив","warning":warning}));
+    }
+    Ok(json!({"files":files,"external":external,"local":local,"size":path.metadata()?.len()}))
+}
+
 async fn checked(response: reqwest::Response) -> Result<reqwest::Response> {
     if !response.status().is_success() {
         return Err(hytpotchi::server_error(response).await);
@@ -95,6 +148,7 @@ pub async fn creator_pack(
     id: String,
     size: Option<u64>,
     digest: Option<String>,
+    excluded: Option<Vec<String>>,
 ) -> Result<Value, String> {
     use sha2::{Digest, Sha256};
     use std::io::{Seek, SeekFrom, Write};
@@ -142,11 +196,11 @@ pub async fn creator_pack(
         let client = &http.oneshot;
         if !install {
             ensure!(
-                matches!(action.as_str(), "upload" | "resume"),
+                matches!(action.as_str(), "prepare" | "resume"),
                 "Неверное действие"
             );
             let mut exported = None;
-            if action == "upload" {
+            if action == "prepare" {
                 let _guard = watcher.begin_prepare(&id).context("Закройте игру")?;
                 let (inst, meta) = project(&id)?;
                 exported = Some(
@@ -154,12 +208,12 @@ pub async fn creator_pack(
                 );
                 let temp = tempfile::tempdir_in(&cache)?;
                 let file = temp.path().join("export.mrpack");
-                crate::engine::profiles::export::export_mrpack(&http, &inst, &file, &|_, _, _| {})
+                crate::engine::profiles::export::export_selected(&http, &inst, &file, &|_, _, _| {},Some(&token),excluded.unwrap_or_default().into_iter().collect())
                     .await?;
-                ensure!(
-                    file.metadata()?.len() <= MAX_ARCHIVE,
-                    "Архив больше 512 МиБ"
-                );
+                let source=file.clone();
+                let review=tokio::task::spawn_blocking(move ||inspect_pack(&source)).await??;
+                if file.metadata()?.len()>MAX_ARCHIVE {return Ok(json!({"review":review,"cached":false}));}
+                if let Some(item)=exported.as_mut(){item["review"]=review;}
                 std::fs::rename(file, &path)?;
             }
             let source = path.clone();
@@ -181,6 +235,10 @@ pub async fn creator_pack(
                 item
             };
             let total = plan["size"].as_u64().unwrap();
+            if action=="prepare" {
+                return Ok(json!({"review":metadata["review"],"cached":true,"digest":metadata["digest"]}));
+            }
+            ensure!(digest.is_some() && digest.as_deref()==metadata["digest"].as_str() && metadata["review"].is_object(),"Сначала проверьте состав архива");
             plan["action"] = json!("parts");
             let mut missing = Vec::<u64>::new();
             let mut offset = 0;
@@ -289,15 +347,7 @@ pub async fn creator_pack(
                 && (1..=MAX_ARCHIVE).contains(&total),
             "Неверный архив"
         );
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
-        let mut done = file.metadata()?.len();
-        if done > total || done != total && done % PART != 0 {
-            done = done.min(total) / PART * PART;
-            file.set_len(done)?;
-        }
+        let (mut file, mut done) = resume_download(&path, total)?;
         while done < total {
             report(done, total, "Скачивание");
             if *pause.1.borrow() {
@@ -385,6 +435,9 @@ fn trial_files(src: &Path, dst: &Path) -> Result<()> {
         "resourcepacks",
         "shaderpacks",
         "scripts",
+        "global_packs",
+        "datapacks",
+        "patchouli_books",
     ] {
         let from = src.join(folder);
         history::reject_link(&from)?;
@@ -870,6 +923,52 @@ pub async fn studio_audit(instance_id: String) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn archive_review_counts_files_without_returning_config_values() -> Result<()> {
+        use std::io::Write;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("preview.mrpack");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path)?);
+        let opts = zip::write::FileOptions::default();
+        zip.start_file("modrinth.index.json", opts)?;
+        let index = json!({"files":[{"path":"mods/a.jar","fileSize":123,"downloads":["https://edge.forgecdn.net/files/1/2/a.jar"]}]});
+        zip.write_all(&serde_json::to_vec(&index)?)?;
+        zip.start_file("overrides/config/demo.toml", opts)?;
+        let config = b"password = 'example-private-value'";
+        zip.write_all(config)?;
+        drop(zip.finish()?);
+        let review = inspect_pack(&path)?;
+        assert_eq!(review["size"], path.metadata()?.len());
+        assert_eq!(review["external"], 123);
+        assert_eq!(review["local"], config.len());
+        assert_eq!(review["files"][0]["source"], "CurseForge");
+        assert_eq!(review["files"][1]["warning"], true);
+        assert!(!review.to_string().contains("example-private-value"));
+        Ok(())
+    }
+    #[test]
+    fn interrupted_download_recovers_at_part_boundary() -> Result<()> {
+        use std::io::Write;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("download.part");
+        let total = PART + 7;
+        let (mut f, done) = resume_download(&path, total)?;
+        assert_eq!(done, 0);
+        f.write_all(&vec![1; PART as usize])?;
+        f.write_all(&[9; 3])?;
+        drop(f);
+        let (mut f, done) = resume_download(&path, total)?;
+        assert_eq!(done, PART);
+        f.write_all(&[2; 7])?;
+        drop(f);
+        assert_eq!(resume_download(&path, total)?.1, total);
+        let bytes = std::fs::read(&path)?;
+        assert!(bytes[..PART as usize].iter().all(|&b| b == 1));
+        assert_eq!(&bytes[PART as usize..], &[2; 7]);
+        assert_eq!(resume_download(&path, PART)?.1, 0);
+        assert_eq!(path.metadata()?.len(), 0);
+        Ok(())
+    }
     #[test]
     fn archive_chunks_survive_restart() -> Result<()> {
         use sha2::{Digest, Sha256};

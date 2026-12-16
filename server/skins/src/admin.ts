@@ -539,6 +539,29 @@ export class AdminStore {
     })
   }
 
+  /**
+   * Сводка дня в Telegram (digest.ts, ROADMAP 48): счётчики сегодняшнего дня по Москве и сколько обращений
+   * в поддержку начато с полуночи. Только чтение: открытые обращения — до первого, обновлённого раньше
+   * полуночи (список отсортирован), архив — только закрытые сегодня.
+   */
+  async digest(): Promise<{ day: string; stats: DayStats; tickets: number }> {
+    const day = dayKey(this.now())
+    const since = Date.parse(`${day}T00:00:00Z`) - MSK
+    const stats = { ...emptyDay(), ...(await this.storage.get<DayStats>(`ds:${day}`)) }
+    let tickets = 0
+    for (const id of (await this.storage.get<string[]>('sup:index')) ?? []) {
+      const t = await this.thread(id)
+      if (!t) continue
+      if (t.updated < since) break
+      if (!t.closed && (t.messages[0]?.at ?? 0) >= since) tickets++
+    }
+    for (const row of (await this.storage.get<ArchivedRow[]>('sup:archive')) ?? []) {
+      if (row.at < since) break
+      if (((await this.archived(row.id))?.messages[0]?.at ?? 0) >= since) tickets++
+    }
+    return { day, stats, tickets }
+  }
+
   /** Счётчики за последние days дней, старые первыми */
   async days(days: number): Promise<{ day: string; stats: DayStats }[]> {
     const out = []

@@ -95,7 +95,7 @@ export function importChapter(text:string,path:string):Chapter{
  const rows=root.quests.map(compound)
  const ids=new Set(rows.map(q=>str(q.id)))
  const minX=Math.min(0,...rows.map(q=>num(q.x))),minY=Math.min(0,...rows.map(q=>num(q.y)))
- return {source:path,id:str(root.id),title:str(root.title)||str(root.filename)||'FTB Quests',color:'#62e4b7',
+ return {source:path,originX:minX,originY:minY,id:str(root.id),title:str(root.title)||str(root.filename)||'FTB Quests',color:'#62e4b7',
    quests:rows.map((q,i):Quest=>({
      id:str(q.id),title:str(q.title)||'Квест '+(i+1),description:list(q.description).map(str).join('\n'),
      icon:item(q.icon),x:96+Math.round((num(q.x)-minX)*96),y:72+Math.round((num(q.y)-minY)*96),
@@ -136,16 +136,19 @@ export function exportChapter(c:Chapter,original:string|null):string{
  const rows=list(root.quests).map(compound)
  const byId=new Map(rows.map(q=>[str(q.id),q]))
  const old=new Map(before?.quests.map(q=>[q.id,q]))
- const minX=Math.min(0,...rows.map(q=>num(q.x))),minY=Math.min(0,...rows.map(q=>num(q.y)))
+ // Keep the editor's coordinate origin fixed across exports, including after moving the leftmost quest.
+ const minX=c.originX??(c.source?before?.originX:0)??0
+ const minY=c.originY??(c.source?before?.originY:0)??0
  root.quests=c.quests.map(q=>{
-   const out:Compound={...byId.get(q.id),id:ftbId(q.id)}
-   const prev=old.get(q.id)
+   const id=ftbId(q.id)
+   const out:Compound={...byId.get(id),id}
+   const prev=old.get(id)
    if(prev?.title!==q.title)out.title=q.title
    if(prev?.description!==q.description)out.description=q.description.split('\n')
    if(prev?.shape!==q.shape)out.shape=q.shape
    if(prev?.size!==q.size)out.size=new Literal((q.size/48).toFixed(3)+'d')
-   if(prev?.x!==q.x)out.x=new Literal(((q.x-96)/96+minX).toFixed(5)+'d')
-   if(prev?.y!==q.y)out.y=new Literal(((q.y-72)/96+minY).toFixed(5)+'d')
+   if(prev?.x!==q.x||before?.originX!==minX)out.x=new Literal(((q.x-96)/96+minX).toFixed(5)+'d')
+   if(prev?.y!==q.y||before?.originY!==minY)out.y=new Literal(((q.y-72)/96+minY).toFixed(5)+'d')
    if(prev?.icon!==q.icon){if(q.icon)out.icon=q.icon;else delete out.icon}
    const external=list(out.dependencies).filter(d=>!byId.has(str(d)))
    if(JSON.stringify(prev?.requires)!==JSON.stringify(q.requires))out.dependencies=[...external,...q.requires.map(ftbId)]

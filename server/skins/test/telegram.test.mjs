@@ -113,8 +113,7 @@ assert.equal(r.status, 200, JSON.stringify(r.body))
 const hook = calls.find((c) => c.method === 'setWebhook').body
 assert.equal(hook.url, 'https://skins.test/api/telegram/hook')
 assert.equal(hook.secret_token, await tg.hookSecret(TOKEN))
-// Для всех — меню команд, без кнопки «Админка»
-assert.deepEqual(calls.find((c) => c.method === 'setChatMenuButton' && !c.body.chat_id).body.menu_button, { type: 'commands' })
+assert.equal(calls.find((c) => c.method === 'setChatMenuButton' && !c.body.chat_id).body.menu_button.web_app.url, 'https://skins.test/tg/app?player')
 assert.ok(calls.find((c) => c.method === 'setMyCommands'), 'меню команд бота')
 
 // Страница мини-приложения
@@ -123,7 +122,7 @@ assert.equal(r.status, 200)
 assert.match(r.body, /telegram-web-app\.js/)
 
 // Привязка: код в лаунчере → /start <код> боту
-assert.equal((await call('POST', '/api/admin/telegram', { token: maker, body: {} })).status, 403, 'модельеру Telegram-админка не положена')
+assert.equal((await call('POST', '/api/admin/telegram', { token: maker, body: {} })).status, 200)
 r = await call('POST', '/api/admin/telegram/code', { token: boss, body: {} })
 assert.equal(r.status, 200, JSON.stringify(r.body))
 assert.match(r.body.link, /^https:\/\/t\.me\/hyt_bot\?start=[a-z2-9]{9}$/)
@@ -247,5 +246,41 @@ assert.equal((await call('POST', '/api/tg/session', { body: { initData: initData
   assert.equal(await tg.refreshBotAfterDeploy({ ...env, TELEGRAM_TOKEN: undefined }, 'v4'), false)
 }
 
+
+const applicant = {id: 998, first_name:'Игрок'}
+await hookCall(update('/app',applicant),secret)
+assert.equal(sent.at(-1).reply_markup.inline_keyboard[0][0].web_app.url,'https://skins.test/tg/app?player')
+assert.equal(sent.at(-1).reply_markup.inline_keyboard.length,1)
+assert.match((await call('GET','/tg/app?player')).body,/Отправить на проверку/)
+const requestPlayer = (who, data) => call('POST', '/api/tg/player'+(data?'/apply':''), {body:{initData:initData(who),data,tg:owner}})
+const fields = {name:'Тестовый мир',address:'play.craftland.ru',version:'1.20.1',loader:'vanilla',description:'Добро пожаловать в новый мир'}
+assert.equal((await call('POST','/api/tg/player/apply',{body:{data:fields}})).status,401)
+assert.equal((await requestPlayer(applicant,fields)).status,200)
+assert.equal((await requestPlayer(applicant,fields)).status,409)
+assert.equal((await requestPlayer(applicant)).body.apps[0].status,'open')
+assert.deepEqual((await requestPlayer(owner)).body.apps,[])
+assert.equal((await call('POST','/api/tg/team',{body:{initData:initData(applicant)}})).status,403)
+for(const [i,roleKey] of ['admin','moderator','modeler','designer','organizer','partner','promoter','smm','accountant','serveradmin','support'].entries()){
+  const nick='Mobile'+i
+  const token=await register(nick)
+  const who={id:800+i,first_name:nick}
+  const admin=(op,body={})=>call('POST','/api/admin/'+op,{token,body})
+  assert.equal((await call('POST','/api/admin/admins',{token:boss,body:{add:nick,role:roleKey}})).status,200,roleKey)
+  const link=await admin('telegram/code')
+  await hookCall(update('/start '+link.body.code,who),secret)
+  const login=await call('POST','/api/tg/team',{body:{initData:initData(who)}})
+  assert.equal(login.status,200,roleKey)
+  const mobile=op=>call('POST','/api/admin/'+op,{headers:{'x-hyt-team':login.body.session},body:{}})
+  assert.deepEqual((await mobile('me')).body,(await admin('me')).body)
+  assert.equal((await mobile('server')).status,403)
+  if(roleKey==='serveradmin'){
+    const app=(await mobile('servers')).body.apps.find(a=>a.data.address===fields.address)
+    assert.equal((await call('POST','/api/admin/servers/approve',{headers:{'x-hyt-team':login.body.session},body:{id:app.id}})).status,200)
+    assert.equal((await requestPlayer(applicant)).body.apps[0].status,'approved')
+    assert.equal((await requestPlayer(applicant)).body.servers[0].address,fields.address)
+  }
+  await admin('telegram/unlink')
+  assert.equal((await mobile('me')).status,403)
+}
 globalThis.fetch = realFetch
 console.log('telegram: все проверки пройдены')

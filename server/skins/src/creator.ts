@@ -1,3 +1,6 @@
+import {vpsFiles} from './creatorVps.ts'
+import {ask,configured,reserve,settleAI,type AssistantEnv} from './assistant.ts'
+import type {Ticket} from './workersAssistant.ts'
 import {advance,type Assembly,multipart,partSize,type Files} from './creatorParts.ts'
 import {readBook} from '../../../src/lib/studioQuests.ts'
 import {InvoiceDeclined,lava,shopEnabled,type ShopEnv} from './shop.ts'
@@ -6,6 +9,8 @@ type Actor={id:string;nick:string;admin:boolean}
 type Data=Record<string,unknown>
 type Profile={nick:string;bio:string;score:number;pro:boolean}
 type Release={
+  tags?:string[];downloads?:number;starts?:number;paidAt?:number;rejectedAt?:number;images?:number
+  comments?:{user:string;nick:string;text:string;at:number}[]
   id:string;pack:string;owner:string;nick:string;name:string;description:string;version:string
   digest:string;size:number;price:number;time:number;state:'review'|'quote'|'pending'|'live'|'rejected'|'withdrawn'|'previous'|'blocked'
   report:string;reason?:string;order?:string;url?:string;checkUntil?:number;votes:Record<string,number>
@@ -19,7 +24,8 @@ type Storage={
   setAlarm?(when:number):Promise<void>
   transaction?<T>(fn:(storage:Storage)=>Promise<T>):Promise<T>
 }
-export interface CreatorEnv {
+export interface CreatorEnv extends AssistantEnv {
+  CREATOR_VPS_TOKEN?:string
   CREATOR?:{idFromName(name:string):unknown;get(id:unknown):{fetch(req:Request):Promise<Response>}}
   CREATOR_FILES?:Files
   CREATOR_CHECK?:{fetch(req:Request):Promise<Response>}
@@ -37,11 +43,12 @@ const keyOf=(actor:string,digest:string)=>'uploads/'+actor+'/'+digest
 const publicRelease=(r:Release)=>{
   const {name,description,id,pack,version,nick,digest,size,time,owner}=r
   const votes=Object.values(r.votes)
-  return {name,description,id,pack,version,nick,digest,size,time,owner,count:votes.length,
+  return {name,description,id,pack,version,nick,digest,size,time,owner,count:votes.length,tags:r.tags??[],images:r.images??0,downloads:r.downloads??0,comments:r.comments??[],
     rating:votes.length?votes.reduce((a,b)=>a+b,0)/votes.length:0}
 }
 
 export async function creatorRoute(req:Request,env:CreatorEnv,actor:Actor){
+  if(env.CREATOR_VPS_TOKEN)env={...env,CREATOR_FILES:vpsFiles(env.CREATOR_VPS_TOKEN)}
   if(!env.CREATOR||!actor.id)return fail('Сервис недоступен',503)
   const path=new URL(req.url).pathname
   const [,digest,segment]=path.match(/^\/api\/creator\/files\/([a-f0-9]{64})(?:\/(part|\d{1,3}))?$/)??[]
@@ -59,10 +66,12 @@ export async function creatorRoute(req:Request,env:CreatorEnv,actor:Actor){
       if(!meta||offset>=meta.size)return fail('Часть не найдена',416)
       if(segment===undefined&&meta.size>maxBytes)return fail('Скачайте архив по частям',413)
       const object=await env.CREATOR_FILES.get(key,segment===undefined?undefined:{range:{offset,length:Math.min(partSize,meta.size-offset)}})
+      if(object&&offset===0)await send({action:'recordStart',digest}).catch(()=>{})
       return object?new Response(object.body,{headers:{'cache-control':'private, no-store','content-type':'application/octet-stream'}}):fail('Архив не найден',404)
     }
     if(segment&&segment!=='part')return fail('Неверная часть')
     if(req.method!=='PUT')return fail('Метод не поддерживается',405)
+    if(env.CREATOR_PAYMENTS==='disabled')return fail('Приём архивов отключён',503)
     const base=Number(env.CREATOR_BASE_RUB),rate=Number(env.CREATOR_MB_RUB??0)
     if(!env.CREATOR_CHECK||!Number.isSafeInteger(base)||base<=0||!Number.isFinite(rate)||rate<0)return fail('Приём архивов отключён',503)
     const tooBig=()=>fail('Лимит загрузки через релей — 4 МБ',413)
@@ -89,7 +98,36 @@ export async function creatorRoute(req:Request,env:CreatorEnv,actor:Actor){
   if(Number(req.headers.get('content-length'))>650000)return fail('Слишком большой проект',413)
   const data=await req.json().catch(()=>null) as Data|null
   if(!data||typeof data.action!=='string'||encoder.encode(JSON.stringify(data)).length>650000)return fail('Нужна команда до 650 КБ')
+  if(data.action==='recordStart')return fail('Служебная команда',403)
+  if(data.action==='reserveAI'||data.action==='settleAI')return fail('Служебная команда',403)
+  if(data.action==='assistantStatus')return reply({enabled:configured(env),workers:env.AI_PROVIDER==='workers-free'})
+  if(data.action==='assistant')return ask(env,data,
+    ticket=>send({action:'reserveAI',ticket},'assistant-budget'),
+    async(ticket,actual)=>{await send({action:'settleAI',ticket,actual},'assistant-budget')})
+  if(data.action==='testProgress'){
+    const digest=String(data.digest)
+    if(!hash.test(digest)||!env.CREATOR_FILES||!env.CREATOR_CHECK)return fail('Проверка недоступна',503)
+    const key=keyOf(actor.id,digest)
+    if(!await env.CREATOR_FILES.head(key))return fail('Архив не найден',404)
+    const res=await env.CREATOR_CHECK.fetch(new Request('https://check/progress',{method:'POST',body:JSON.stringify({digest,key})}))
+    const status=await res.json() as {digest?:string;report?:string;complete?:boolean}
+    if(!res.ok||status.digest!==digest)return fail(status.report||'Ошибка проверки',503)
+    return reply({complete:status.complete===true,stage:status.report})
+  }
+  if(data.action==='runner'){
+    if(!actor.admin)return fail('Нет доступа',403)
+    if(!env.CREATOR_CHECK)return fail('Стенд ещё не подключён',503)
+    const command=data.command
+    if(command!=='status'&&command!=='pause'&&command!=='resume')return fail('Неверная команда')
+    try{
+      const url='https://check/queue'+(command==='status'?'':'/'+command)
+      const response=await env.CREATOR_CHECK.fetch(new Request(url,{method:'POST'}))
+      if(response.ok)return reply(await response.json())
+    }catch{}
+    return fail('Стенд недоступен',503)
+  }
   if(data.action==='parts'||data.action==='assemble'||data.action==='queue'){
+    if(env.CREATOR_PAYMENTS==='disabled')return fail('Приём архивов отключён',503)
     if(!env.CREATOR_FILES||!env.CREATOR_CHECK||!(Number(env.CREATOR_BASE_RUB)>0))return fail('Приём архивов отключён',503)
     if(data.action==='queue'){
       const response=await multipart(env.CREATOR_FILES,actor.id,data)
@@ -114,7 +152,10 @@ export class CreatorHub{
   env:CreatorEnv&ShopEnv
   waiters=new Set<()=>void>()
   queue=Promise.resolve()
-  constructor(state:{storage:Storage},env:CreatorEnv&ShopEnv){this.db=state.storage;this.env=env}
+  constructor(state:{storage:Storage},env:CreatorEnv&ShopEnv){
+    this.db=state.storage
+    this.env=env.CREATOR_VPS_TOKEN?{...env,CREATOR_FILES:vpsFiles(env.CREATOR_VPS_TOKEN)}:env
+  }
   async alarm(){
     const run=this.queue.then(async()=>{
       const job=await this.db.get<Assembly>('assembly')
@@ -155,7 +196,7 @@ export class CreatorHub{
     const inv=await lava<{shop_id:string;order_id:string;amount:number;status:string;url?:string}>(env,'invoice/status',{shopId:env.LAVA_SHOP_ID,orderId:r.order})
     if(inv.shop_id!==env.LAVA_SHOP_ID||inv.order_id!==r.order||Number(inv.amount)!==r.price)return false
     if(inv.status==='created'&&inv.url&&new URL(inv.url).protocol==='https:')r.url=inv.url
-    if(inv.status==='success')r.state='live'
+    if(inv.status==='success'){r.state='live';r.paidAt=Date.now()}
     if(['expired','fail'].includes(inv.status))r.state='quote'
     return true
   }
@@ -178,7 +219,11 @@ export class CreatorHub{
           })
         }
       }
-      const run=this.queue.then(()=>data.action==='queue'?this.enqueue(actor,data):String(data.action).startsWith('room.')?this.room(actor,data):this.market(actor,data))
+      const run=this.queue.then(()=>{
+        if(data.action==='reserveAI')return reserve(this.db,this.env,actor.id,data.ticket as Ticket|undefined)
+        if(data.action==='settleAI')return settleAI(this.db,data.ticket as Ticket,Number(data.actual))
+        return data.action==='queue'?this.enqueue(actor,data):String(data.action).startsWith('room.')?this.room(actor,data):this.market(actor,data)
+      })
       this.queue=run.then(()=>{},()=>{})
       return await run
     }catch{return fail('Не удалось выполнить операцию Creator. Проверьте подключение сервисов.',503)}
@@ -243,13 +288,46 @@ export class CreatorHub{
     }
     const audit=async(what:string,id:string,reason:string)=>db.put('audit:'+crypto.randomUUID(),{by:a.id,at:Date.now(),what,id,reason})
     const rate=Number(env.CREATOR_MB_RUB??0),base=Number(env.CREATOR_BASE_RUB)
+    type Prefs={favorites:string[];following:string[];installed:Record<string,string>}
+    const prefs=await db.get<Prefs>('prefs:'+a.id)??{favorites:[],following:[],installed:{}}
+    if(d.action==='issueCode'&&a.admin){
+      const code=crypto.randomUUID()
+      await db.put('coupon:'+code,{expires:Date.now()+30*86400000})
+      await audit('coupon','new','Одно бесплатное размещение')
+      return reply({code})
+    }
+    if(d.action==='resolve'&&a.admin&&typeof d.key==='string'&&d.key.startsWith('report:')){
+      await audit('resolve',d.key,clean(d.reason))
+      await db.delete(d.key)
+      return reply({ok:true})
+    }
     if(d.action==='list')return reply({admin:a.admin,me:a.id,profile,base,rate,
+      prefs,
+      dashboard:a.admin?{
+        authors:new Set(releases.filter(r=>r.state==='live').map(r=>r.owner)).size,
+        downloads:releases.reduce((n,r)=>n+(r.downloads??0),0),
+        revenue:releases.reduce((n,r)=>n+(r.paidAt?r.price:0),0),
+        payments:releases.filter(r=>r.order).map(r=>({name:r.name,nick:r.nick,price:r.price,state:r.state,paidAt:r.paidAt,order:r.order})),
+        reports:Array.from((await db.list<{text:string}>({prefix:'report:'})).entries()).map(([key,v])=>({key,...v}))
+      }:undefined,
+      uploadsEnabled:!!(env.CREATOR_FILES && env.CREATOR_CHECK && base>0 && env.CREATOR_PAYMENTS==='enabled' && shopEnabled(env)),
       profiles:Object.fromEntries([...profiles].map(([key,v])=>[key.slice(8),v])),
       catalog:releases.filter(r=>r.state==='live').map(publicRelease),
       mine:releases.filter(r=>r.owner===a.id).map(publicView),
       review:a.admin?releases.filter(r=>['review','live','blocked'].includes(r.state)).map(publicView):[]})
     if(d.action==='profile'){
       await db.put('profile:'+a.id,{...profile,nick:a.nick,bio:clean(d.bio,500)})
+      return reply({ok:true})
+    }
+    if(d.action==='recordStart'){
+      const live=releases.find(r=>r.digest===d.digest&&r.state==='live')
+      if(live){
+        const key='started:'+live.id+':'+a.id
+        if(!await db.get(key)){
+          await db.put('release:'+live.id,{...live,starts:(live.starts??0)+1})
+          await db.put(key,true)
+        }
+      }
       return reply({ok:true})
     }
     if(d.action==='download'){
@@ -265,6 +343,7 @@ export class CreatorHub{
       if(d.previous&&!previous)return fail('Обновить можно свою активную сборку',403)
       const existing=releases.find(r=>r.owner===a.id&&r.digest===digest&&!['withdrawn','rejected'].includes(r.state))
       if(existing)return reply({...publicView(existing),existing:true})
+      if(env.CREATOR_PAYMENTS==='disabled')return fail('Приём архивов отключён',503)
       if(previous&&releases.some(r=>r.pack===previous.pack&&r.state==='review'))return fail('Обновление уже на проверке')
       const key=keyOf(a.id,digest)
       const object=await env.CREATOR_FILES.head(key)
@@ -272,11 +351,16 @@ export class CreatorHub{
       const check=await env.CREATOR_CHECK.fetch(new Request('https://check/validate',{method:'POST',body:JSON.stringify({key,digest})}))
       if(!check.ok)return fail('Стенд не завершил проверку',503)
       const result=await check.json() as {passed:boolean;digest:string;report:string;name:string;version:string}
+      if(check.status===202&&result.digest===digest)return reply({state:'testing',reason:result.report},202)
       if(result.digest!==digest||result.passed!==true)return fail(clean(result.report,500)||'Проверка отклонена')
       if(result.name!==name||result.version!==version)return fail('Название или версия не совпадает с архивом. Обновите проект.')
       const id=crypto.randomUUID()
-      const release:Release={id,owner:a.id,nick:a.nick,name,version,digest,description:clean(d.description,1600),
+      const images=d.images??[]
+      if(!Array.isArray(images)||images.length>4||images.some(s=>typeof s!=='string'||s.length>130000||!/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+=*$/.test(s)))return fail('До четырёх изображений JPEG по 95 КиБ')
+      if(images.length)await db.put('media:'+id,images)
+      const release:Release={id,images:images.length,owner:a.id,nick:a.nick,name,version,digest,description:clean(d.description,1600),
         size:object.size,pack:previous?.pack??id,time:Date.now(),report:clean(result.report,2400),votes:{},
+        tags:Array.isArray(d.tags)?[...new Set(d.tags.map(t=>clean(t,24)).filter(Boolean))].slice(0,6):[],
         price:previous?0:base+Math.ceil(rate*object.size/1048576),state:'review'}
       await db.put('profile:'+a.id,profile)
       await db.put('release:'+id,release)
@@ -285,6 +369,56 @@ export class CreatorHub{
     const r=releases.find(r=>r.id===d.id)
     if(!r)return fail('Публикация не найдена',404)
     const mine=r.owner===a.id
+    if(d.action==='media'&&(mine||a.admin||r.state==='live'))return reply({images:await db.get('media:'+r.id)??[]})
+    if(d.action==='redeem'&&mine&&r.state==='quote'){
+      const key='coupon:'+clean(d.code,40)
+      const coupon=await db.get<{expires:number}>(key)
+      if(!coupon||coupon.expires<Date.now())return fail('Код недействителен или уже использован')
+      const redeem=async(tx:Storage)=>{
+        await tx.delete(key)
+        await tx.put('release:'+r.id,{...r,state:'live',price:0})
+      }
+      if(db.transaction)await db.transaction(redeem)
+      else await redeem(db)
+      await audit('redeem',r.id,'Промокод')
+      return reply({state:'live'})
+    }
+    if(r.state==='live'){
+      if(d.action==='favorite'||d.action==='follow'){
+        const key=d.action==='favorite'?'favorites':'following'
+        const value=key==='favorites'?r.pack:r.owner
+        const set=new Set(prefs[key])
+        if(d.on===true)set.add(value)
+        else set.delete(value)
+        prefs[key]=Array.from(set)
+        await db.put('prefs:'+a.id,prefs)
+        return reply({ok:true})
+      }
+      if(d.action==='installed'){
+        if(prefs.installed[r.pack]!==r.id){
+          prefs.installed[r.pack]=r.id
+          r.downloads=(r.downloads??0)+1
+          await db.put('prefs:'+a.id,prefs)
+          await db.put('release:'+r.id,r)
+        }
+        return reply({ok:true})
+      }
+      if(d.action==='report'&&reason){
+        await db.put('report:'+r.id+':'+a.id,{id:r.id,name:r.name,nick:a.nick,text:reason,at:Date.now()})
+        return reply({ok:true})
+      }
+      if(d.action==='comment'&&reason&&!mine){
+        r.comments=[{user:a.id,nick:a.nick,text:reason,at:Date.now()},...(r.comments??[]).filter(c=>c.user!==a.id)].slice(0,40)
+        await db.put('release:'+r.id,r)
+        return reply({ok:true})
+      }
+      if(d.action==='hideComment'&&a.admin&&reason){
+        r.comments=r.comments?.filter(c=>c.user!==d.user)
+        await audit('hideComment',r.id,reason)
+        await db.put('release:'+r.id,r)
+        return reply({ok:true})
+      }
+    }
     if(d.action==='vote'&&r.state==='live'&&!mine&&Number.isInteger(d.stars)&&Number(d.stars)>=1&&Number(d.stars)<=5){
       r.votes[a.id]=Number(d.stars)
     }else if(d.action==='pro'&&a.admin&&reason){
@@ -295,14 +429,16 @@ export class CreatorHub{
       await db.put('profile:'+r.owner,{...target,score,pro:d.pro===true})
       return reply({ok:true})
     }else if(d.action==='review'&&a.admin&&r.state==='review'&&reason){
+      if(d.approve===true && !d.free && r.pack===r.id && rate===0 && Number(d.price)!==r.price)return fail('Цена публикации фиксирована')
       await audit('review',r.id,reason)
       r.reason=reason
-      if(d.approve!==true)r.state='rejected'
+      if(d.approve!==true){r.state='rejected';r.rejectedAt=Date.now()}
       else if(r.pack!==r.id){
         const prior=releases.find(v=>v.pack===r.pack&&v.state==='live')
         if(!prior)return fail('Нет активной публикации для обновления')
         prior.state='previous'
         r.votes=prior.votes
+        r.comments=prior.comments
         r.state='live'
         const publish=async(tx:Storage)=>{
           await tx.put('release:'+prior.id,prior)
@@ -311,6 +447,9 @@ export class CreatorHub{
         if(db.transaction)await db.transaction(publish)
         else await publish(db)
         return reply({ok:true,state:r.state})
+      }else if(d.free===true){
+        await audit('free',r.id,reason)
+        r.price=0;r.state='live'
       }else{
         const price=Number(d.price)
         if(!Number.isSafeInteger(price)||price<1)return fail('Проверьте цену')

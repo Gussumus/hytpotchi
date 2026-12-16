@@ -77,7 +77,7 @@ function Toggle({
         <p className="muted small">{hint}</p>
       </div>
       <label className="switch">
-        <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+        <input type="checkbox" aria-label={title} checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
         <span />
       </label>
     </div>
@@ -222,11 +222,27 @@ export function Settings() {
           onChange={(on) => void toggleShared(on)}
         />
         <Toggle
-          title="Скрывать лаунчер во время игры"
-          hint="Окно уберётся в трей при запуске и вернётся, когда вы закроете игру."
-          checked={prefs.hideOnLaunch}
-          onChange={(on) => setPrefs({ hideOnLaunch: on })}
+          title="Тихий режим во время игры"
+          hint="Приостанавливает видео и анимации фона. Обновления лаунчера, объявления и праздники проверим после выхода из игры."
+          checked={prefs.quietMode}
+          onChange={(quietMode) => setPrefs({ quietMode })}
         />
+        {prefs.quietMode && (
+          <div className="setting-row" style={{ flexWrap: 'wrap' }}>
+            <div>
+              <h3>Окно при запуске игры</h3>
+              <p className="muted small">Свёрнутое окно вернётся после выхода из последней игры или при вылете.</p>
+            </div>
+            <div className="segmented" role="group" aria-label="Окно при запуске игры">
+              {MINIMIZE_OPTIONS.map(({value, label}) => (
+                <button key={value} className={prefs.quietMinimize === value ? 'on' : ''}
+                  aria-pressed={prefs.quietMinimize === value} onClick={() => setPrefs({quietMinimize: value})}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <Toggle
           title="Статус в Discord"
           hint={discordReady ? 'Друзья в Discord увидят, в какую сборку вы играете.' : 'Недоступно в этой сборке лаунчера.'}
@@ -385,3 +401,4 @@ export function Settings() {
     </div>
   )
 }
+import { MINIMIZE_OPTIONS } from '../lib/quietMode'

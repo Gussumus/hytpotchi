@@ -9,9 +9,10 @@ import { ConfirmDelete } from './ConfirmDelete'
 import { QuestEditor } from './QuestEditor'
 import { Modal } from './Modal'
 import { StudioOnline } from './StudioOnline'
+import { StudioAssistant } from './StudioAssistant'
 import './StudioAdvanced.css'
 
-const tabs = ['Моды','Файлы','Квесты','История','Creator Market'] as const
+const tabs = ['Моды','Файлы','Квесты','История','Creator Market','Помощник'] as const
 type Tab = typeof tabs[number]
 type Document = {path:string; original:string|null; text:string; book?:QuestBook}
 type Versions = Awaited<ReturnType<typeof api.studioVersions>>
@@ -35,6 +36,8 @@ export function StudioAdvanced({inst,project,onClose}:Props) {
   const [versions,setVersions]=useState<Versions>([])
   const [version,setVersion]=useState(project.version)
   const [notes,setNotes]=useState(project.changelog)
+  const [description,describe]=useState(project.description)
+  const [initialChapter,focusChapter]=useState<string>()
   const [busy,lock]=useState(false)
   const [repair,check]=useState(false)
   const [folder,choose]=useState('config')
@@ -138,7 +141,23 @@ export function StudioAdvanced({inst,project,onClose}:Props) {
     </div>
     {!isTauri && tab!=='Creator Market' && <small>Демо в браузере · данные хранятся до перезагрузки страницы</small>}
     <fieldset disabled={busy}>
-      {tab==='Creator Market' && <StudioOnline inst={inst} project={project}/>}
+      {tab==='Creator Market' && <StudioOnline inst={inst} project={{...project,description}}/>}
+      {tab==='Помощник'&&<StudioAssistant key={id} inst={inst}
+        onDescription={text=>void run(async()=>{
+          await api.studioSave(id,{description:text})
+          describe(text);toast('success','Описание сохранено. Для публикации пересоберите архив.')
+        })}
+        onChapter={chapter=>void run(async()=>{
+          const entries=await api.studioFiles(id)
+          const original=entries.some(f=>f.path===questPath)?await api.studioRead(id,questPath):null
+          const previous=original===null?[]:readBook(original).chapters
+          const text=JSON.stringify({format:1,chapters:[...previous,chapter]},null,2)
+          const book=readBook(text)
+          focusChapter(chapter.id)
+          open({path:questPath,original,text,book})
+          select('Квесты')
+          toast('info','Новая глава в конце списка. Проверьте её и нажмите «Сохранить».')
+        })}/>}
       {tab==='Моды' && <>
         <div className="sa-line">
           <button className="btn primary sm" disabled={!isTauri} onClick={()=>add('mods')}>+ Свои .jar</button>
@@ -163,7 +182,7 @@ export function StudioAdvanced({inst,project,onClose}:Props) {
       </>}
       {tab==='Квесты' && <>
         <small>Сохранение меняет проект Hytpotchi. Для игры с установленным FTB Quests экспортируйте главу в SNBT.</small>
-        {doc?.book ? <QuestEditor instanceId={id} files={files} book={doc.book} change={change} refresh={()=>reload('Файлы')}/> : !busy && <p>Проверьте {questPath} на вкладке «Файлы».</p>}
+        {doc?.book ? <QuestEditor initialChapter={initialChapter} instanceId={id} files={files} book={doc.book} change={change} refresh={()=>reload('Файлы')}/> : !busy && <p>Проверьте {questPath} на вкладке «Файлы».</p>}
       </>}
       {tab==='Файлы' && <>
         <div className="sa-line">

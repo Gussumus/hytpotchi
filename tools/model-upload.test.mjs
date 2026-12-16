@@ -31,3 +31,11 @@ test('asset URLs and malformed image data cannot be sent as base64',async()=>{
     await assert.rejects(modelUpload(parts,async()=>({mesh,textures:[url]})),/PNG/)
   }
 })
+
+test('client rejects the ninth texture before upload',async()=>{
+  const many=Array.from({length:9},(_,i)=>'data:image/png;base64,'+png+i)
+  await assert.rejects(modelUpload(
+    many.map((_,i)=>({bone:'head',mesh:'cosmetics/orb/m2-'+i+'.json'})),
+    async path=>({mesh, textures:[many[Number(path.match(/m2-(\d+)/)?.[1]??0)]]}),
+  ),/текстур/)
+})

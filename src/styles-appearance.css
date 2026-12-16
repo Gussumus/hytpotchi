@@ -100,6 +100,9 @@
   animation: none !important;
   transition: none !important;
 }
+:root[data-quiet='1'] .app-bg .drift {
+  animation-play-state: paused;
+}
 :root[data-motion='reduced'] .bg-preset.drift,
 :root[data-motion='reduced'] .play-btn,
 :root[data-motion='reduced'] .grid > *,

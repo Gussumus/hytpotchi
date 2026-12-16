@@ -1,9 +1,10 @@
 {
   "name": "hytpotchi",
   "private": true,
-  "version": "2.12.1",
+  "version": "3.0.0",
   "type": "module",
   "scripts": {
+    "build:tg": "node tools/build-tg.mjs",
     "dev": "vite",
     "tauri": "tauri",
     "build": "tsc -b && vite build && node --input-type=commonjs -e \"require('node:fs').copyFileSync('dist/launcher.html', 'dist/index.html')\"",
@@ -23,6 +24,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "skinview3d": "3.4.2",
+    "three": "0.156.1",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

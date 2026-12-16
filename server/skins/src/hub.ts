@@ -995,6 +995,12 @@ export class Hub {
       }
       case 'servers/visible':
         return { servers: await this.servers.visible() }
+      case 'tg/creator-id':
+        return { id: (await this.userByNick(String(body.nick)))?.id }
+      case 'servers/tg-mine':
+        return { apps: (await this.servers.apps())
+          .filter(a => a.from.tg && a.from.tg.id === body.telegramId)
+          .map(({ data, at, status, note }) => ({ data, at, status, note })) }
       case 'servers/apply-new':
         return { app: await this.servers.applyNew((body.data ?? {}) as Record<string, unknown>, body.tg as { id: number; name: string }, typeof body.photo === 'string' ? body.photo : undefined) }
       case 'servers/apply-address':
@@ -1093,6 +1099,9 @@ export class Hub {
       }
       case 'stats':
         return { players: await this.playerStats(), days: await this.admin.days(30) }
+      // Сводка дня в Telegram (digest.ts): только чтение
+      case 'digest':
+        return await this.admin.digest()
       case 'ratings':
         return await this.ratings.summary()
       case 'player':

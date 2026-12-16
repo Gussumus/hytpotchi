@@ -380,7 +380,7 @@ assert.equal(me.owner, false)
 assert.deepEqual(me.access, ['support', 'players', 'telegram'])
 me = (await call('POST', '/api/admin/me', { token: maker, body: {} })).body
 assert.equal(me.role, 'modeler')
-assert.deepEqual(me.access, ['models'])
+assert.deepEqual(me.access, ['models', 'telegram'])
 assert.equal(me.unread, 0)
 assert.equal((await call('POST', '/api/admin/me', { token: helper, body: {} })).body.access.length, 20, 'админу — все разделы (с Telegram, SMM, журналом и разделами новых ролей)')
 // «Поддержка» в сети считается для игрока
