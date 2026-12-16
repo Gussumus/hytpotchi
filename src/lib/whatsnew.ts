@@ -8,6 +8,12 @@ declare const __APP_VERSION__: string
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0'
 
 export const WHATS_NEW: Record<string, { title?: string; items: string[] }> = {
+  '3.0.1': {
+    title: 'Исправлено отображение помощника',
+    items: [
+      'У персонажа над кнопкой «Написать админу» снова видны зелёная голова, снег и блик. В версии 3.0.0 обе головы могли отображаться белыми.',
+    ],
+  },
   '3.0.0': {
     title: 'Modpack Studio выходит из беты',
     items: [

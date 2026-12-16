@@ -10,7 +10,17 @@ let cached: ReturnType<typeof load> | undefined
 let greeted = false
 
 async function load() {
-  const {scene, animations} = await new GLTFLoader().loadAsync(url)
+  const loader = new GLTFLoader()
+  // Tauri allows embedded PNGs through img-src. ImageBitmapLoader uses fetch
+  // instead, which is blocked by connect-src for the GLB's temporary blob URLs.
+  loader.register(parser => ({
+    name: 'HytpotchiHelperTextures',
+    beforeRoot() {
+      parser.textureLoader = new THREE.TextureLoader(loader.manager)
+      return null
+    },
+  }))
+  const {scene, animations} = await loader.loadAsync(url)
   const clips = new Map(animations.map(c => [c.name.toLowerCase(), c]))
   const head = scene.getObjectByName('Head')
   const body = head?.parent ?? scene
@@ -25,6 +35,10 @@ async function load() {
       o.position.y += .006
     }
     const m = o.material
+    // GLTFLoader can silently substitute white materials on decode failure.
+    if (/^Material_[234]$/.test(m.name) && (!m.map || !m.emissiveMap)) {
+      throw new Error('Missing helper head texture')
+    }
     if (m.name === 'Material_2') {
       m.transparent = true
       m.depthWrite = false
