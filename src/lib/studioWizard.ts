@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import { useStore } from '../store'
 import { api } from './ipc'
+import {questPath,type Chapter} from './studioQuests'
+import {campaignFiles} from './questCampaign'
 import { ACCENTS, loaderName } from './format'
 import type { LoaderChoice } from '../components/GamePicker'
 import type { Instance, StudioInstall, StudioMod, StudioPlan } from './types'
@@ -63,6 +65,7 @@ export const PRESETS: { id: string; title: string; about: string; mods: (loader:
 ]
 
 interface Result {
+  questError?:string
   inst: Instance
   /** false — сборка создана, но в Studio не записалась */
   saved: boolean
@@ -72,6 +75,8 @@ interface Result {
 }
 
 interface WizardData {
+  chapters:Chapter[]
+  assistantPrompt: string
   description:string
   open: boolean
   step: WizardStep
@@ -95,9 +100,12 @@ interface Wizard extends WizardData {
   check: () => Promise<void>
   create: () => Promise<void>
   retry: () => Promise<void>
+  retryQuests: () => Promise<void>
 }
 
 const empty: WizardData = {
+  chapters:[],
+  assistantPrompt: '',
   description:'',
   open: false,
   step: 'game',
@@ -140,6 +148,20 @@ async function install(inst: Instance, mods: StudioMod[]): Promise<Pick<Result, 
 
 export const projectName = (s: Pick<WizardData, 'name' | 'version' | 'loader'>) =>
   s.name.trim() || (s.version ? `${s.loader === 'vanilla' ? 'Minecraft' : loaderName(s.loader)} ${s.version}` : '')
+
+export async function writeCampaign(id:string,chapters:Chapter[],existingProjectOffset?:number){
+  if(!chapters.length)return
+  try{
+    const files=campaignFiles(chapters,existingProjectOffset)
+    if(existingProjectOffset===undefined)files.unshift({path:questPath,text:JSON.stringify({format:1,chapters},null,2)})
+    const existing=new Set((await api.studioFiles(id)).map(f=>f.path))
+    for(const {path,text} of files){
+      if(existing.has(path)&&await api.studioRead(id,path)!==text)throw Error('Файл изменён, перезапись отменена: '+path)
+    }
+    for(const {path,text} of files)if(!existing.has(path))await api.studioWrite(id,path,text,null)
+    await api.studioAddPreset(id,'ftb-quests')
+  }catch(e){return (e as Error).message||String(e)}
+}
 
 export const useWizard = create<Wizard>((set, get) => ({
   ...empty,
@@ -199,7 +221,9 @@ export const useWizard = create<Wizard>((set, get) => ({
       await refreshInstances()
       select(inst.id)
       const done = await install(inst, plan.mods)
-      set({ step: 'done', result: { inst, saved, rejected: plan.rejected, ...done } })
+      const chapters=s.loader==='vanilla'?[]:s.chapters
+      const questError=await writeCampaign(inst.id,chapters)
+      set({ step: 'done', chapters, result: { inst, saved, questError, rejected: plan.rejected, ...done } })
     } catch (e) {
       toast('error', (e as Error).message)
     } finally {
@@ -207,6 +231,13 @@ export const useWizard = create<Wizard>((set, get) => ({
     }
   },
 
+  retryQuests:async()=>{
+    const {result,busy,chapters}=get()
+    if(!result||busy)return
+    set({busy:true})
+    const questError=await writeCampaign(result.inst.id,chapters)
+    set({busy:false,result:{...result,questError}})
+  },
   retry: async () => {
     const { result, busy } = get()
     if (!result || busy) return

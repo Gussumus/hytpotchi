@@ -5,6 +5,20 @@ import {modelCases} from './help-cases.mjs'
 import {ask} from '../src/assistant.ts'
 import {helpIndex,helpFor} from '../../../src/lib/launcherHelp.ts'
 
+test('pack creation takes precedence over incidental words and keeps existing FAQ routes',()=>{
+ const prompt='Создай масштабную приключенческую RPG-сборку Minecraft 1.20.1 Forge с разнообразными наградами, новыми биомами и квестами. Проверь совместимость модов.'
+ for(const screen of ['home','studio','cosmetics']){
+   const reply=helpFor(prompt,screen)
+   assert.equal(reply.target,'studio')
+   assert.equal(reply.transfer,true)
+   assert.equal(reply.localOnly,true)
+   assert.match(reply.answer,/Помощник Studio/)
+ }
+ assert.equal(helpFor('Хочу выложить свой модпак','home').transfer,false)
+ assert.equal(helpFor('Как переключать образы?','home').target,'cosmetics')
+ assert.notEqual(helpFor('Каким образом сделать квесты?','home').target,'cosmetics')
+})
+
 const topics=new Map(helpIndex.map((t,i)=>[i+1,t]))
 const contains=(text,expected)=>text.toLowerCase().includes(expected.toLowerCase())
 test('100 FAQ questions from every screen return the intended topic and key detail',()=>{
@@ -49,6 +63,19 @@ for(const engine of ['granite','glm']){
    assert.equal(prompts.size,100)
  })
 }
+
+test('Studio accepts both structured Workers AI response formats and charges only once',async()=>{
+ const advice={answer:'Подобрал план',quests:['Первые шаги','Биомы','Подземелья','Охота','Незер','Энд','Снаряжение','Финал']}
+ for(const [prompt,output] of [['Сборка с квестами',{response:advice}],['Проверь зависимости модов',{choices:[{message:{content:JSON.stringify(advice)},finish_reason:'stop'}]}]]){
+   let calls=0
+   const env={AI_PROVIDER:'workers-free',AI_DAILY_NEURONS:'9000',AI_DAILY_REQUESTS:'20',
+     AI:{run:async(_,params)=>{assert.equal(params.response_format.type,'json_object');return output}}}
+   const reply=await ask(env,{task:'Сборка',prompt,version:'1.20.1',loader:'forge',consent:true},async()=>{calls++;return Response.json({ok:true})})
+   assert.equal(reply.status,200)
+   assert.equal(calls,1)
+   assert.deepEqual((await reply.json()).quests,advice.quests)
+ }
+})
 
 test('failed or incomplete inference returns a recoverable error without a second call',async()=>{
  for(const bad of [{},{response:'   '},{choices:[{finish_reason:'length',message:{content:'часть'}}]},{choices:[{message:{content:null}}]}]){

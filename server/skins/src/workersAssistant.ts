@@ -4,7 +4,7 @@ const models={
 }
 type Engine=keyof typeof models
 type Usage={prompt_tokens?:number;completion_tokens?:number}
-type Result={response?:string;choices?:{message?:{content?:string};finish_reason?:string}[];usage?:Usage}
+type Result={response?:string|Record<string,unknown>;choices?:{message?:{content?:string};finish_reason?:string}[];usage?:Usage}
 type Message={role:string;content:string}
 export type WorkersEnv={
   AI?:{run(model:string,input:Record<string,unknown>):Promise<Result>}
@@ -33,7 +33,7 @@ function cost(engine:Engine,input:number,output:number){
 export async function infer(env:WorkersEnv,prompt:string,task:string,messages:Message[],authorize:Reservation,settle?:Settlement){
   const engine=selectEngine(prompt,task)
   const model=models[engine]
-  const max=task==='launcher'?(engine==='glm'?640:320):700
+  const max=task==='launcher'?(engine==='glm'?800:320):1024
   const bytes=new TextEncoder().encode(JSON.stringify(messages)).length
   const ticket={day:new Date().toISOString().slice(0,10),units:cost(engine,bytes+256,max)}
   const permission=await authorize(ticket)
@@ -41,8 +41,10 @@ export async function infer(env:WorkersEnv,prompt:string,task:string,messages:Me
   let timer:ReturnType<typeof setTimeout>|undefined
   try{
     const reply=await Promise.race([
-      env.AI!.run(model.id,{messages,temperature:0.2,...(engine==='glm'?{max_completion_tokens:max}:{max_tokens:max})}),
-      new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('timeout')),14500)})
+      env.AI!.run(model.id,{messages,temperature:0.2,
+        ...(task==='launcher'?{}:{response_format:{type:'json_object'}}),
+        ...(engine==='glm'?{max_completion_tokens:max,chat_template_kwargs:{enable_thinking:false}}:{max_tokens:max})}),
+      new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('timeout')),28000)})
     ])
     const input=reply.usage?.prompt_tokens,output=reply.usage?.completion_tokens
     if(settle&&typeof input==='number'&&typeof output==='number'&&Number.isSafeInteger(input)&&Number.isSafeInteger(output)&&input>0&&output>0){
@@ -50,7 +52,8 @@ export async function infer(env:WorkersEnv,prompt:string,task:string,messages:Me
     }
     const choice=reply.choices?.[0]
     if(choice?.finish_reason==='length')throw Error('truncated')
-    const raw=choice?.message?.content??reply.response
+    const body=choice?.message?.content??reply.response
+    const raw=task!=='launcher'&&body&&typeof body==='object'?JSON.stringify(body):body
     if(typeof raw!=='string')throw Error('empty')
     const text=raw.replace(/<think>[\s\S]*?<\/think>/gi,'').trim()
     if(!text||/<\/?think>/i.test(text))throw Error('no final answer')

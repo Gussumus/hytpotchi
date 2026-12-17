@@ -3,13 +3,15 @@ import {createPortal} from 'react-dom'
 import {api,isTauri} from '../lib/ipc'
 import {helpFor,helpIndex,personalData,sections,type Section} from '../lib/launcherHelp'
 import {useStore} from '../store'
+import {useWizard} from '../lib/studioWizard'
 import {IconMessage} from './Icons'
 import {Modal} from './Modal'
 import {HelperMascot} from './HelperMascot'
 import './LauncherHelp.css'
 
-type Turn={prompt:string;answer:string;target?:Section;source:string}
+type Turn={prompt:string;answer:string;target?:Section;source:string;transfer?:boolean}
 export function LauncherHelp(){
+ const wizardOpen=useWizard(s=>s.open)
  const screen=useStore(s=>s.screen)
  const navigate=useStore(s=>s.setScreen)
  const [open,setOpen]=useState(false)
@@ -54,11 +56,13 @@ export function LauncherHelp(){
        if(reply.model!=='Справка')celebrate(n=>n+1)
        answer=reply.answer;source=reply.model==='Справка'?'Справка':(reply.model||'ИИ')+' · проверьте ответ'
      }catch(e){
-       source=/лимит|квот/i.test(String(e))?'Лимит ИИ исчерпан · встроенная справка':'ИИ недоступен · встроенная справка'
+       const reason=String(e)
+       source=(/лимит|квот/i.test(reason)?'Лимит ИИ исчерпан':/тайм|timeout|timed out|не успел/i.test(reason)?'ИИ не успел ответить':
+         /не завершила|неполный/i.test(reason)?'Модель не завершила ответ':'ИИ недоступен')+' · встроенная справка'
      }
      finally{wait('')}
    }
-   setTurns(prev=>[...prev,{prompt,answer,source,target:local.known?local.target:undefined}].slice(-12))
+   setTurns(prev=>[...prev,{prompt,answer,source,transfer:local.transfer,target:local.known?local.target:undefined}].slice(-12))
  }
  const prompts=helpFor('',screen).suggestions
  return <>
@@ -70,10 +74,19 @@ export function LauncherHelp(){
      <div className="launcher-help">
        <div className="lh-log" role="log" aria-live="polite">
          {!turns.length&&!pending&&<div><strong>Что хотите сделать?</strong><p>Помогу найти нужную кнопку, установить мод или разобраться с запуском игры.</p></div>}
-         {turns.map(({prompt,answer,source,target},i)=><div key={i}>
+         {turns.map(({prompt,answer,source,target,transfer},i)=><div key={i}>
            <p className="lh-mine">{prompt}</p>
            <small>{source}</small><p>{answer}</p>
-           {target&&target!=='instance'&&target!=='admin'&&target!==screen&&<button className="btn ghost sm" onClick={()=>{close();navigate(target)}}>Открыть «{sections[target]}» →</button>}
+           {transfer&&!wizardOpen?<button className="btn primary sm" onClick={()=>{
+             if(useWizard.getState().open)return
+             useWizard.getState().start()
+             const loader=prompt.toLowerCase().match(/\b(neoforge|fabric|forge|quilt)\b/)?.[1]
+             const version=prompt.match(/\b1\.\d{1,2}(?:\.\d{1,2})?\b/)?.[0]
+             useWizard.setState({assistantPrompt:prompt,version:version??null,
+               loader:loader==='forge'||loader==='neoforge'||loader==='quilt'?loader:'fabric'})
+             close()
+             navigate('studio')
+           }}>Перенести запрос в Studio →</button>:target&&target!=='instance'&&target!=='admin'&&target!==screen&&<button className="btn ghost sm" onClick={()=>{close();navigate(target)}}>Открыть «{sections[target]}» →</button>}
          </div>)}
          {pending&&<div><p className="lh-mine">{pending}</p>Подбираю ответ…</div>}
          <div ref={end}/>

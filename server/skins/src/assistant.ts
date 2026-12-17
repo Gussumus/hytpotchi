@@ -101,7 +101,7 @@ export async function ask(env:AssistantEnv,data:Record<string,unknown>,authorize
         {role:'system',content:helpRules+'\nРазделы бокового меню: '+Object.values(sections).join(', ')+'.\nВсе темы справки: '+helpIndex.map(t=>t.question).join(' / ')+'\nСправка по этому вопросу:\n'+local!.context},
         {role:'user',content:JSON.stringify({screen:sections[screen],prompt})}
       ]:[
-        {role:'system',content:'Помогаешь игроку Minecraft в Studio. Отвечай по-русски только JSON с полями answer (краткий совет), name (название сборки), description (описание для каталога), queries (для задачи «Сборка»: 3–6 коротких поисковых фраз на английском для каталога Modrinth, по одной на каждую тему запроса, например "magic spells", "dragons", "automation machines"; не названия лаунчеров), mods (до 8 slug проектов Modrinth, только если уверен, что такой проект существует), quests (названия до 4 последовательных квестов). Для неуместных полей верни пустые строки или массивы. Учитывай запрос, версию и загрузчик. Подбирай под конкретный запрос игрока, а не одни и те же популярные моды. Никаких команд, ссылок или утверждений о проведённых проверках.'},
+        {role:'system',content:'Помогаешь игроку Minecraft в Studio. Отвечай по-русски только JSON с полями answer (краткий совет), name (название сборки), description (описание для каталога), queries (для задачи «Сборка»: 3–6 коротких поисковых фраз на английском для каталога Modrinth, по одной на каждую тему запроса, например "magic spells", "dragons", "automation machines"; не названия лаунчеров), mods (до 8 slug проектов Modrinth, только если уверен, что такой проект существует), quests (для сборки с квестами или кампании — список до 8 тем глав по порядку из вариантов: первые шаги, биомы, подземелья, охота, Незер, Энд, снаряжение, финал, ферма, механизмы, алхимия. Сохрани порядок игрока. Сами задания, условия и награды построит лаунчер. Для короткой главы — названия до 4 заданий). Для неуместных полей верни пустые строки или массивы. Учитывай запрос, версию и загрузчик. Подбирай под конкретный запрос игрока, а не одни и те же популярные моды. Никаких команд, ссылок или утверждений о проведённых проверках.'},
         {role:'user',content:JSON.stringify({task,prompt,version,loader})}
       ]
     messages[0].content=brandRules+'\n'+(help?styles[selectEngine(prompt,String(data.task))]+'\n':'')+messages[0].content
@@ -119,5 +119,11 @@ export async function ask(env:AssistantEnv,data:Record<string,unknown>,authorize
     const body=await result.json() as {choices?:{message:{content:string}}[]}
     const text=body.choices?.[0]?.message.content??''
     return formatAdvice(text,help,undefined,fallback)
-  }catch{return fail('Внешний ИИ не ответил или вернул неверный формат',502)}
+  }catch(e){
+    const reason=e instanceof Error?e.message:''
+    if(reason==='timeout')return fail('ИИ не успел ответить. Попробуйте позже',504)
+    if(reason==='truncated'||reason==='no final answer')return fail('Модель не завершила ответ. Уточните запрос',502)
+    if(e instanceof SyntaxError||reason==='Нет пояснения')return fail('ИИ вернул неполный план сборки',502)
+    return fail('Внешний ИИ не ответил или вернул неверный формат',502)
+  }
 }

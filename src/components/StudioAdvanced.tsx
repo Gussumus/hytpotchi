@@ -147,16 +147,16 @@ export function StudioAdvanced({inst,project,onClose}:Props) {
           await api.studioSave(id,{description:text})
           describe(text);toast('success','Описание сохранено. Для публикации пересоберите архив.')
         })}
-        onChapter={chapter=>void run(async()=>{
+        onChapter={chapters=>void run(async()=>{
           const entries=await api.studioFiles(id)
           const original=entries.some(f=>f.path===questPath)?await api.studioRead(id,questPath):null
           const previous=original===null?[]:readBook(original).chapters
-          const text=JSON.stringify({format:1,chapters:[...previous,chapter]},null,2)
+          const text=JSON.stringify({format:1,chapters:[...previous,...chapters]},null,2)
           const book=readBook(text)
-          focusChapter(chapter.id)
+          focusChapter(chapters[0].id)
           open({path:questPath,original,text,book})
           select('Квесты')
-          toast('info','Новая глава в конце списка. Проверьте её и нажмите «Сохранить».')
+          toast('info','Добавлено глав: '+chapters.length+'. Проверьте их и нажмите «Сохранить».')
         })}/>}
       {tab==='Моды' && <>
         <div className="sa-line">

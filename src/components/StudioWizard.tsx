@@ -10,6 +10,7 @@ import { IconAlert, IconArrowRight, IconCheck, IconPlus, IconRefresh, IconSearch
 import { EmptyState, PageHead } from './PageHead'
 import { ProjectIcon, ProjectRow } from './ProjectRow'
 import { StudioAssistant } from './StudioAssistant'
+import { questCount } from '../lib/questCampaign'
 
 const STEPS: { id: WizardStep; title: string }[] = [
   { id: 'game', title: 'Игра' },
@@ -139,7 +140,7 @@ function ModsStep() {
 
   return (
     <>
-      <details className="wizard-assist">
+      <details className="wizard-assist" open={!!useWizard.getState().assistantPrompt}>
         <summary>Помощник Studio · собрать по описанию</summary>
         <StudioAssistant key={version+'-'+loader}/>
       </details>
@@ -276,7 +277,7 @@ function RejectedGroup({ rejected }: { rejected: StudioPlan['rejected'] }) {
 const neededBy = (mod: StudioMod) => (mod.requiredBy.length ? `нужен для: ${mod.requiredBy.join(', ')}` : '')
 
 function CheckStep() {
-  const { plan, planError, busy, name, version, loader, set, check, create } = useWizard()
+  const { plan, planError, busy, name, version, loader, set, check, create, chapters } = useWizard()
   const own = plan?.mods.filter((m) => !m.dependency) ?? []
   const extra = plan?.mods.filter((m) => m.dependency) ?? []
   const size = plan?.mods.reduce((sum, m) => sum + m.size, 0) ?? 0
@@ -308,7 +309,12 @@ function CheckStep() {
           Ищем совместимые версии и моды, без которых выбранные не работают
         </EmptyState>
       )}
-      {plan && plan.mods.length + plan.rejected.length === 0 && (
+      {!!chapters.length && <div className="info-box">
+        <strong>FTB Quests · {chapters.length} глав · {questCount(chapters)} заданий</strong>
+        <span>После установки модов запишем книгу и главы SNBT, добавим FTB Quests с зависимостями через CurseForge.</span>
+        <button className="btn ghost sm" disabled={busy} onClick={()=>useWizard.setState({chapters:[]})}>Убрать квесты</button>
+      </div>}
+      {plan && !chapters.length && plan.mods.length + plan.rejected.length === 0 && (
         <EmptyState small icon={<IconStudio size={26} />} title="Проект без модов">
           Моды можно добавить позже из «Каталога»
         </EmptyState>
@@ -341,7 +347,7 @@ function CheckStep() {
 }
 
 function DoneStep() {
-  const { result, busy, retry, close } = useWizard()
+  const { result, busy, retry, close, chapters, retryQuests } = useWizard()
   const openInstance = useStore((s) => s.openInstance)
   if (!result) return null
   const { inst, saved, installed, failed, rejected } = result
@@ -353,9 +359,14 @@ function DoneStep() {
           {installed.length > 0 && `Поставлено модов: ${installed.length}. `}
           {failed.length > 0 && 'Часть модов не скачалась, но проект сохранён. Докачайте их: без них игра может не запуститься. '}
           {!saved && 'Добавьте сборку в Studio кнопкой «Из моей сборки»: моды останутся на месте.'}
-          {saved && !failed.length && `Можно играть${inst.loader ? ', добавлять моды' : ''} и сохранить проект файлом .mrpack.`}
+          {saved && !failed.length && !result.questError && `Можно играть${inst.loader ? ', добавлять моды' : ''} и сохранить проект файлом .mrpack.`}
         </span>
       </div>
+      {!!chapters.length && <div className={'info-box '+(result.questError?'warn':'')}>
+        {result.questError?<><span>Настройка квестов не завершена. {result.questError}</span>
+          <button className="btn ghost sm" disabled={busy} onClick={retryQuests}>Повторить установку квестов</button></>:
+          <span>FTB Quests · записано глав {chapters.length}, заданий {questCount(chapters)}. Книга доступна в продвинутом режиме.</span>}
+      </div>}
       {failed.length > 0 && (
         <ModGroup title={`Не скачались: ${failed.length}`}>
           {failed.map(({ mod, reason }) => (

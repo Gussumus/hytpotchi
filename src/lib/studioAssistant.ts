@@ -13,7 +13,7 @@ export function normalizeAdvice(raw:unknown):Advice {
   if(!answer)throw Error('Нет пояснения')
   const mods=Array.isArray(obj.mods)?obj.mods.filter((s):s is string=>typeof s==='string'&&/^[a-z0-9][a-z0-9_-]{1,63}$/.test(s)).slice(0,12):[]
   const queries=Array.isArray(obj.queries)?obj.queries.filter((s):s is string=>typeof s==='string'&&query.test(s.trim())&&!/https?|www|\.(com|org|net|ru)\b/i.test(s)).map(s=>s.trim().toLowerCase()):[]
-  const quests=Array.isArray(obj.quests)?obj.quests.map(q=>text(q,60)).filter(Boolean).slice(0,6):[]
+  const quests=Array.isArray(obj.quests)?obj.quests.map(q=>text(q,60)).filter(Boolean).slice(0,8):[]
   return {answer,name:text(obj.name,48),description:text(obj.description,1000),mods:[...new Set(mods)],queries:[...new Set(queries)].slice(0,6),quests}
 }
 
@@ -35,7 +35,7 @@ const concepts:Concept[]=[
   {id:'biomes',label:'Биомы',pattern:/биом|ландшафт|природ|рельеф|(?<![а-яё])гор[аыу]?(?![а-яё])|(?<![а-яё])лес[аоу]?(?![а-яё])/i,queries:['biomes worldgen','terrain generation'],names:['Дикие земли','Новые горизонты']},
   {id:'caves',label:'Пещеры',pattern:/пещер|шахт/i,queries:['caves','cave generation'],names:['Глубины']},
   {id:'ocean',label:'Море',pattern:/океан|мор[еяю]|остров|пират|корабл|лодк/i,queries:['ocean','ships boats'],names:['Под парусом']},
-  {id:'nether',label:'Незер и Энд',pattern:/незер|(?<![а-яё])ад(?![а-яё])|(?<![а-яё])энд(?![а-яё])|(?<![а-яё])кра[йя](?![а-яё])/i,queries:['nether','end dimension'],names:['Иные измерения']},
+  {id:'nether',label:'Незер и Энд',pattern:/незер|(?<![а-яё])(?:ад|энд)(?:ом|а|у|е)?(?![а-яё])|(?<![а-яё])кра[йя](?![а-яё])/i,queries:['nether','end dimension'],names:['Иные измерения']},
   {id:'dimensions',label:'Измерения',pattern:/измерени|портал/i,queries:['new dimensions'],names:['Сквозь порталы']},
   {id:'build',label:'Строительство',pattern:/строи|декор|мебел|(?<![а-яё])дом[аоу]?(?![а-яё])|интерьер|(?<![а-яё])блок/i,queries:['decoration furniture','building blocks'],names:['Уютный дом','Архитектор']},
   {id:'storage',label:'Хранение',pattern:/хранени|сундук|склад|инвентар|рюкзак/i,queries:['storage','backpacks'],names:['Всё по полочкам']},
@@ -92,9 +92,13 @@ export async function buildPack(w:Wishes,opts:{loader:string;performance:string[
   const add=(key:string,title:string,reason:string)=>{if(!taken.has(key)&&picks.length<16){taken.add(key);picks.push({key,title,reason})}}
   // Что искать: сначала фразы ИИ, потом темы, потом названия модов, которые игрок написал латиницей.
   const jobs:{query:string;reason:string;take:number}[]=[]
-  for(const q of opts.ai?.queries??[])jobs.push({query:q,reason:'по запросу',take:2})
+  if(w.quests)add('ftb-quests','FTB Quests','Квесты')
+  if(w.performance)for(const key of opts.performance.slice(0,2))add(key,key,'Производительность')
+  for(const c of w.concepts.filter(c=>c.id==='nether'||c.id==='biomes'))
+    for(const query of c.queries)jobs.push({query,reason:c.label,take:1})
+  for(const q of opts.ai?.queries??[])if(!jobs.some(j=>j.query===q))jobs.push({query:q,reason:'по запросу',take:w.concepts.length>3?1:2})
   for(const c of w.concepts)for(const [i,q] of c.queries.entries())
-    if(i===0||w.concepts.length<=3)jobs.push({query:q,reason:c.label,take:c.take??(i===0?2:1)})
+    if((i===0||w.concepts.length<=3)&&!jobs.some(j=>j.query===q))jobs.push({query:q,reason:c.label,take:c.take??(i===0?2:1)})
   for(const word of w.extra)jobs.push({query:word,reason:'по названию',take:1})
   const results=await Promise.all(jobs.slice(0,10).map(j=>opts.search(j.query,12).catch(()=>[] as Hit[])))
   results.forEach((hits,i)=>{
@@ -107,7 +111,6 @@ export async function buildPack(w:Wishes,opts:{loader:string;performance:string[
     for(const h of list.slice(0,job.take))add(h.slug,h.title,job.reason)
   })
   for(const key of opts.ai?.mods??[])add(key,key,'совет ИИ')
-  if(w.quests)add('ftb-quests','FTB Quests','Квесты')
   if(w.shaders)add(opts.loader==='forge'||opts.loader==='neoforge'?'oculus':'iris','Шейдеры','Шейдеры')
   if(w.performance)for(const key of opts.performance)add(key,key,'Производительность')
   const lead=w.concepts[0]

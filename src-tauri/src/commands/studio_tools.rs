@@ -41,7 +41,11 @@ pub async fn creator_request(
         .oneshot
         .post(url)
         .timeout(std::time::Duration::from_secs(
-            if body["action"] == "submit" { 60 } else { 22 },
+            match body["action"].as_str() {
+                Some("submit") => 60,
+                Some("assistant") => 40,
+                _ => 22,
+            },
         ))
         .bearer_auth(token)
         .json(&body)

@@ -4,17 +4,18 @@ import {useStore} from '../store'
 import {PRESETS,useWizard} from '../lib/studioWizard'
 import {buildPack,normalizeAdvice,questDraft,refines,tasks,wishes,type Task,type Advice,type Pick} from '../lib/studioAssistant'
 import type {Chapter} from '../lib/studioQuests'
+import {campaign,questCount} from '../lib/questCampaign'
 import type {Instance,StudioPlan} from '../lib/types'
 import './StudioAssistant.css'
 
-type Props={inst?:Instance;onChapter?:(chapter:Chapter)=>void;onDescription?:(text:string)=>void}
+type Props={inst?:Instance;onChapter?:(chapters:Chapter[])=>void;onDescription?:(text:string)=>void}
 type Turn={task:Task;prompt:string;answer:string;context?:string}
 const history=new Map<string,Turn[]>()
 const examples:Record<Task,string>={
- 'Сборка':'Космос с квестами и картой, слабый ноутбук, без шейдеров',
+ 'Сборка':'Сборка под названием «Эхо миров» с новыми биомами, подземельями, боссами, обновлённым Адом и Эндом. 112 квестов в 8 главах, карта и оптимизация.',
  'Вылеты':'Почему игра закрывается при запуске?',
  'Оптимизация':'Как повысить FPS и сколько памяти выделить?',
- 'Квесты':'Подготовка к полёту в космос',
+ 'Квесты':'112 квестов в 8 главах про исследование биомов, подземелья, боссов, Незер и Энд',
  'Маркет':'Приключения с друзьями, исследование подземелий'
 }
 export function StudioAssistant({inst,onChapter,onDescription}:Props){
@@ -30,7 +31,7 @@ function Session({inst,onChapter,onDescription}:Props){
  const scope=JSON.stringify([user,inst?.id,version,loader])
  const [turns,remember]=useState<Turn[]>(()=>history.get(scope)??[])
  const [task,choose]=useState<Task>('Сборка')
- const [input,write]=useState('')
+ const [input,write]=useState(()=>inst?'':wizard.assistantPrompt)
  const [online,connect]=useState(false)
  const [enabled,enable]=useState(false)
  const [provider,setProvider]=useState('внешнему ИИ')
@@ -38,7 +39,7 @@ function Session({inst,onChapter,onDescription}:Props){
  const [answer,show]=useState('')
  const [warning,warn]=useState('')
  const [plan,preview]=useState<StudioPlan>()
- const [chapter,draft]=useState<Chapter>()
+ const [chapters,draft]=useState<Chapter[]>([])
  const [name,title]=useState('')
  const [description,describe]=useState('')
  const [skip,omit]=useState<string[]>([])
@@ -53,7 +54,7 @@ function Session({inst,onChapter,onDescription}:Props){
    return ()=>{active=false}
  },[])
  function reset(){
-   show('');warn('');preview(undefined);draft(undefined);describe('');title('');omit([]);explain([])
+   show('');warn('');preview(undefined);draft([]);describe('');title('');omit([]);explain([])
  }
  function saveTurns(next:Turn[]){history.set(scope,next);remember(next)}
  async function generate(again=false){
@@ -63,7 +64,11 @@ function Session({inst,onChapter,onDescription}:Props){
    try{
      let ai:Advice|undefined=again?last.current!.ai:undefined
      if(!again&&online&&enabled){
-       try{ai=normalizeAdvice(await api.creator({action:'assistant',task,prompt,version,loader,consent:true}))}
+       try{
+         const reply=await api.creator<Advice&{model?:string}>({action:'assistant',task,prompt,version,loader,consent:true})
+         if(reply.model==='Справка')warn('Ответ модели не прошёл проверку. Использую подбор по правилам.')
+         else ai=normalizeAdvice(reply)
+       }
        catch(e){warn(String((e as Error).message||e)+' · Использую бесплатный режим.')}
      }
      // Уточнение («без шейдеров», «добавь магию») продолжает прошлый запрос; новый текст начинает сборку с нуля.
@@ -80,17 +85,18 @@ function Session({inst,onChapter,onDescription}:Props){
          const w=wishes(context)
          const search=(query:string,limit:number)=>api.search({query,projectType:'mod',gameVersion:version||undefined,loader,limit}).then(r=>r.hits)
          const pack=await buildPack(w,{loader,performance:fps,ai:ai&&{queries:ai.queries,mods:ai.mods,name:ai.name},shown,round,search})
-         title(pack.name||'Моя сборка')
+         title(context.match(/(?:названием|назови|название)\s*:?\s*[«"]([^»"\n]{1,48})[»"]/i)?.[1]||pack.name||'Моя сборка')
          describe(ai?.description||pack.description)
          last.current={context,ai,round,shown}
          if(pack.picks.length){
            pack.picks.forEach(p=>shown.add(p.key))
            explain(pack.picks)
-           const result=await api.studioPlan(version,loader,pack.picks.map(p=>p.key))
+           const keys=pack.picks.map(p=>p.key).filter(key=>key!=='ftb-quests')
+           const result=keys.length?await api.studioPlan(version,loader,keys):{mods:[],rejected:[]}
            preview(result)
            if(pack.description)lines.push('Темы · '+pack.description)
            lines.push((isTauri?'Поиск и проверка Modrinth':'Демо проверки')+' · Подобрано '+result.mods.filter(m=>!m.dependency).length+' · Зависимостей '+result.mods.filter(m=>m.dependency).length+' · Отклонено '+result.rejected.length)
-           if(pack.picks.some(p=>p.key==='ftb-quests'))lines.push('FTB Quests добавляет инструменты. Создайте сюжет отдельно в разделе «Квесты».')
+           if(w.quests)draft(campaign(context,ai?.quests))
          }else lines.push(round?'Других модов по этим темам не нашлось.':pack.known?'Modrinth ничего не нашёл под эту версию и загрузчик. Попробуйте другие слова или ручной поиск.':'Не понял тему. Опишите, во что хотите играть: «магия и драконы», «техника и космос», «ферма и уют» — или впишите название мода латиницей.')
        }
      }else if(task==='Оптимизация'&&inst){
@@ -107,8 +113,8 @@ function Session({inst,onChapter,onDescription}:Props){
          lines.push(...(audit.issues.length?audit.issues.slice(0,10):['Аудит не выявил проблем. Это не гарантирует запуск.']))
        }
      }else if(task==='Квесты'){
-       const q=questDraft(context,ai?.quests)
-       draft(q);lines.push('Глава «'+q.title+'» · задания открываются по порядку. Проверьте предметы и награды перед сохранением.')
+       draft(/глав|\d+\s*\+?\s*(?:квест|задани)|сюжет|кампани/i.test(context)?campaign(context,ai?.quests):[questDraft(context,ai?.quests)])
+       lines.push('Проверьте задания и награды перед сохранением.')
      }else if(task==='Маркет'&&inst){
        const mods=(await api.localContent(inst.id)).filter(m=>m.kind==='mod'&&m.enabled)
        describe(ai?.description||[inst.name+' · Minecraft '+version+' · '+loader,prompt,mods.length?'В сборке '+mods.length+' модов, среди них '+mods.slice(0,5).map(m=>m.title).join(', ')+'.':''].filter(Boolean).join('\n').slice(0,1000))
@@ -123,10 +129,10 @@ function Session({inst,onChapter,onDescription}:Props){
  async function apply(){
    if(!plan)return
    const picked=plan.mods.filter(m=>!m.dependency&&!skip.includes(m.projectId)).map(m=>({key:m.projectId,title:m.title}))
-   if(!picked.length)return
+   if(!picked.length&&!chapters.length)return
    if(inst)wizard.start()
    const existing=inst?[]:wizard.picked
-   useWizard.setState({name:!inst&&wizard.name?wizard.name:name,version,loader,description,
+   useWizard.setState({name:!inst&&wizard.name?wizard.name:name,version,loader,description,chapters,
      picked:[...existing,...picked.filter(m=>!existing.some(p=>p.key===m.key))],plan:null,step:'mods'})
    await useWizard.getState().check()
  }
@@ -147,9 +153,13 @@ function Session({inst,onChapter,onDescription}:Props){
    </div>
    {warning&&<p role="alert">{warning}</p>}
    {answer&&<p role="status">{answer}</p>}
-   {chapter&&<>
-     {chapter.quests.map(q=><small key={q.id}>{q.title} · {q.description} → {q.rewards[0].count} XP</small>)}
-     <button className="btn primary sm" onClick={()=>onChapter?.(chapter)}>Открыть черновик в редакторе</button>
+   {!!chapters.length&&<>
+     <strong>Книга квестов · {chapters.length} глав · {questCount(chapters)} заданий</strong>
+     <small>Цели и награды из Minecraft. До 128 заданий в 8 главах. Проверьте доступность предметов для своей версии.</small>
+     {chapters.map((c,i)=><details key={c.id}><summary>{i+1}. {c.title} · {c.quests.length}</summary>
+       {c.quests.map(q=><div key={q.id}><small>{q.title} · {q.tasks[0].item} × {q.tasks[0].count} → {q.rewards.map(r=>r.count+' '+r.item).join(', ')}</small></div>)}
+     </details>)}
+     {task==='Квесты'&&<button className="btn primary sm" onClick={()=>onChapter?.(chapters)}>Открыть черновик в редакторе</button>}
    </>}
    {plan&&<>
      {plan.mods.map(m=><label key={m.projectId}><input type="checkbox" disabled={m.dependency} checked={!skip.includes(m.projectId)} onChange={()=>omit(skip.includes(m.projectId)?skip.filter(id=>id!==m.projectId):[...skip,m.projectId])}/> {m.title} · {m.versionNumber}{m.dependency?' · нужен для '+m.requiredBy.join(', '):(()=>{const why=reasons.find(p=>p.key===m.projectId||p.title===m.title)?.reason;return why?' · '+why:''})()}</label>)}
@@ -159,6 +169,6 @@ function Session({inst,onChapter,onDescription}:Props){
    {(plan||task==='Маркет'&&answer)&&<textarea aria-label="Описание проекта" maxLength={1000} value={description} onChange={e=>describe(e.target.value)}/>}
    {task==='Маркет'&&answer&&<button className="btn primary sm" disabled={!description.trim()} onClick={()=>onDescription?.(description)}>Заменить описание проекта</button>}
    {plan&&task==='Сборка'&&<button className="btn ghost sm" disabled={busy} onClick={()=>void generate(true)}>Другие варианты</button>}
-   {plan&&<button className="btn primary sm" disabled={!plan.mods.some(m=>!m.dependency&&!skip.includes(m.projectId))} onClick={()=>void apply()}>{inst?'Проверить как новую сборку':'Добавить к выбору и проверить'}</button>}
+   {plan&&<button className="btn primary sm" disabled={!chapters.length&&!plan.mods.some(m=>!m.dependency&&!skip.includes(m.projectId))} onClick={()=>void apply()}>{inst?'Проверить как новую сборку':'Добавить к выбору и проверить'}</button>}
  </section>
 }

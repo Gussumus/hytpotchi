@@ -128,8 +128,8 @@ function exportGoal(g:Goal,existing:Tag[],key:string,reward:boolean):Compound{
  if(kind==='kill')out.value=new Literal(g.count+'L')
  return out
 }
-export function exportChapter(c:Chapter,original:string|null):string{
- const root:Compound=original?parseSnbt(original):{id:ftbId(c.id),filename:chapterPath(c).split('/').pop()!.slice(0,-5),order_index:new Literal('0'),default_quest_shape:''}
+export function exportChapter(c:Chapter,original:string|null,order=0,previousQuest?:string):string{
+ const root:Compound=original?parseSnbt(original):{id:ftbId(c.id),filename:chapterPath(c).split('/').pop()!.slice(0,-5),order_index:new Literal(String(order)),default_quest_shape:''}
  if(str(root.id)!==ftbId(c.id))throw Error('ID главы на диске изменился')
  const before=original?importChapter(original,c.source??''):undefined
  if(before?.title!==c.title)root.title=c.title
@@ -152,6 +152,7 @@ export function exportChapter(c:Chapter,original:string|null):string{
    if(prev?.icon!==q.icon){if(q.icon)out.icon=q.icon;else delete out.icon}
    const external=list(out.dependencies).filter(d=>!byId.has(str(d)))
    if(JSON.stringify(prev?.requires)!==JSON.stringify(q.requires))out.dependencies=[...external,...q.requires.map(ftbId)]
+   if(!original&&previousQuest&&q===c.quests[0])out.dependencies=[ftbId(previousQuest),...q.requires.map(ftbId)]
    for(const key of ['tasks','rewards'] as const){
      if(JSON.stringify(prev?.[key])!==JSON.stringify(q[key]))out[key]=q[key].map((g,i)=>exportGoal(g,list(out[key]),q.id+key+i,key==='rewards'))
    }

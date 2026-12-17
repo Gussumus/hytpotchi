@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { link, newChapter, newQuest, shapes, readBook, type Chapter, type Quest, type QuestBook } from '../lib/studioQuests'
 import {api,isTauri} from '../lib/ipc'
+import {writeCampaign} from '../lib/studioWizard'
 import {chapterDir,chapterPath,importChapter,exportChapter,taskKinds,rewardKinds} from '../lib/ftbQuests'
 import {LiveQuests} from './LiveQuests'
 import { ConfirmDelete } from './ConfirmDelete'
@@ -21,6 +22,17 @@ export function QuestEditor({instanceId,files,refresh,book,change,initialChapter
   const area = useRef<HTMLDivElement>(null)
   const chapter = book.chapters.find(c => c.id === chapterId) ?? book.chapters[0]
   const { quests } = chapter
+  const campaign=chapter.campaignId?book.chapters.filter(c=>c.campaignId===chapter.campaignId):[]
+  async function exportCampaign(){
+    lock(true)
+    try{
+      const error=await writeCampaign(instanceId,campaign,book.chapters.indexOf(campaign[0]))
+      await refresh()
+      if(error)toast('error',error)
+      else toast('success','FTB Quests · экспортировано глав: '+campaign.length)
+    }catch(e){toast('error',(e as Error).message)}
+    finally{lock(false)}
+  }
   const byId = new Map(quests.map(q => [q.id,q]))
   const active = byId.get(selected)
   const [icons,setIcons]=useState<Record<string,string>>({})
@@ -158,6 +170,7 @@ export function QuestEditor({instanceId,files,refresh,book,change,initialChapter
         </select>
         <button className="btn ghost sm" disabled={writing||!source} onClick={()=>void transfer(true)}>Импорт</button>
         <button className="btn primary sm" disabled={writing} onClick={()=>{void transfer(false);if(confirm)ask(false)}}>{confirm?'Заменить с копией':'Экспорт главы'}</button>
+        {!!campaign.length&&<button className="btn primary sm" disabled={writing} onClick={()=>void exportCampaign()}>Экспорт кампании · {campaign.length} глав + FTB Quests</button>}
       </div>
       <small>{chapterPath(chapter)} · Резервные копии в config/hytpotchi/backups. Изменения появятся при следующей загрузке квестов модом.</small>
       <LiveQuests book={book} change={change}/>

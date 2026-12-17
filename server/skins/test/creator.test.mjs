@@ -303,7 +303,8 @@ test('Workers AI routes launcher questions, normalizes both formats and protects
        assert.equal(input.max_tokens,320)
        return {response:'Откройте каталог.',usage:{prompt_tokens:1000,completion_tokens:250}}
      }
-     assert.equal(input.max_completion_tokens,640)
+     assert.equal(input.max_completion_tokens,800)
+     assert.equal(input.chat_template_kwargs.enable_thinking,false)
      return {choices:[{message:{content:'<think>hidden</think>Проверьте журнал.'}}],usage:{prompt_tokens:1000,completion_tokens:250}}
    }}})
  t.mock.method(globalThis,'fetch',async()=>{throw Error('unexpected network')})
