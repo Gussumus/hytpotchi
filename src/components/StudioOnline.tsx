@@ -201,7 +201,7 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
  async function run(action:()=>Promise<void>){
    warn('');notify('');lock(true)
    try{await action();await load()}
-   catch(e){warn((e as Error).message);if(data)await load().catch(()=>{})}
+   catch(e){warn(e instanceof Error?e.message:String(e));if(data)await load().catch(()=>{})}
    finally{lock(false)}
  }
  useEffect(()=>{void run(async()=>{})},[])
@@ -219,7 +219,8 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
    describeSnapshot(inst.name+' · '+project.version)
  }
  async function submit(){
-   if(!inst||!project||!rights||!verified)return
+   if(!inst||!project||!verified||!review)throw Error('Пересоберите архив и проверьте файлы.')
+   if(!rights)throw Error('Подтвердите проверку файлов перед отправкой.')
    const {digest,paused,metadata}=await transfer('resume',inst.id)
    if(paused)return
    if(!digest)throw Error('Сервер не подтвердил сборку архива')
@@ -248,12 +249,13 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
  const newer=(p:Pack)=>data?.prefs?.installed[p.pack]&&data.prefs.installed[p.pack]!==p.id
  const list=data?.catalog.filter(p=>(section==='all'||section==='favorites'&&favorite(p)||section==='following'&&following(p)||section==='updates'&&newer(p))&&(!selected||p.owner===selected)&&[p.name,p.nick,p.description,...p.tags??[]].join(' ').toLowerCase().includes(search.toLowerCase()))
    .sort((a,b)=>sort==='new'?b.time-a.time:b.rating-a.rating)
- return <section className="sa-panel">
-   <div className="sa-line"><strong>{view==='review'?'Заявки на сборки':view==='catalog'?'Сборки сообщества':'Creator Market'}</strong>
-     <button className="btn ghost sm" disabled={busy} onClick={()=>void run(async()=>{})}>Обновить</button>
-     {busy&&!progress&&'Подключение…'}
-   </div>
-   {!isTauri&&view!=='review'&&<p>Демо · передача 96 МиБ имитируется в браузере. Прогресс сохранится после обновления страницы. Файлы и деньги не отправляются.</p>}
+ const feedbackRef=useRef<HTMLDivElement>(null)
+ const inline=!!data&&page==='Публикации'
+ const active=!!progress||!!testing||!!error||!!notice
+ useEffect(()=>{
+   if(inline&&active)feedbackRef.current?.scrollIntoView({block:'nearest'})
+ },[inline,active,progress?.job,!!progress?.total,!!testing,error,notice])
+ const feedback=active&&<div ref={feedbackRef}>
    {progress&&<section className="sa-panel" aria-live="polite">
      <strong>{progress.stage}</strong>
      {progress.total>0&&<>
@@ -272,7 +274,15 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
      <small>После проверки заявка уйдёт модератору. Если закроете экран, нажмите «Загрузить или продолжить» после возвращения.</small>
      <button className="btn ghost sm" onClick={()=>watch(undefined)}>Перестать следить</button>
    </section>}
-   {data&&<fieldset disabled={busy||!!testing}>
+ </div>
+ return <section className="sa-panel">
+   <div className="sa-line"><strong>{view==='review'?'Заявки на сборки':view==='catalog'?'Сборки сообщества':'Creator Market'}</strong>
+     <button className="btn ghost sm" disabled={busy} onClick={()=>void run(async()=>{})}>Обновить</button>
+     {busy&&!progress&&'Подключение…'}
+   </div>
+   {!isTauri&&view!=='review'&&<p>Демо · передача 96 МиБ имитируется в браузере. Прогресс сохранится после обновления страницы. Файлы и деньги не отправляются.</p>}
+   {!inline&&feedback}
+   {data&&<><fieldset disabled={busy||!!testing}>
      {!view&&<div className="sa-line">
        {['Каталог','Профиль','Публикации',...(data.admin?['Модерация']:[])].map(p=>
          <button className={'btn sm '+(page===p?'primary':'ghost')} key={p} onClick={()=>show(p)}>{p}</button>)}
@@ -361,13 +371,29 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
            </div>
            {!verified&&<p>Пересоберите архив для проверки размера и состава.</p>}
          </>}
-         <label><input type="checkbox" disabled={!verified||!review||busy} checked={rights} onChange={e=>allow(e.target.checked)}/> Проверил содержимое .mrpack, включая конфиги и скрипты. Личных данных нет, права на распространение есть.</label>
+         <label style={{display:'flex',flexDirection:'row',alignItems:'flex-start',gap:8}}><input style={{width:'auto',flex:'none'}} type="checkbox" disabled={!verified||!review||busy} checked={rights} onChange={e=>allow(e.target.checked)}/> Проверил содержимое .mrpack, включая конфиги и скрипты. Личных данных нет, права на распространение есть.</label>
          <p>До 512 МиБ · части по 3 МиБ. После паузы или сбоя можно продолжить с сохранённой копии.</p>
          {cached&&<>
            <p>Сохранённая копия {snapshot}. Изменения после экспорта в неё не войдут.</p>
-           <button className="btn primary sm" disabled={busy||!verified||!review||!rights||!data.base||data.uploadsEnabled===false} onClick={()=>void run(()=>submit())}>Загрузить или продолжить</button>
+           {data.uploadsEnabled===false ? <div className="info-box warn" role="status">
+             <strong>Сервер пока не принимает сборки</strong>
+             <span>Копия сохранена на компьютере. Пересобирать её не нужно. Когда приём откроется, можно будет продолжить загрузку.</span>
+             <button className="btn ghost sm" disabled={busy} onClick={()=>void run(async()=>{})}>Проверить статус приёма</button>
+           </div> : <>
+             {!data.base&&<p role="status">Загрузка недоступна, пока не настроен тариф публикации.</p>}
+             {!review&&<p role="alert">У сохранённой копии нет списка файлов. Нажмите «Пересобрать архив».</p>}
+             {verified&&review&&!rights&&!!data.base&&!testing&&<p role="status">Для загрузки проверьте файлы и поставьте галочку «Проверил содержимое .mrpack» выше.</p>}
+             <button className="btn primary sm" disabled={busy||!verified||!review||review.size>512*1048576||!rights||!data.base} onClick={()=>void run(submit)}>
+               {testing?'Идёт проверка…':progress?progress.stage+'…':busy?'Обработка…':'Загрузить или продолжить'}
+             </button>
+           </>}
          </>}
        </section>:<p>Для отправки откройте нужный проект в продвинутом режиме.</p>}
+     </>}
+   </fieldset>
+   {inline&&feedback}
+   {(inline||page==='Модерация')&&<fieldset disabled={busy||!!testing}>
+     {inline&&<>
        {data.mine.length>0&&<section className="sa-panel">
          <strong>Все версии · {data.mine.length}</strong>
          <span>Начали скачивание {data.mine.reduce((n,r)=>n+(r.starts??0),0)} · Установок {data.mine.reduce((n,r)=>n+(r.downloads??0),0)}</span>
@@ -408,7 +434,7 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
        <details><summary>Опубликованные и заблокированные</summary>
        {data.review.filter(r=>r.state!=='review').map(r=><Review key={r.id} release={r} profile={data.profiles[r.owner]} send={send}/>)}</details>
      </>}
-   </fieldset>}
+   </fieldset>}</>}
  </section>
 }
 
