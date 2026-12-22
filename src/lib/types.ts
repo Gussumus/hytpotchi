@@ -264,6 +264,27 @@ export interface JavaList {
   system: JavaRuntime[]
 }
 
+export interface DiskUsage {
+  free: number | null
+  instances: { id: string; name: string; total: number; mods: number; worlds: number; copies: number }[]
+  shared: number
+  cache: number
+}
+
+export interface PcReport {
+  os: string | null
+  cpu: string | null
+  cores: number
+  memoryMb: number
+  recommendedMemoryMb: number
+  gpus: { name: string; driver: string | null; driverDate: string | null }[]
+  java: number[]
+  free: number | null
+  level: 'weak' | 'medium' | 'strong'
+  summary: string
+  advice: string[]
+}
+
 export interface SystemInfo {
   totalMemoryMb: number
   recommendedMemoryMb: number

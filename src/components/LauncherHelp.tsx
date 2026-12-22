@@ -1,15 +1,16 @@
 import {useEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {api,isTauri} from '../lib/ipc'
-import {helpFor,helpIndex,personalData,sections,type Section} from '../lib/launcherHelp'
+import {helpFor,helpIndex,pcQuestion,personalData,sections,type Section} from '../lib/launcherHelp'
 import {useStore} from '../store'
 import {useWizard} from '../lib/studioWizard'
 import {IconMessage} from './Icons'
 import {Modal} from './Modal'
 import {HelperMascot} from './HelperMascot'
+import {PcCheck} from './PcCheck'
 import './LauncherHelp.css'
 
-type Turn={prompt:string;answer:string;target?:Section;source:string;transfer?:boolean}
+type Turn={prompt:string;answer:string;target?:Section;source:string;transfer?:boolean;pc?:boolean}
 export function LauncherHelp(){
  const wizardOpen=useWizard(s=>s.open)
  const screen=useStore(s=>s.screen)
@@ -44,6 +45,11 @@ export function LauncherHelp(){
  async function ask(raw:string,external=false){
    const prompt=raw.trim()
    if(!prompt||pending)return
+   if(pcQuestion.test(prompt)){
+     agree(false);write('');setBrowse(false)
+     setTurns(prev=>[...prev,{prompt,answer:'',source:'Проверка на этом компьютере',pc:true}].slice(-12))
+     return
+   }
    const local=helpFor(prompt,screen)
    let answer=local.answer,source='Справка'
    agree(false);write('');setBrowse(false)
@@ -75,9 +81,9 @@ export function LauncherHelp(){
      <div className="launcher-help">
        <div className="lh-log" role="log" aria-live="polite">
          {!turns.length&&!pending&&<div><strong>Что хотите сделать?</strong><p>Помогу найти нужную кнопку, установить мод или разобраться с запуском игры.</p></div>}
-         {turns.map(({prompt,answer,source,target,transfer},i)=><div key={i}>
+         {turns.map(({prompt,answer,source,target,transfer,pc},i)=><div key={i}>
            <p className="lh-mine">{prompt}</p>
-           <small>{source}</small><p>{answer}</p>
+           <small>{source}</small>{pc?<PcCheck/>:<p>{answer}</p>}
            {transfer&&!wizardOpen?<button className="btn primary sm" onClick={()=>{
              if(useWizard.getState().open)return
              useWizard.getState().start()
@@ -94,6 +100,7 @@ export function LauncherHelp(){
        </div>
        <div className="lh-topics">
          <button className="btn ghost sm" aria-expanded={browse} onClick={()=>setBrowse(!browse)}>{browse?'Скрыть темы':'Все темы · '+helpIndex.length}</button>
+         {!browse&&<button className="btn ghost sm" disabled={!!pending} onClick={()=>void ask('Проверить мой компьютер')}>Проверить мой компьютер</button>}
          {!browse&&prompts.map(q=><button key={q} className="btn ghost sm" disabled={!!pending} onClick={()=>void ask(q)}>{q}</button>)}
        </div>
        {browse&&<div className="lh-index">

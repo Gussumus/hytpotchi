@@ -163,6 +163,8 @@ const topics:Topic[]=[
  ...specific,
 ]
 const packRequest=/(?:^| )(?:создай|сделай|собери|подбери|сгенерируй|хочу (?:создать|собрать|сделать)|нужна|нужен) (?:[^ ]+ ){0,7}(?:сборку|сборка|модпак|моды для сборки)(?: |$)/u
+/** Вопросы, на которые отвечает локальная проверка компьютера (ROADMAP 46) */
+export const pcQuestion=/провер\S* (?:мой |мою |мне )?(?:комп|пк(?![а-яё])|желез|ноут|систем)|(?:потянет|вытянет|пойдет|пойдёт) ли (?:у меня|мой)|(?:мой|мое|моё) (?:комп\S*|пк|ноут\S*|железо) (?:потянет|вытянет|слаб)/i
 export const helpIndex=topics.map(([section,question])=>({section,question}))
 const byQuestion=new Map(topics.map(topic=>[normalize(topic[1]),topic]))
 export function helpFor(prompt:string,screen:Section){

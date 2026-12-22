@@ -30,7 +30,7 @@ fn gb(bytes: u64) -> String {
     format!("{:.1} ГБ", bytes as f64 / (1024.0 * 1024.0 * 1024.0)).replace('.', ",")
 }
 
-fn free_space(path: &Path) -> Option<u64> {
+pub fn free_space(path: &Path) -> Option<u64> {
     // Папки может ещё не быть: берём ближайшую существующую (и заодно проходим через ярлыки-junction)
     let real = path.ancestors().find_map(|p| std::fs::canonicalize(p).ok())?;
     let disks = sysinfo::Disks::new_with_refreshed_list();

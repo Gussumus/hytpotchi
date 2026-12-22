@@ -45,3 +45,13 @@ test('new help topics lead to their actual tools',()=>{
 test('single release from 3.0.3 to 3.1.0',()=>{
   assert.deepEqual(notesBetween('3.0.3','3.1.0').map(n=>n.version),['3.1.0'])
 })
+
+test('подписи копий миров и вопросы о компьютере', async () => {
+  const { archiveTitle } = await import('../src/lib/worlds.ts')
+  const { pcQuestion } = await import('../src/lib/launcherHelp.ts')
+  assert.equal(archiveTitle('auto_0123456789_abcdef0123_Новый_мир_2026-12-22_18-30-00.zip'), 'Новый мир, автокопия от 22.12.2026 18:30')
+  assert.equal(archiveTitle('Дом_2026-12-20_12-00-00_1a2b3c4d.zip'), 'Дом, копия от 20.12.2026 12:00')
+  assert.equal(archiveTitle('чужой.zip'), 'чужой.zip')
+  for (const q of ['Проверить мой компьютер', 'проверь пк', 'потянет ли у меня эта сборка']) assert.ok(pcQuestion.test(q), q)
+  for (const q of ['как проверить обновления модов', 'проверь сборку']) assert.ok(!pcQuestion.test(q), q)
+})

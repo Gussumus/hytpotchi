@@ -134,7 +134,7 @@ function ModsTab({ inst }: { inst: InstanceT }) {
   )
 }
 
-import { supportsWorldLaunch } from '../lib/worlds'
+import { archiveTitle, supportsWorldLaunch } from '../lib/worlds'
 
 function WorldsTab({ inst }: { inst: InstanceT }) {
   const toast = useStore((s) => s.toast)
@@ -194,9 +194,9 @@ function WorldsTab({ inst }: { inst: InstanceT }) {
         <summary>Восстановить мир из копии · {archives.length}</summary>
         <p>Появится отдельный мир в папке Recovered. Оригинал сохранится. Название в игре может совпадать.</p>
         {archives.map(file => <div key={file} className="world">
-          <span style={{flex:1,overflowWrap:'anywhere'}}>{file}</span>
+          <span style={{flex:1,overflowWrap:'anywhere'}} title={file}>{archiveTitle(file)}</span>
           <button className="btn ghost sm" disabled={locked} onClick={async () => {
-            if (!window.confirm('Восстановить ' + file + ' в отдельную папку?')) return
+            if (!window.confirm('Восстановить ' + archiveTitle(file) + ' в отдельную папку?')) return
             setBusy('restore:' + file)
             try {
               const name = await api.worldRestore(inst.id, file)

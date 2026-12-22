@@ -82,6 +82,12 @@ impl GameWatcher {
         s.running.contains_key(instance_id) || s.preparing.contains(instance_id)
     }
 
+    /// Хоть одна сборка запущена или готовится
+    pub fn any_busy(&self) -> bool {
+        let s = self.state.lock();
+        !s.running.is_empty() || !s.preparing.is_empty()
+    }
+
     pub fn is_running(&self, instance_id: &str) -> bool {
         self.state.lock().running.contains_key(instance_id)
     }

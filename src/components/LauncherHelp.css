@@ -24,3 +24,8 @@
 .launcher-help .lh-index {max-height:28vh;overflow:auto;border-block:1px solid var(--glass-edge)}
 .launcher-help .lh-index summary {padding:8px;cursor:pointer;font-weight:600}
 .launcher-help .lh-index button {display:block;text-align:left;white-space:normal;margin-bottom:4px}
+.pc-check dl {display:grid;gap:6px;margin:0 0 12px}
+.pc-check dl > div {display:grid;grid-template-columns:96px 1fr;gap:12px}
+.pc-check dt {color:var(--muted)}
+.pc-check dd {margin:0}
+.pc-check ul {margin:0 0 12px;padding-left:18px;display:grid;gap:6px}

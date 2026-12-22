@@ -26,6 +26,13 @@ pub struct LauncherSettings {
     /// Одни настройки игры во всех сборках (options.txt переносится перед запуском, ROADMAP 33)
     #[serde(default)]
     pub shared_options: bool,
+    /// Сколько автокопий каждого мира хранить (ROADMAP 15); 0 — не делать
+    #[serde(default = "five")]
+    pub world_copies: u8,
+}
+
+fn five() -> u8 {
+    5
 }
 
 fn online() -> String {
@@ -45,6 +52,7 @@ impl Default for LauncherSettings {
             friends_status: online(),
             friends_hosting: false,
             shared_options: false,
+            world_copies: five(),
         }
     }
 }

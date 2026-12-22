@@ -7,3 +7,4 @@ pub mod studio;
 pub mod studio_history;
 
 pub use store::{Instance, InstancePatch};
+pub mod world_copy;

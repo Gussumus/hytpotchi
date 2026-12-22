@@ -131,6 +131,8 @@ function demoSpeedupSettings(applied: boolean) {
 }
 /** Демо: «Общие настройки игры» */
 let demoSharedOptions = false
+let demoWorldCopies = 5
+let demoCache = 140_000_000
 let sharedServer: string | null = null
 let sharedEnabled = true
 
@@ -787,7 +789,36 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'recent_world':
       return r('Новый мир')
     case 'world_archives':
-      return r([])
+      return r(['auto_0123456789_abcdef0123_Новый_мир_2026-12-22_18-30-00.zip', 'Новый_мир_2026-12-20_12-00-00_1a2b3c4d.zip'])
+    case 'world_copies_get':
+      return r(demoWorldCopies)
+    case 'world_copies_set':
+      return r((demoWorldCopies = Number(args.count)))
+    case 'world_copies_clear':
+      return r(180_000_000)
+    case 'disk_usage':
+      await sleep(500)
+      return r({
+        free: 41_000_000_000, shared: 2_900_000_000, cache: demoCache,
+        instances: [
+          { id: 'demo', name: 'Выживание с друзьями', total: 1_840_000_000, mods: 620_000_000, worlds: 840_000_000, copies: 310_000_000 },
+          { id: 'demo2', name: 'Техника', total: 960_000_000, mods: 740_000_000, worlds: 60_000_000, copies: 0 },
+        ],
+      })
+    case 'cache_clear': {
+      const freed = demoCache
+      demoCache = 0
+      return r(freed)
+    }
+    case 'pc_check':
+      await sleep(400)
+      return r({
+        os: 'Windows 11 Home', cpu: 'AMD Ryzen 5 5600', cores: 12, memoryMb: 16_300, recommendedMemoryMb: 8192,
+        gpus: [{ name: 'NVIDIA GeForce GTX 1660', driver: '31.0.15.1234', driverDate: '2023-02-01' }],
+        java: [17, 21], free: 41_000_000_000, level: 'strong',
+        summary: 'Подойдут большие сборки на 200 и больше модов, можно пробовать шейдеры.',
+        advice: ['Драйвер «NVIDIA GeForce GTX 1660» выпущен 01.02.2023. Обновите его: старый драйвер — частая причина вылетов.'],
+      })
     case 'world_list':
       return r([
         { folder: 'Новый мир', size: 48_000_000, lastPlayed: new Date(now - 36e5 * 3).toISOString(), icon: null },

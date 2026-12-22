@@ -19,6 +19,7 @@ pub mod appearance;
 pub mod drop;
 pub mod shots;
 pub mod gallery;
+pub mod system;
 pub mod studio;
 pub mod studio_advanced;
 pub mod studio_tools;

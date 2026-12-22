@@ -7,6 +7,7 @@ import { IconBell, IconCoffee, IconDownload, IconFolder, IconGlobe, IconPlay, Ic
 import { PageHead } from '../components/PageHead'
 import { SharedSkinsSettings } from '../components/SharedSkinsSettings'
 import { AppearanceSettings } from '../components/AppearanceSettings'
+import { DiskUsage } from '../components/DiskUsage'
 import { NOTICE_META, NOTICE_SETTINGS } from '../lib/notices'
 
 const JAVA_FOR: Record<number, string> = {
@@ -97,11 +98,13 @@ export function Settings() {
   const [checking, setChecking] = useState(false)
   const [shared, setShared] = useState<SharedOptionsView | null>(null)
   const [sharedBusy, setSharedBusy] = useState(false)
+  const [copies, setCopies] = useState<number | null>(null)
   const [active, setActive] = useState<SectionId>('game')
   const screen = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     api.sharedOptionsGet().then(setShared).catch(() => {})
+    api.worldCopiesGet().then(setCopies).catch(() => {})
     api.discordStatus().then((s) => setDiscordReady(s.available)).catch(() => {})
   }, [])
 
@@ -221,6 +224,33 @@ export function Settings() {
           disabled={!shared || sharedBusy}
           onChange={(on) => void toggleShared(on)}
         />
+        <div className="setting-row" style={{ flexWrap: 'wrap' }}>
+          <div>
+            <h3>Автокопии миров</h3>
+            <p className="muted small">
+              Перед запуском лаунчер сохраняет миры, которые изменились. Восстановить копию можно на вкладке «Миры» в сборке. Миры
+              больше 4 ГБ копируйте вручную.
+            </p>
+          </div>
+          <div className="segmented" role="group" aria-label="Сколько копий каждого мира хранить">
+            {[0, 3, 5, 10].map((n) => (
+              <button
+                key={n}
+                className={copies === n ? 'on' : ''}
+                aria-pressed={copies === n}
+                disabled={copies === null}
+                onClick={() =>
+                  void api
+                    .worldCopiesSet(n)
+                    .then(setCopies)
+                    .catch((e) => toast('error', (e as Error).message))
+                }
+              >
+                {n === 0 ? 'Выключить' : n}
+              </button>
+            ))}
+          </div>
+        </div>
         <Toggle
           title="Тихий режим во время игры"
           hint="Приостанавливает видео и анимации фона. Обновления лаунчера, объявления и праздники проверим после выхода из игры."
@@ -351,6 +381,7 @@ export function Settings() {
             <span className="service">Рекомендуем сборкам: {formatMemory(system.recommendedMemoryMb)}</span>
           </div>
         )}
+        <DiskUsage />
         <div className="settings-sub">
           <IconGlobe size={15} />
           <div>

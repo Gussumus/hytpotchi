@@ -13,6 +13,7 @@ use crate::engine::core::http::HttpClient;
 use crate::engine::core::paths::{instance_game_dir, instance_path, validate_segment};
 use crate::engine::profiles::store::Instance;
 use crate::engine::profiles::studio_history::reject_link;
+use crate::engine::profiles::world_copy;
 use crate::engine::game::GameWatcher;
 
 type CmdResult<T> = Result<T, String>;
@@ -200,45 +201,31 @@ async fn backup_world(id: String, folder: String, watcher: &GameWatcher) -> CmdR
     let backups = instance_path(&id).map_err(err)?.join("backups");
     reject_link(&backups).map_err(err)?;
     let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
-    let safe: String = folder.chars().take(80).map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+    let safe = world_copy::safe_name(&folder);
     let dest = backups.join(format!("{safe}_{stamp}_{}.zip",&uuid::Uuid::new_v4().simple().to_string()[..8]));
     let out = dest.clone();
-    tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+    tokio::task::spawn_blocking(move || {
         let _guard = guard;
-        use chrono::{Datelike,Timelike};
-        std::fs::create_dir_all(&backups)?;
-        anyhow::ensure!(src.join("level.dat").metadata()?.len()>0, "Пустой level.dat. Сохраните копию папки мира вручную.");
-        let temp = tempfile::NamedTempFile::new_in(&backups)?;
-        let mut zip = zip::ZipWriter::new(temp);
-        let opts = zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        for entry in walkdir::WalkDir::new(&src).follow_root_links(false) {
-            let entry = entry?;
-            reject_link(entry.path())?;
-            let rel = entry.path().strip_prefix(&src)?.to_string_lossy().replace('\\', "/");
-            if rel.is_empty() || rel == "session.lock" {
-                continue;
-            }
-            if entry.file_type().is_dir() {
-                zip.add_directory(rel, opts)?;
-            } else {
-                let mut options = opts;
-                if rel == "level.dat" {
-                    let t: chrono::DateTime<chrono::Utc> = entry.metadata()?.modified()?.into();
-                    if let Ok(date) = zip::DateTime::from_date_and_time(
-                        t.year() as u16,t.month() as u8,t.day() as u8,t.hour() as u8,t.minute() as u8,t.second() as u8
-                    ) { options = options.last_modified_time(date); }
-                }
-                zip.start_file(rel, options)?;
-                std::io::copy(&mut std::fs::File::open(entry.path())?, &mut zip)?;
-            }
-        }
-        zip.finish()?.persist_noclobber(&out)?;
-        Ok(())
+        world_copy::zip_world(&src, &backups, &out)
     })
     .await
     .map_err(|e| e.to_string())?
     .map_err(err)?;
     Ok(dest.to_string_lossy().into_owned())
+}
+
+/// Сколько автокопий каждого мира хранить (0 — не делать)
+#[command]
+pub fn world_copies_get() -> u8 {
+    crate::engine::core::settings::load().world_copies
+}
+
+#[command]
+pub fn world_copies_set(count: u8) -> CmdResult<u8> {
+    let mut cfg = crate::engine::core::settings::load();
+    cfg.world_copies = count.min(20);
+    crate::engine::core::settings::save(&cfg).map_err(err)?;
+    Ok(cfg.world_copies)
 }
 
 #[command]

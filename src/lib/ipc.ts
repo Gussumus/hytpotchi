@@ -2,6 +2,8 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import type { HolidayInfo } from './holiday'
 import { listen } from '@tauri-apps/api/event'
 import type {
+  DiskUsage,
+  PcReport,
   ActiveSale,
   FriendProfile,
   Account,
@@ -254,6 +256,12 @@ export const api = {
   recentWorld: (id: string) => call<string | null>('recent_world', { id }),
   worldArchives: (id: string) => call<string[]>('world_archives', { id }),
   worldRestore: (id: string, archive: string) => call<string>('world_restore', { id, archive }),
+  worldCopiesGet: () => call<number>('world_copies_get'),
+  worldCopiesSet: (count: number) => call<number>('world_copies_set', { count }),
+  worldCopiesClear: (id: string) => call<number>('world_copies_clear', { id }),
+  diskUsage: () => call<DiskUsage>('disk_usage'),
+  cacheClear: () => call<number>('cache_clear'),
+  pcCheck: () => call<PcReport>('pc_check'),
   worldBackup: (id: string, folder: string) => call<string>('world_backup', { id, folder }),
   worldDelete: (id: string, folder: string) => call<void>('world_delete', { id, folder }),
   openSubfolder: (id: string, sub: string) => call<void>('instance_open_subfolder', { id, sub }),

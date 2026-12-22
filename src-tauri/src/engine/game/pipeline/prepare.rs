@@ -45,6 +45,7 @@ fn stage_label(stage: &str) -> &'static str {
         "assets" => "Загрузка ресурсов",
         "natives" => "Распаковка нативов",
         "account" => "Проверка аккаунта",
+        "worlds" => "Копия миров",
         "starting" => "Запуск игры",
         "running" => "Игра запущена",
         _ => "Подготовка",
@@ -334,6 +335,18 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
 
     // Миры друзей — сразу в списке серверов игры
     crate::engine::friends::before_launch(&app, &instance).await;
+
+    // Автокопии миров: после всех загрузок, чтобы неудачная подготовка не копила копии
+    let keep = crate::engine::core::settings::load().world_copies;
+    if keep > 0 {
+        emit("worlds", 0, 1);
+        let id = instance_id.to_string();
+        match tokio::task::spawn_blocking(move || crate::engine::profiles::world_copy::before_launch(&id, keep.into())).await {
+            Ok(Ok(lines)) => lines.into_iter().for_each(&console),
+            Ok(Err(e)) => console(format!("Автокопии миров не сделаны: {e:#}")),
+            Err(e) => console(format!("Автокопии миров не сделаны: {e}")),
+        }
+    }
 
     // 7. План и запуск
     emit("starting", 0, 1);

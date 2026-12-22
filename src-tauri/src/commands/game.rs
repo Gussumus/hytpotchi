@@ -86,8 +86,7 @@ pub async fn system_info() -> CmdResult<SystemInfo> {
     let mut sys = sysinfo::System::new();
     sys.refresh_memory();
     let total = sys.total_memory() / 1024 / 1024;
-    // Половина ОЗУ, но в разумных рамках 2–8 ГБ
-    let recommended = (total / 2).clamp(2048, 8192) / 512 * 512;
+    let recommended = super::system::recommended_memory(total);
     Ok(SystemInfo {
         total_memory_mb: total,
         recommended_memory_mb: recommended,
