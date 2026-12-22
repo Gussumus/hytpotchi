@@ -206,10 +206,6 @@ pub fn run() {
             commands::appearance::background_add,
             commands::appearance::background_rename,
             commands::appearance::background_remove,
-            // Профили
-            commands::profiles::group_create,
-            commands::profiles::group_update,
-            commands::profiles::group_remove,
             // Скины
             commands::skins::skin_profile,
             commands::skins::skin_library,
@@ -265,10 +261,6 @@ pub fn run() {
             commands::update::update_check,
             commands::update::update_install,
             commands::update::features_status,
-            // Облако
-            commands::cloud::sync_push,
-            commands::cloud::sync_pull,
-            commands::cloud::sync_status,
             // Друзья
             commands::friends::friends_state,
             commands::friends::friends_refresh,
@@ -281,24 +273,6 @@ pub fn run() {
             commands::friends::friends_chat,
             commands::friends::friends_join,
             commands::friends::friends_sync_pack,
-            // Голос
-            commands::voice::call_start,
-            commands::voice::call_join,
-            commands::voice::call_leave,
-            commands::voice::call_invite,
-            // Сервер
-            commands::server::server_list,
-            commands::server::server_create,
-            commands::server::server_update,
-            commands::server::server_remove,
-            commands::server::server_start,
-            commands::server::server_stop,
-            commands::server::server_logs,
-            commands::server::server_console,
-            commands::server::server_backup,
-            commands::server::server_restore,
-            commands::server::server_properties_get,
-            commands::server::server_properties_set,
             // Modpack Studio
             commands::studio_advanced::studio_files,
             commands::studio_tools::studio_trial,
@@ -320,11 +294,6 @@ pub fn run() {
             commands::studio_mods::studio_plan,
             commands::studio_mods::studio_install,
             commands::studio_mods::studio_add_preset,
-            // Телеметрия
-            commands::telemetry::telemetry_config,
-            commands::telemetry::telemetry_set_enabled,
-            commands::telemetry::telemetry_track,
-            commands::telemetry::telemetry_flush,
         ])
         .setup(|app| {
             let root = engine::core::paths::app_dir()?;

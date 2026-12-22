@@ -92,7 +92,6 @@ sysinfo = "0.33"
 
 # Logging / errors
 log = "0.4"
-tracing = "0.1"
 anyhow = "1"
 thiserror = "2"
 
