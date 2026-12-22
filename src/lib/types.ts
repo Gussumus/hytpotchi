@@ -36,8 +36,39 @@ export interface SharedPack {
   /** Файлы, которых нет ни на Modrinth, ни на CurseForge */
   missing: string[]
 }
+/** Что изменится при обновлении сборки, поставленной по коду */
+export interface ShareUpdatePlan {
+  code: string
+  rev: number
+  from: string
+  pack: SharedPack
+  added: string[]
+  updated: [string, string][]
+  removed: string[]
+  /** Другая версия игры или загрузчик: ставим рядом */
+  separate: boolean
+}
+export interface ShaderPlan {
+  /** Почему нельзя */
+  unsupported: string | null
+  options: { slug: string; title: string; level: string; about: string; available: boolean }[]
+  active: string | null
+  /** Мод, который включает шейдеры: Iris или Oculus */
+  core: string
+}
+export interface TrashedInstance {
+  key: string
+  name: string
+  gameVersion: string
+  loader: Loader | null
+  at: number
+  expires: number
+  size: number
+}
 export interface ShareCode {
   code: string
+  /** Id сборки автора, из которой создан код */
+  source?: string | null
   name: string
   mc: string
   loader: Loader | null

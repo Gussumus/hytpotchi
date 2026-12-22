@@ -174,15 +174,24 @@ pub async fn mod_updates(
     http: State<'_, HttpClient>,
     instance_id: String,
 ) -> Result<Report, String> {
-    let inst = store::get(&instance_id).map_err(err)?;
-    let dir = instance_path(&instance_id).map_err(err)?;
-    let index = content::load_index(&instance_id);
+    find(&http, &instance_id).await.map_err(err)
+}
+
+async fn find(http: &HttpClient, instance_id: &str) -> Result<Report> {
+    let inst = store::get(instance_id)?;
+    let dir = instance_path(instance_id)?;
+    let mut index = content::load_index(instance_id);
+    // Моды, которые положили руками или принесли с импортом, лаунчер ещё не знает
+    match content::identify_unknown(http, instance_id, &mut index).await {
+        Ok(()) => content::save_index(instance_id, &index)?,
+        Err(e) => log::warn!("Не удалось опознать моды: {e:#}"),
+    }
     let active = active_mods(&index, &dir.join("minecraft/mods"));
     let mut report = Report::default();
     let mut tasks = Vec::new();
     for id in active.keys() {
         let entry = &index.entries[id];
-        let request = candidate(&http, &inst, entry, &active);
+        let request = candidate(http, &inst, entry, &active);
         tasks.push(async move { (&entry.title, request.await) });
     }
     let results = stream::iter(tasks).buffered(4).collect::<Vec<_>>().await;
@@ -199,7 +208,8 @@ pub async fn mod_updates(
     Ok(report)
 }
 
-async fn apply(http: &HttpClient, id: &str, selected: BTreeMap<String, String>) -> Result<()> {
+/// Обновить выбранное. Что не подходит остальным модам, остаётся прежним; возвращает такие моды с причиной
+async fn apply(http: &HttpClient, id: &str, selected: BTreeMap<String, String>) -> Result<Vec<String>> {
     ensure!(!selected.is_empty(), "Выберите моды");
     let inst = store::get(id)?;
     let dir = instance_path(id)?;
@@ -230,6 +240,7 @@ async fn apply(http: &HttpClient, id: &str, selected: BTreeMap<String, String>) 
     let downloads = stage.path().join("downloads");
     fs::create_dir_all(&downloads)?;
     let mut changes = Vec::new();
+    let mut held = Vec::new();
     for (key, version) in selected {
         let entry = &index.entries[&key];
         let (update, source) = candidate(http, &inst, entry, &active)
@@ -250,10 +261,10 @@ async fn apply(http: &HttpClient, id: &str, selected: BTreeMap<String, String>) 
             "Имя файла уже занято или неверное: {name}"
         );
         let jar = repair::inspect_jar(&downloads.join(&name))?;
-        ensure!(
-            repair::fits_loader(&jar, inst.loader.as_deref().unwrap_or_default()) != Some(false),
-            "Другой загрузчик: {name}"
-        );
+        if repair::fits_loader(&jar, inst.loader.as_deref().unwrap_or_default()) == Some(false) {
+            held.push(format!("{} · новая версия для другого загрузчика", update.title));
+            continue;
+        }
         changes.push((update, name));
     }
     ensure!(
@@ -261,10 +272,31 @@ async fn apply(http: &HttpClient, id: &str, selected: BTreeMap<String, String>) 
         "Состав сборки изменился"
     );
     studio_history::copy_tree(&mods, &target)?;
+    for (update, name) in &changes {
+        fs::remove_file(target.join(&index.entries[&update.project].filename))?;
+        fs::rename(downloads.join(name), target.join(name))?;
+    }
+    // Каталог не знает, подойдёт ли новая версия другим модам: например, старому Iris — новый Sodium.
+    // Моды, из-за которых появились проблемы, возвращаем к прежней версии и проверяем снова
+    loop {
+        let broken = super::studio_tools::new_problems(&inst, &mods, &target)?;
+        if broken.is_empty() {
+            break;
+        }
+        let (back, keep): (Vec<_>, Vec<_>) = changes.into_iter().partition(|(_, name)| broken.iter().any(|b| b.contains(name.as_str())));
+        ensure!(!back.is_empty(), "Моды не обновлены: появятся проблемы. {}", broken.join("; "));
+        for (update, name) in back {
+            let old = &index.entries[&update.project].filename;
+            fs::remove_file(target.join(&name))?;
+            fs::copy(mods.join(old), target.join(old))?;
+            let why = broken.iter().find(|b| b.contains(name.as_str())).unwrap();
+            held.push(format!("{} · {why}", update.title));
+        }
+        changes = keep;
+    }
+    ensure!(!changes.is_empty(), "Моды не обновлены: новые версии не подойдут этой сборке. {}", held.join("; "));
     for (update, name) in changes {
         let entry = index.entries.get_mut(&update.project).unwrap();
-        fs::remove_file(target.join(&entry.filename))?;
-        fs::rename(downloads.join(&name), target.join(&name))?;
         entry.filename = name;
         entry.version_id = Some(update.version);
         entry.version_number = Some(update.next);
@@ -279,7 +311,8 @@ async fn apply(http: &HttpClient, id: &str, selected: BTreeMap<String, String>) 
         &dir,
         stage,
         &["minecraft/mods".into(), "content.json".into()],
-    )
+    )?;
+    Ok(held)
 }
 
 #[command]
@@ -288,7 +321,7 @@ pub async fn mod_updates_apply(
     watcher: State<'_, GameWatcher>,
     instance_id: String,
     selected: BTreeMap<String, String>,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let _guard = watcher
         .begin_prepare(&instance_id)
         .ok_or("Сначала закройте игру")?;
@@ -375,6 +408,66 @@ mod tests {
                 .await?
                 .is_none()
         );
+        Ok(())
+    }
+
+    /// Обновить все моды в копии настоящей сборки и откатить (ROADMAP 43). Оригинал только читаем.
+    /// HYT_COPY_OF=<папка сборки> cargo test --lib update_real_copy -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore = "Нужна папка настоящей сборки в HYT_COPY_OF"]
+    async fn update_real_copy() -> Result<()> {
+        let from = std::path::PathBuf::from(std::env::var("HYT_COPY_OF")?);
+        let home = tempfile::tempdir()?;
+        // SAFETY: тест запускается один
+        unsafe { std::env::set_var("HYTPOTCHI_HOME", home.path()) };
+        let id = from.file_name().unwrap().to_string_lossy().into_owned();
+        let dir = instance_path(&id)?;
+        let mods = dir.join("minecraft/mods");
+        fs::create_dir_all(&mods)?;
+        for f in ["instance.json", "content.json"].iter().filter(|f| from.join(f).exists()) {
+            fs::copy(from.join(f), dir.join(f))?;
+        }
+        studio_history::copy_tree(&from.join("minecraft/mods"), &mods)?;
+        let state = || -> Result<BTreeMap<String, (u64, String)>> {
+            fs::read_dir(&mods)?
+                .flatten()
+                .filter(|e| e.path().is_file())
+                .map(|e| Ok((e.file_name().to_string_lossy().into_owned(), (e.metadata()?.len(), crate::engine::friends::files::hashes(&e.path())?.0))))
+                .collect()
+        };
+        let before = state()?;
+        let http = HttpClient::new()?;
+        let report = find(&http, &id).await?;
+        println!("{id}: файлов {}, проверено {}, обновлений {}, пропущено {}", before.len(), report.checked, report.updates.len(), report.skipped.len());
+        for s in report.skipped.iter().take(4) {
+            println!("  пропущено: {s}");
+        }
+        if report.updates.is_empty() {
+            return Ok(());
+        }
+        let chosen: BTreeMap<_, _> = report.updates.iter().map(|u| (u.project.clone(), u.version.clone())).collect();
+        let held = match apply(&http, &id, chosen).await {
+            Ok(held) => held,
+            Err(e) => {
+                println!("  отказ: {e:#}");
+                assert_eq!(state()?, before, "после отказа файлы должны остаться прежними");
+                return Ok(());
+            }
+        };
+        for h in &held {
+            println!("  оставлен прежним: {h}");
+        }
+        let inst = store::get(&id)?;
+        assert!(super::super::studio_tools::new_problems(&inst, &from.join("minecraft/mods"), &mods)?.is_empty());
+        let after = state()?;
+        assert_eq!(after.len(), before.len(), "число модов не меняется");
+        let index = content::load_index(&id);
+        for u in &report.updates {
+            assert!(after.contains_key(&index.entries[&u.project].filename), "нет файла {}", u.title);
+        }
+        repair::checkpoint(&dir, true, false, true)?;
+        assert_eq!(state()?, before, "откат возвращает те же файлы");
+        println!("  обновлено и откачено без потерь: {}", report.updates.len() - held.len());
         Ok(())
     }
 

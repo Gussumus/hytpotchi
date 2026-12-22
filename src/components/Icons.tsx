@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import {
   Pin,
+  Sun,
   Share2,
   Archive,
   ArrowRight,
@@ -124,6 +125,7 @@ export const IconStar = icon(Star)
 export const IconWallet = icon(Wallet)
 export const IconServer = icon(Server)
 export const IconRefresh = icon(RefreshCw)
+export const IconSun = icon(Sun)
 export const IconUsers = icon(Users)
 export const IconUserPlus = icon(UserPlus)
 export const IconSend = icon(Send)

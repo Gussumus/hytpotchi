@@ -53,7 +53,7 @@ fn candidates(loader: &str) -> Vec<Candidate> {
 }
 
 /// Файлы, при которых свой движок отрисовки ставить нельзя (или он уже есть)
-const RENDERER_MARKERS: &[&str] = &["optifine", "optifabric", "sodium", "embeddium", "rubidium", "magnesium"];
+pub(super) const RENDERER_MARKERS: &[&str] = &["optifine", "optifabric", "sodium", "embeddium", "rubidium", "magnesium"];
 
 /// Режим ускорения
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -594,6 +594,9 @@ pub async fn speedup_undo(watcher: State<'_, GameWatcher>, instance_id: String) 
     let Some(backup) = read_backup(&instance_id) else {
         return Err("Ускорение в этой сборке не включали — возвращать нечего".into());
     };
+    if !backup.added_files.is_empty() && super::shaders::active(&instance_path(&instance_id).map_err(err)?) {
+        return Err("Сначала уберите шейдеры: они работают на модах, которые поставило ускорение".into());
+    }
     let dir = instance_mods_dir(&instance_id).map_err(err)?;
     let mut removed = 0;
     for f in &backup.added_files {

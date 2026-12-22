@@ -72,32 +72,32 @@ struct Need {
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannedMod {
-    project_id: String,
-    version_id: String,
-    title: String,
-    icon_url: Option<String>,
-    version_number: String,
-    version_type: String,
-    size: u64,
+    pub(super) project_id: String,
+    pub(super) version_id: String,
+    pub(super) title: String,
+    pub(super) icon_url: Option<String>,
+    pub(super) version_number: String,
+    pub(super) version_type: String,
+    pub(super) size: u64,
     /// Игрок не выбирал — добавили сами
-    dependency: bool,
+    pub(super) dependency: bool,
     /// Каким модам из списка он нужен
-    required_by: Vec<String>,
+    pub(super) required_by: Vec<String>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct RejectedMod {
     /// То, что прислал мастер: id или короткое имя
-    key: String,
-    title: String,
-    reason: String,
+    pub(super) key: String,
+    pub(super) title: String,
+    pub(super) reason: String,
 }
 
 #[derive(Serialize, Debug, Default)]
 pub struct Plan {
-    mods: Vec<PlannedMod>,
-    rejected: Vec<RejectedMod>,
+    pub(super) mods: Vec<PlannedMod>,
+    pub(super) rejected: Vec<RejectedMod>,
 }
 
 enum Step {
@@ -338,7 +338,7 @@ async fn load(http: &HttpClient, cat: &mut Catalog, need: Need, game: &str, load
     Ok(())
 }
 
-async fn make_plan(http: &HttpClient, game: &str, loader: &str, selected: &[String]) -> Result<Plan> {
+pub(super) async fn make_plan(http: &HttpClient, game: &str, loader: &str, selected: &[String]) -> Result<Plan> {
     if selected.len() > MAX_SELECTED {
         bail!("За один раз можно выбрать не больше {MAX_SELECTED} модов");
     }

@@ -5,6 +5,8 @@ import { formatMemory, formatPlaytime, formatSize, guessJava, loaderName, timeAg
 import type { Instance as InstanceT, LocalContent, Screenshot, WorldInfo } from '../lib/types'
 import { InstanceArt } from '../components/InstanceArt'
 import { PlayButton } from '../components/PlayButton'
+import { ShadersModal } from '../components/Shaders'
+import { ShareUpdate } from '../components/ShareUpdate'
 import { CrashReport } from '../components/CrashReport'
 import { CrashExplain } from '../components/CrashExplain'
 import { RepairModal, SpeedupModal } from '../components/InstanceTools'
@@ -25,6 +27,7 @@ import {
   IconServer,
   IconShare,
   IconSliders,
+  IconSun,
   IconTerminal,
   IconToProfile,
   IconTrash,
@@ -44,7 +47,7 @@ function Hero({ inst }: { inst: InstanceT }) {
   } catch { /* первое открытие */ }
   const toast = useStore((s) => s.toast)
   const refresh = useStore((s) => s.refreshInstances)
-  const [tool, setTool] = useState<'speed' | 'repair' | null>(null)
+  const [tool, setTool] = useState<'speed' | 'repair' | 'shaders' | null>(null)
 
   return (
     <section className="hero" style={{ ['--accent' as string]: accent }}>
@@ -80,6 +83,7 @@ function Hero({ inst }: { inst: InstanceT }) {
           error && <div className="hero-error">{error}</div>
         )}
         <CrashReport instanceId={inst.id} />
+        <ShareUpdate inst={inst} />
         <div className="hero-actions">
           <PlayButton inst={inst} />
           <button className="glass-btn" onClick={() => setModal({ type: 'edit', id: inst.id })} title="Настройки сборки">
@@ -103,12 +107,16 @@ function Hero({ inst }: { inst: InstanceT }) {
           <button className="glass-btn wide" onClick={() => setTool('speed')} title="Поставить моды оптимизации и подобрать память">
             <IconZap size={17} /> Ускорить
           </button>
+          <button className="glass-btn wide" onClick={() => setTool('shaders')} title="Поставить и включить шейдеры одной кнопкой">
+            <IconSun size={17} /> Шейдеры
+          </button>
           <button className="glass-btn wide" onClick={() => setTool('repair')} title="Проверить файлы игры, Java, моды и настройки">
             <IconWrench size={17} /> Починить
           </button>
         </div>
       </div>
       {tool === 'speed' && <SpeedupModal inst={inst} onClose={() => setTool(null)} />}
+      {tool === 'shaders' && <ShadersModal inst={inst} onClose={() => setTool(null)} />}
       {tool === 'repair' && <RepairModal inst={inst} onClose={() => setTool(null)} />}
     </section>
   )

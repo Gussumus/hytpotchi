@@ -10,6 +10,7 @@ export function ModUpdates({inst,reload}:{inst:Instance; reload:()=>void}) {
   const [busy,work] = useState('')
   const [message,setMessage] = useState('')
   const [error,warn] = useState('')
+  const [held,setHeld] = useState<string[]>([])
   const locked = useDownloads(s=>s.running) || inst.running
   const preparing = useStore(s=>!!s.progress[inst.id])
   const disabled = !!busy || locked || preparing
@@ -17,6 +18,7 @@ export function ModUpdates({inst,reload}:{inst:Instance; reload:()=>void}) {
     work('Проверяем каталоги…')
     warn('')
     setMessage('')
+    setHeld([])
     show(undefined)
     try {
       const result = await api.modUpdates(inst.id)
@@ -30,10 +32,11 @@ export function ModUpdates({inst,reload}:{inst:Instance; reload:()=>void}) {
     work('Подготавливаем обновления…')
     warn('')
     try {
-      await api.modUpdatesApply(inst.id,Object.fromEntries(list.map(u=>[u.project,u.version])))
+      const left = await api.modUpdatesApply(inst.id,Object.fromEntries(list.map(u=>[u.project,u.version])))
       show(undefined)
+      setHeld(left)
       reload()
-      setMessage(isTauri ? 'Обновлено модов · '+list.length+'. Для отмены откройте «Починить» → «Откат ремонта».' : 'Демо · файлы остались без изменений')
+      setMessage(isTauri ? 'Обновлено модов · '+(list.length-left.length)+'. Для отмены откройте «Починить» → «Откат ремонта».' : 'Демо · файлы остались без изменений')
     } catch(e) { warn(String(e)) } finally { work('') }
   }
   return <section className="restore-list">
@@ -43,6 +46,7 @@ export function ModUpdates({inst,reload}:{inst:Instance; reload:()=>void}) {
     </div>
     {message && <p role="status">{message}</p>}
     {error && <p role="alert">{error}</p>}
+    {!!held.length && <details open><summary>Остались прежними, новые версии не подойдут этой сборке · {held.length}</summary>{held.map(s=><p key={s}>{s}</p>)}</details>}
     {report && <>
       <p role="status">Проверено · {report.checked}　Доступно обновлений · {report.updates.length}</p>
       {!!report.skipped.length && <details><summary>Пропущено · {report.skipped.length}</summary>{report.skipped.map((s,i)=><p key={i}>{s}</p>)}</details>}
@@ -52,7 +56,7 @@ export function ModUpdates({inst,reload}:{inst:Instance; reload:()=>void}) {
         <small>{u.project.startsWith('cf:')?'CurseForge':'Modrinth'}</small>
       </label>)}
       {!!report.updates.length && <>
-        <p>Перед заменой создадим точку отката. Проверка версий не исключает конфликты во время игры.</p>
+        <p>Перед заменой создадим точку отката. Моды, новые версии которых не подойдут остальным, останутся прежними.</p>
         <button className="btn primary sm" disabled={disabled||!chosen.length} onClick={apply}>Обновить выбранные · {chosen.length}</button>
       </>}
     </>}

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useStore } from '../store'
+import { confirmConflicts } from '../lib/conflicts'
 import { api } from '../lib/ipc'
 import { ACCENTS, guessJava, loaderName } from '../lib/format'
 import { Modal } from './Modal'
@@ -55,6 +56,7 @@ export function EditInstance({ id }: { id: string }) {
   }
   async function exportPack() {
     try {
+      if (!(await confirmConflicts(id, 'Всё равно сохранить файл?'))) return
       const path = await api.exportInstance(id)
       setPack(null)
       if (path) toast('success', `Модпак сохранён: ${path}`)
@@ -90,10 +92,14 @@ export function EditInstance({ id }: { id: string }) {
   async function remove() {
     setBusy(true)
     try {
-      await api.instanceRemove(id)
+      const name = inst?.name ?? ''
+      const key = await api.instanceRemove(id)
       await refresh()
       setModal(null)
-      toast('success', 'Сборка удалена')
+      toast('success', 'Сборка в корзине, она пролежит там неделю', {
+        label: 'Вернуть',
+        run: () => void api.trashRestore(key).then(refresh).then(() => toast('success', `Сборка «${name}» снова в списке`), (e) => toast('error', (e as Error).message)),
+      })
     } catch (e) {
       toast('error', (e as Error).message)
       setBusy(false)
@@ -109,9 +115,9 @@ export function EditInstance({ id }: { id: string }) {
         <>
           {confirmDelete ? (
             <div className="confirm-row">
-              <span>Удалить сборку вместе с мирами?</span>
+              <span>Убрать сборку с мирами в корзину на неделю?</span>
               <button className="btn danger" disabled={busy || inst.running} onClick={remove}>
-                Да, удалить
+                Убрать
               </button>
               <button className="btn ghost" onClick={() => setConfirmDelete(false)}>
                 Нет

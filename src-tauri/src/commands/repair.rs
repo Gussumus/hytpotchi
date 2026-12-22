@@ -252,6 +252,15 @@ pub fn inspect_jar(path: &Path) -> Result<JarInfo> {
         info.loaders.push("forge");
         info.mod_id = info.mod_id.or_else(|| json_field(&t, "modid"));
     }
+    // Универсальные моды описывают себя для Fabric, а в Forge и NeoForge входят как служба загрузчика
+    let services = |maker: &str| zip.file_names().any(|n| n.strip_prefix("META-INF/services/").is_some_and(|s| s.starts_with(maker)));
+    let (forge, neoforge) = (services("net.minecraftforge.") || services("cpw.mods.modlauncher."), services("net.neoforged."));
+    if forge && !info.loaders.contains(&"forge") {
+        info.loaders.push("forge");
+    }
+    if neoforge && !info.loaders.contains(&"neoforge") {
+        info.loaders.push("neoforge");
+    }
     Ok(info)
 }
 
@@ -628,7 +637,7 @@ const UNDO: &str = "repair-undo";
 
 fn checkpoint_paths(mods: bool, options: bool) -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    if mods { paths.extend(["minecraft/mods".into(), "content.json".into()]); }
+    if mods { paths.extend(["minecraft/mods".into(), "content.json".into(), "share-origin.json".into()]); }
     if options { paths.extend(["minecraft/options.txt".into(),"minecraft/config".into()]); }
     paths
 }

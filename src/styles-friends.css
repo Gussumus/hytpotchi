@@ -556,3 +556,5 @@
 .side-instance-name svg { margin-right: 5px; vertical-align: -1px; }
 .hero-actions { flex-wrap: wrap; }
 .hero-actions .glass-btn { flex: none; }
+
+.share-update { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; align-self: flex-start; padding: 8px 8px 8px 14px; border: 1px solid rgba(var(--mint-rgb), 0.35); border-radius: 12px; background: rgba(10, 16, 14, 0.6); }

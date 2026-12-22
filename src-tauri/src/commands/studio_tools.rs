@@ -912,14 +912,62 @@ fn matches_range(actual: &str, range: &str) -> Option<bool> {
     }
     let req =
         semver::VersionReq::parse(&r.split_whitespace().collect::<Vec<_>>().join(", ")).ok()?;
-    Some(req.matches(&a))
+    if req.matches(&a) {
+        return Some(true);
+    }
+    // semver пускает предварительные версии только в диапазоны с тем же номером, загрузчики — шире.
+    // Сомневаемся — не называем это ошибкой
+    if !a.pre.is_empty() && req.matches(&semver::Version { pre: semver::Prerelease::EMPTY, ..a }) {
+        return None;
+    }
+    Some(false)
+}
+
+/// Главные id модов в .jar (без вложенных библиотек); не прочитался — пусто
+pub(super) fn mod_ids(path: &Path, loader: &str) -> Vec<String> {
+    metadata(path, loader).unwrap_or_default().into_iter().filter(|m| !m.nested).map(|m| m.id).collect()
+}
+
+/// Итог проверки модов
+#[derive(Default)]
+pub(super) struct Audit {
+    /// Всё, что стоит посмотреть, включая права и непрочитанные файлы
+    pub issues: Vec<String>,
+    pub licenses: Vec<String>,
+    /// Только то, с чем игра скорее всего не запустится. Ключ — без имён файлов:
+    /// по нему видно, появилась ли проблема после замены файла
+    pub problems: BTreeMap<String, String>,
 }
 
 #[command]
 pub async fn studio_audit(instance_id: String) -> Result<Value, String> {
     let (inst, _) = project(&instance_id).map_err(err)?;
+    let a = audit(&inst, &instance_mods_dir(&instance_id).map_err(err)?).map_err(err)?;
+    Ok(json!({"issues":a.issues,"licenses":a.licenses}))
+}
+
+/// Конфликты модов любой сборки: перед экспортом и публикацией (ROADMAP 34)
+#[command]
+pub async fn mod_conflicts(instance_id: String) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
+        let inst = store::get(&instance_id)?;
+        Ok(audit(&inst, &instance_mods_dir(&instance_id)?)?.problems.into_values().collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(err)
+}
+
+/// Проблемы, которых не было до замены модов. Версию игры не сверяем: файлы уже подобраны под неё каталогом,
+/// а в самих модах она бывает указана с ошибкой (Iris для NeoForge 1.21.1)
+pub(super) fn new_problems(inst: &store::Instance, before: &Path, after: &Path) -> Result<Vec<String>> {
+    let old = audit(inst, before)?.problems;
+    Ok(audit(inst, after)?.problems.into_iter().filter(|(k, _)| !old.contains_key(k) && !k.contains("|minecraft|")).map(|(_, v)| v).collect())
+}
+
+pub(super) fn audit(inst: &store::Instance, dir: &Path) -> Result<Audit> {
     let loader = inst.loader.as_deref().unwrap_or("vanilla");
-    let dir = instance_mods_dir(&instance_id).map_err(err)?;
+    let mut problems = BTreeMap::new();
     let mut issues = vec![];
     let mut licenses = vec![];
     let mut rules = vec![];
@@ -935,7 +983,7 @@ pub async fn studio_audit(instance_id: String) -> Result<Value, String> {
         ("java".into(), (java_major, "Java".into())),
         (
             "minecraft".to_string(),
-            (inst.game_version, "Minecraft".to_string()),
+            (inst.game_version.clone(), "Minecraft".to_string()),
         ),
     ]);
     let key = match loader {
@@ -945,12 +993,12 @@ pub async fn studio_audit(instance_id: String) -> Result<Value, String> {
     };
     installed.insert(
         key.into(),
-        (inst.loader_version.unwrap_or_default(), loader.into()),
+        (inst.loader_version.clone().unwrap_or_default(), loader.into()),
     );
     let mut external = std::collections::HashSet::new();
     if dir.exists() {
-        for f in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
-            let path = f.map_err(|e| e.to_string())?.path();
+        for f in std::fs::read_dir(dir)? {
+            let path = f?.path();
             if !path
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("jar"))
@@ -959,14 +1007,13 @@ pub async fn studio_audit(instance_id: String) -> Result<Value, String> {
             }
             let file = path
                 .file_name()
-                .context("Нет имени")
-                .map_err(err)?
+                .context("Нет имени")?
                 .to_string_lossy()
                 .to_string();
-            history::reject_link(&path).map_err(err)?;
+            history::reject_link(&path)?;
             if let Ok(info) = repair::inspect_jar(&path) {
                 if loader == "vanilla" || repair::fits_loader(&info, loader) == Some(false) {
-                    issues.push(format!("{file} · другой загрузчик ({loader})"))
+                    problems.insert(format!("loader|{file}"), format!("{file} · другой загрузчик ({loader})"));
                 }
             }
             match metadata(&path, loader) {
@@ -1006,7 +1053,7 @@ pub async fn studio_audit(instance_id: String) -> Result<Value, String> {
                             if !external.insert(m.id.clone())
                                 && let Some((_, prev)) = prev
                             {
-                                issues.push(format!("Дубликат {} · {prev} и {file}", m.id))
+                                problems.insert(format!("twice|{}", m.id), format!("Дубликат {} · {prev} и {file}", m.id));
                             }
                         }
                         for p in m.provides {
@@ -1015,20 +1062,24 @@ pub async fn studio_audit(instance_id: String) -> Result<Value, String> {
                                 .or_insert((m.version.clone(), file.clone()));
                         }
                         for (id, r, c) in m.rules {
-                            rules.push((file.clone(), id, r, c))
+                            rules.push((format!("{}|{id}|{c}", m.id), file.clone(), id, r, c))
                         }
                     }
                 }
             }
         }
     }
-    for (file, id, r, c) in rules {
+    for (key, file, id, r, c) in rules {
         match installed.get(&id) {
-            None if !c => issues.push(format!("{file} · не найдена зависимость: {id} {r}")),
+            None if !c => {
+                problems.insert(key, format!("{file} · не найдена зависимость: {id} {r}"));
+            }
             Some((v, other)) => match matches_range(v, &r) {
-                Some(true) if c => issues.push(format!("Конфликт · {file} и {other} ({id} {r})")),
+                Some(true) if c => {
+                    problems.insert(key, format!("Конфликт · {file} и {other} ({id} {r})"));
+                }
                 Some(false) if !c => {
-                    issues.push(format!("{file} · нужен {id} {r}, найден {v} ({other})"))
+                    problems.insert(key, format!("{file} · нужен {id} {r}, найден {v} ({other})"));
                 }
                 None => issues.push(format!("{file} · проверьте версию {id} {v} вручную ({r})")),
                 _ => {}
@@ -1036,9 +1087,10 @@ pub async fn studio_audit(instance_id: String) -> Result<Value, String> {
             _ => {}
         }
     }
+    issues.extend(problems.values().cloned());
     issues.sort();
     licenses.sort();
-    Ok(json!({"issues":issues,"licenses":licenses}))
+    Ok(Audit { issues, licenses, problems })
 }
 
 #[cfg(test)]

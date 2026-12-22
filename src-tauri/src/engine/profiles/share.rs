@@ -21,7 +21,7 @@ use crate::engine::friends::pack::{LocalMod, curseforge_urls, modrinth_urls, tru
 /// Те же пределы — на сервере (server/skins/src/packs.ts)
 pub const MAX_FILES: usize = 600;
 const MAX_FILE_BYTES: u64 = 1 << 30;
-const KINDS: [&str; 3] = ["mod", "resourcepack", "shader"];
+pub const KINDS: [&str; 3] = ["mod", "resourcepack", "shader"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -52,7 +52,7 @@ pub struct Manifest {
     pub missing: Vec<String>,
 }
 
-fn dir_of(id: &str, kind: &str) -> Result<PathBuf> {
+pub fn dir_of(id: &str, kind: &str) -> Result<PathBuf> {
     match kind {
         "mod" => instance_mods_dir(id),
         "resourcepack" => instance_resourcepacks_dir(id),
@@ -61,7 +61,7 @@ fn dir_of(id: &str, kind: &str) -> Result<PathBuf> {
     }
 }
 
-fn ext_of(kind: &str) -> &'static str {
+pub fn ext_of(kind: &str) -> &'static str {
     if kind == "mod" { ".jar" } else { ".zip" }
 }
 
@@ -105,11 +105,18 @@ pub fn signature(inst: &Instance) -> String {
 pub struct Origin {
     pub code: String,
     pub from: String,
+    /// Какую версию кода поставили; 0 — скачалось не всё, предложим доставить
+    #[serde(default)]
+    pub rev: u32,
     pub pack: Manifest,
 }
 
 fn origin_path(id: &str) -> Result<PathBuf> {
     Ok(crate::engine::core::paths::instance_path(id)?.join("share-origin.json"))
+}
+
+pub fn load_origin(id: &str) -> Option<Origin> {
+    serde_json::from_slice(&std::fs::read(origin_path(id).ok()?).ok()?).ok()
 }
 
 pub fn save_origin(id: &str, origin: &Origin) -> Result<()> {

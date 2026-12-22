@@ -25,14 +25,14 @@ fn err(e: anyhow::Error) -> String {
 }
 
 /// Аккаунт Hytpotchi (id) и его токен
-async fn session(app: &AppHandle) -> CmdResult<(String, String)> {
+pub(super) async fn session(app: &AppHandle) -> CmdResult<(String, String)> {
     let account = crate::engine::friends::friends_account(app).ok_or("Войдите в аккаунт Hytpotchi в разделе «Аккаунты»")?;
     let vault = app.state::<Arc<SecretsVault>>();
     let token = hytpotchi::token(&vault, &account).await.map_err(err)?;
     Ok((account.id, token))
 }
 
-fn manifest_of(reply: &Value) -> CmdResult<Manifest> {
+pub(super) fn manifest_of(reply: &Value) -> CmdResult<Manifest> {
     let m: Manifest = serde_json::from_value(reply["pack"].clone()).map_err(|_| "Опись сборки повреждена".to_string())?;
     share::check(&m).map_err(err)?;
     Ok(m)
@@ -70,6 +70,7 @@ pub async fn share_revoke(app: AppHandle, http: State<'_, HttpClient>, code: Str
 #[derive(Serialize)]
 pub struct SharedView {
     pub from: String,
+    pub rev: u32,
     pub pack: Manifest,
 }
 
@@ -77,7 +78,7 @@ pub struct SharedView {
 #[command]
 pub async fn share_open(http: State<'_, HttpClient>, code: String) -> CmdResult<SharedView> {
     let reply = post(&http, "/api/packs/get", None, json!({ "code": code })).await.map_err(err)?;
-    Ok(SharedView { from: reply["from"].as_str().unwrap_or_default().to_string(), pack: manifest_of(&reply)? })
+    Ok(SharedView { from: reply["from"].as_str().unwrap_or_default().to_string(), rev: reply["rev"].as_u64().unwrap_or(1) as u32, pack: manifest_of(&reply)? })
 }
 
 #[derive(Serialize)]
@@ -105,11 +106,15 @@ pub async fn share_install(
     http: State<'_, HttpClient>,
     code: String,
     from: String,
-    pack: Manifest,
+    rev: u32,
+    mut pack: Manifest,
     job: String,
 ) -> CmdResult<ShareInstalled> {
     let done = install(&app, &http, &pack, None, &job).await?;
-    share::save_origin(&done.instance.id, &share::Origin { code, from, pack }).map_err(err)?;
+    // Не скачавшегося в сборке нет: при обновлении эти файлы предложим как новые
+    pack.files.retain(|f| !done.failed.contains(&f.name));
+    let rev = if done.failed.is_empty() { rev } else { 0 };
+    share::save_origin(&done.instance.id, &share::Origin { code, from, rev, pack }).map_err(err)?;
     Ok(done)
 }
 
@@ -156,7 +161,7 @@ async fn signature(inst: &Instance) -> CmdResult<String> {
 }
 
 fn record_id(inst: &Instance) -> String {
-    inst.cloud_id.clone().unwrap_or_else(|| inst.id.clone())
+    inst.record_id().to_string()
 }
 
 #[derive(Serialize)]

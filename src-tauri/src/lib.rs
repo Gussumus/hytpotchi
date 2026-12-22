@@ -120,6 +120,17 @@ pub fn run() {
             commands::game::instance_list,
             commands::game::instance_update,
             commands::game::instance_remove,
+            commands::game::trash_list,
+            commands::game::trash_restore,
+            commands::game::trash_remove,
+            commands::studio_tools::mod_conflicts,
+            commands::shaders::shaders_plan,
+            commands::shaders::shaders_apply,
+            commands::shaders::shaders_undo,
+            commands::share_update::share_check,
+            commands::share_update::share_plan,
+            commands::share_update::share_apply,
+            commands::share_update::share_push,
             commands::game::instance_open_folder,
             commands::game::instance_launch,
             commands::share::instance_shortcut,
@@ -303,6 +314,12 @@ pub fn run() {
             app.manage(secrets::SecretsVault::open(&root)?);
             app.manage(engine::accounts::AccountStore::load(&root)?);
             app.manage(engine::game::GameWatcher::new());
+            std::thread::spawn(|| {
+                let n = engine::profiles::trash::purge(chrono::Utc::now().timestamp_millis());
+                if n > 0 {
+                    log::info!("Из корзины стёрто сборок: {n}");
+                }
+            });
             let asked = shortcuts::from_args(&std::env::args().collect::<Vec<_>>());
             app.manage(shortcuts::PendingLaunch(parking_lot::Mutex::new(asked)));
             app.manage(engine::core::http::HttpClient::new()?);

@@ -3,7 +3,9 @@
  * Храним только список: версия игры, загрузчик, имена файлов, хеши и ссылки. Самих файлов и миров нет.
  *
  *   POST /api/packs/create     {pack, source?} [🔑] → {code, expires}   source — id сборки автора
- *   POST /api/packs/get        {code}           → {from, pack, expires}   без аккаунта: код открывает и новичок
+ *   POST /api/packs/get        {code}           → {from, pack, rev, expires}   без аккаунта: код открывает и новичок
+ *   POST /api/packs/rev        {code}           → {rev}   лёгкая проверка: не обновил ли автор
+ *   POST /api/packs/update     {code, pack} [🔑] → {rev, expires}   автор меняет список; код живёт ещё 90 дней
  *   POST /api/packs/mine       {}          [🔑] → {codes: [{code, source, name, mc, loader, files, at, expires}]}
  *   POST /api/packs/revoke     {code}      [🔑] → то же
  *   POST /api/packs/lib/list   {}          [🔑] → {packs: [{id, name, mc, loader, accent, files, missing, at}]}
@@ -65,6 +67,8 @@ interface Share {
   at: number
   /** Id сборки автора: лаунчер узнаёт, какому коду она соответствует. Видит только автор */
   source: string | null
+  /** Номер версии списка; у кодов до 3.3.0 его нет — это первая */
+  rev?: number
 }
 interface LibEntry {
   id: string
@@ -154,12 +158,15 @@ export class Packs {
   /** Вход от воркера: кто просит, он уже проверил */
   async handle(op: string, body: Record<string, unknown>, me: { id: string; nick: string } | null, ip: string) {
     if (op === 'get') return this.open(body.code, ip)
+    if (op === 'rev') return this.revision(body.code, ip)
     if (op === 'purge' && !me) return this.purge()
     if (!me) throw new PacksError(401, 'Войдите в аккаунт Hytpotchi')
     this.limit(`u:${me.id}`, 60)
     switch (op) {
       case 'create':
         return this.create(me, body.pack, body.source)
+      case 'update':
+        return this.update(me, cleanCode(body.code), body.pack)
       case 'mine':
         return this.mine(me.id)
       case 'revoke':
@@ -209,7 +216,30 @@ export class Packs {
     const share = code.length === CODE_LEN ? await this.storage.get<Share>(`share:${code}`) : undefined
     const data = share && share.at + CODE_MS > this.now() ? await this.storage.get<string>(`sdata:${code}`) : undefined
     if (!share || !data) throw new PacksError(404, 'Такого кода нет. Проверьте буквы или попросите новый: код живёт 90 дней')
-    return { from: share.from, pack: JSON.parse(data) as Pack, expires: share.at + CODE_MS }
+    return { from: share.from, pack: JSON.parse(data) as Pack, rev: share.rev ?? 1, expires: share.at + CODE_MS }
+  }
+
+  private async revision(raw: unknown, ip: string) {
+    this.limit(`rev:${ip}`, 60)
+    const code = cleanCode(raw)
+    const share = code.length === CODE_LEN ? await this.storage.get<Share>(`share:${code}`) : undefined
+    if (!share || share.at + CODE_MS <= this.now()) throw new PacksError(404, 'Такого кода нет')
+    return { rev: share.rev ?? 1 }
+  }
+
+  private async update(me: { id: string; nick: string }, code: string, raw: unknown) {
+    this.limit(`c:${me.id}`, 5)
+    const pack = cleanPack(raw)
+    const share = await this.storage.get<Share>(`share:${code}`)
+    if (!share || share.at + CODE_MS <= this.now()) throw new PacksError(404, 'Этот код уже не работает. Создайте новый')
+    if (share.owner !== me.id) throw new PacksError(403, 'Это не ваш код')
+    const data = JSON.stringify(pack)
+    // Ничего не поменялось — друзей зря не беспокоим, только продлеваем код
+    const rev = (share.rev ?? 1) + ((await this.storage.get<string>(`sdata:${code}`)) === data ? 0 : 1)
+    const at = this.now()
+    await this.storage.put(`sdata:${code}`, data)
+    await this.storage.put(`share:${code}`, { ...share, from: me.nick, name: pack.name, mc: pack.mc, loader: pack.loader, files: pack.files.length, at, rev })
+    return { rev, expires: at + CODE_MS }
   }
 
   private async mine(owner: string) {

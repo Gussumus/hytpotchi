@@ -14,6 +14,7 @@ use crate::engine::game::ping::{self, ServerStatus};
 use crate::engine::game::pipeline::{GameWatcher, launch_instance};
 use crate::engine::game::serversdat::{self, SavedServer};
 use crate::engine::profiles::store::{self, Instance, InstancePatch};
+use crate::engine::profiles::trash;
 
 type CmdResult<T> = Result<T, String>;
 
@@ -160,11 +161,25 @@ pub async fn instance_update(id: String, patch: InstancePatch) -> CmdResult<Inst
 }
 
 #[command]
-pub async fn instance_remove(watcher: State<'_, GameWatcher>, id: String) -> CmdResult<()> {
-    if watcher.is_busy(&id) {
-        return Err("Сначала закройте игру".into());
-    }
-    store::remove(&id).map_err(err)
+pub async fn instance_remove(watcher: State<'_, GameWatcher>, id: String) -> CmdResult<String> {
+    // Удаление — это перенос в корзину; возвращаем ключ для «Вернуть»
+    let _guard = watcher.begin_prepare(&id).ok_or("Сначала закройте игру")?;
+    trash::put(&id).map_err(err)
+}
+
+#[command]
+pub async fn trash_list() -> CmdResult<Vec<trash::Trashed>> {
+    tokio::task::spawn_blocking(trash::list).await.map_err(|e| e.to_string())?.map_err(err)
+}
+
+#[command]
+pub async fn trash_restore(key: String) -> CmdResult<Instance> {
+    trash::restore(&key).map_err(err)
+}
+
+#[command]
+pub async fn trash_remove(key: String) -> CmdResult<()> {
+    tokio::task::spawn_blocking(move || trash::remove(&key)).await.map_err(|e| e.to_string())?.map_err(err)
 }
 
 #[command]

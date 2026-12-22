@@ -90,6 +90,22 @@ export function ShareModal({ id }: { id: string }) {
       setBusy(false)
     }
   }
+  /** Код этой сборки уже есть: друзья получат изменения по нему, новый слать не нужно */
+  const given = codes.find((c) => c.source === id)
+  async function push() {
+    if (!pack || !given) return
+    setBusy(true)
+    try {
+      await api.sharePush(given.code, pack)
+      setCode(given.code)
+      setCodes((await api.shareMine()).codes)
+      toast('success', 'Код обновлён. Друзья увидят изменения на странице сборки')
+    } catch (e) {
+      toast('error', (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
   async function revoke(value: string) {
     try {
       setCodes((await api.shareRevoke(value)).codes)
@@ -107,6 +123,13 @@ export function ShareModal({ id }: { id: string }) {
       footer={
         code ? (
           <button className="btn primary" onClick={() => setModal(null)}>Готово</button>
+        ) : given ? (
+          <>
+            <button className="btn ghost" disabled={!pack || busy} onClick={create}>Создать новый код</button>
+            <button className="btn primary" disabled={!pack || busy} onClick={push}>
+              {busy ? 'Обновляем…' : `Обновить код ${pretty(given.code)}`}
+            </button>
+          </>
         ) : (
           <button className="btn primary" disabled={!pack || busy} onClick={create}>
             {busy ? 'Создаём…' : 'Создать код'}
@@ -122,6 +145,7 @@ export function ShareModal({ id }: { id: string }) {
           <p>
             Друг получит новую сборку: Minecraft {pack.mc}, {loaderName(pack.loader)}, {contents(pack)}. Миры и ваши настройки не передаются.
           </p>
+          {given && !code && <p className="muted">Вы уже давали код этой сборки. Обновите его, и друзья смогут поставить изменения одной кнопкой.</p>}
           <Missing names={pack.missing} text="Эти файлы друг не получит: их нет на Modrinth и CurseForge" />
         </>
       )}
@@ -155,7 +179,7 @@ export function ShareModal({ id }: { id: string }) {
 export function CodeModal() {
   const setModal = useStore((s) => s.setModal)
   const [code, setCode] = useState('')
-  const [found, setFound] = useState<{ from: string; pack: SharedPack } | null>(null)
+  const [found, setFound] = useState<{ from: string; rev: number; pack: SharedPack } | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, '')
@@ -185,7 +209,7 @@ export function CodeModal() {
               className="btn primary"
               onClick={() => {
                 setModal(null)
-                void installPack(found.pack.name, (job) => api.shareInstall(clean, found.from, found.pack, job))
+                void installPack(found.pack.name, (job) => api.shareInstall(clean, found.from, found.rev, found.pack, job))
               }}
             >
               <IconDownload size={15} /> Поставить

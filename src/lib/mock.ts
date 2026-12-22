@@ -414,6 +414,9 @@ const demoPack: SharedPack = {
   missing: ['my-own-mod.jar'],
 }
 let demoCodes: ShareCode[] = []
+let demoTrash: { key: string; at: number; inst: Instance }[] = []
+let demoUpdated = false
+let demoShader: string | null = null
 const demoLibrary: LibraryView = {
   enabled: false,
   packs: [
@@ -480,7 +483,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       return r({ ...demoPack, name: inst.name, mc: inst.gameVersion, loader: inst.loader })
     }
     case 'share_create':
-      demoCodes = [{ code: 'K7QXW2MRTA', name: demoPack.name, mc: demoPack.mc, loader: demoPack.loader, files: demoPack.files.length, at: Date.now(), expires: Date.now() + 90 * 86_400_000 }, ...demoCodes]
+      demoCodes = [{ code: 'K7QXW2MRTA', source: String(args.instanceId), name: demoPack.name, mc: demoPack.mc, loader: demoPack.loader, files: demoPack.files.length, at: Date.now(), expires: Date.now() + 90 * 86_400_000 }, ...demoCodes]
       return r({ code: 'K7QXW2MRTA', expires: Date.now() + 90 * 86_400_000 })
     case 'share_mine':
       return r({ codes: demoCodes })
@@ -490,7 +493,43 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'share_open':
       await sleep(400)
       if (args.code === 'AAAAAAAAAA') throw new Error('Такого кода нет. Проверьте буквы или попросите новый: код живёт 90 дней')
-      return r({ from: 'Liza', pack: demoPack })
+      return r({ from: 'Liza', rev: 1, pack: demoPack })
+    case 'share_push':
+      return r({ rev: 2, expires: Date.now() + 90 * 86_400_000 })
+    case 'share_check':
+      return r(!demoUpdated && args.instanceId === instances[0]?.id)
+    case 'share_plan':
+      await sleep(400)
+      return r({ code: 'K7QXW2MRTA', rev: 2, from: 'Liza', pack: demoPack, added: ['jei-1.21.4.jar'], updated: [['sodium-fabric-0.6.4.jar', 'sodium-fabric-0.6.5.jar']], removed: ['phosphor-0.8.jar'], separate: false })
+    case 'share_apply':
+      for (let i = 0; i <= 4; i++) {
+        emit('modpack-progress', { label: 'Обновляем сборку', done: i, total: 4, job: args.job })
+        await sleep(100)
+      }
+      demoUpdated = true
+      return r(undefined)
+    case 'shaders_plan': {
+      await sleep(400)
+      const loader = instances.find((i) => i.id === args.instanceId)?.loader
+      return r({
+        unsupported: loader ? null : 'Шейдеры работают только в сборке с загрузчиком Fabric, Quilt, Forge или NeoForge',
+        active: demoShader, core: 'Iris',
+        options: loader ? [
+          { slug: 'makeup-ultra-fast-shaders', title: 'MakeUp Ultra Fast', level: 'Слабый компьютер', about: 'Мягкий свет и вода, меньше всего нагружает видеокарту', available: true },
+          { slug: 'complementary-reimagined', title: 'Complementary Reimagined', level: 'Средний компьютер', about: 'Тени, свет и вода в стиле самой игры', available: true },
+          { slug: 'bsl-shaders', title: 'BSL', level: 'Мощный компьютер', about: 'Яркое кинематографичное освещение, нужна хорошая видеокарта', available: true },
+        ] : [],
+      })
+    }
+    case 'shaders_apply':
+      await sleep(500)
+      demoShader = String(args.slug)
+      return r(undefined)
+    case 'shaders_undo':
+      demoShader = null
+      return r(undefined)
+    case 'mod_conflicts':
+      return r([])
     case 'share_install':
     case 'library_restore': {
       for (let i = 0; i <= 8; i++) {
@@ -696,9 +735,21 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       }
       return r({ installed: ids.filter((id) => !failed.some((f) => f.versionId === id)), failed })
     }
-    case 'instance_remove':
+    case 'instance_remove': {
+      const inst = instances.find((i) => i.id === args.id)
+      if (inst) demoTrash = [{ key: `${inst.id}-1`, at: Date.now(), inst }, ...demoTrash]
       instances = instances.filter((i) => i.id !== args.id)
-      return r(undefined)
+      return r(`${args.id}-1`)
+    }
+    case 'trash_list':
+      return r(demoTrash.map(({ key, at, inst }) => ({ key, at, name: inst.name, gameVersion: inst.gameVersion, loader: inst.loader, expires: at + 7 * 86_400_000, size: 1_240_000_000 })))
+    case 'trash_restore':
+    case 'trash_remove': {
+      const item = demoTrash.find((t) => t.key === args.key)
+      demoTrash = demoTrash.filter((t) => t !== item)
+      if (item && cmd === 'trash_restore') instances = [...instances, item.inst]
+      return r(item?.inst)
+    }
     case 'instance_launch':
       await fakeLaunch(String(args.id))
       return r(4242)
@@ -843,7 +894,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'mod_updates':
       return r({checked:2,skipped:[],updates:[{project:'demo',version:'demo-new',current:'1.0',next:'1.1',title:'Пример обновления'}]})
     case 'mod_updates_apply':
-      return r(null)
+      return r([])
     case 'repair_checkpoint':
       return r(demoRepaired.has(String(args.instanceId)) ? [true,true] : null)
     case 'repair_undo':

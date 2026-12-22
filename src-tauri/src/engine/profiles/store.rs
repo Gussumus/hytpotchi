@@ -66,6 +66,13 @@ pub struct InstancePatch {
     pub pinned: Option<bool>,
 }
 
+impl Instance {
+    /// Под каким id сборка записана в «Моих сборках» аккаунта
+    pub fn record_id(&self) -> &str {
+        self.cloud_id.as_deref().unwrap_or(&self.id)
+    }
+}
+
 fn config_path(id: &str) -> Result<std::path::PathBuf> {
     Ok(instance_path(id)?.join("instance.json"))
 }

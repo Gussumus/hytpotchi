@@ -53,6 +53,20 @@ assert.ok(!('source' in r.body), 'id сборки автора чужим не �
 assert.equal((await packs('get', { code: 'AAAAAAAAAA' })).status, 404)
 assert.equal((await packs('get', { code: '__proto__' })).status, 404)
 
+// Автор обновляет список в том же коде: чужим нельзя, без изменений номер прежний, срок продлевается
+assert.deepEqual((await packs('rev', { code })).body, { rev: 1 }, 'проверка без аккаунта и без описи')
+assert.equal((await packs('update', { code, pack: pack({ mc: '1.20.1' }) })).status, 401)
+assert.equal((await packs('update', { code, pack: pack({ mc: '1.20.1' }) }, B)).status, 403)
+assert.equal((await packs('update', { code: 'AAAAAAAAAA', pack: pack() }, A)).status, 404)
+assert.equal((await packs('update', { code, pack: pack({ mc: '../1' }) }, A)).status, 400)
+clock += 80 * 86_400_000
+assert.equal((await packs('update', { code, pack: pack() }, A)).body.rev, 1)
+assert.equal((await packs('update', { code, pack: pack({ files: [] }) }, A)).body.rev, 2)
+clock += 80 * 86_400_000
+r = await packs('get', { code })
+assert.deepEqual([r.status, r.body.rev, r.body.pack.files.length], [200, 2, 0])
+assert.equal((await packs('rev', { code: 'AAAAAAAAAA' })).status, 404)
+
 // Чужое не удалить, своё — сразу перестаёт работать
 assert.equal((await packs('revoke', { code }, B)).status, 403)
 assert.equal((await packs('mine', {}, B)).body.codes.length, 0)

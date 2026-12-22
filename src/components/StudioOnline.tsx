@@ -1,3 +1,4 @@
+import { confirmConflicts } from '../lib/conflicts'
 import {useEffect,useState,useRef} from 'react'
 import {api,openExternal,on,isTauri,type PackReview} from '../lib/ipc'
 import type {Instance,StudioProject} from '../lib/types'
@@ -272,6 +273,7 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
  })
  async function prepare(){
    if(!inst||!project)return
+   if(!(await confirmConflicts(inst.id,'Всё равно подготовить архив?')))return
    allow(false);verify(undefined)
    track({job:'creator-'+inst.id,done:0,total:0,stage:'Подготовка архива'})
    try{

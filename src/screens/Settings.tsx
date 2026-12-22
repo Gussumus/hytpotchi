@@ -8,6 +8,7 @@ import { PageHead } from '../components/PageHead'
 import { SharedSkinsSettings } from '../components/SharedSkinsSettings'
 import { AppearanceSettings } from '../components/AppearanceSettings'
 import { DiskUsage } from '../components/DiskUsage'
+import { Trash } from '../components/Trash'
 import { NOTICE_META, NOTICE_SETTINGS } from '../lib/notices'
 
 const JAVA_FOR: Record<number, string> = {
@@ -382,6 +383,7 @@ export function Settings() {
           </div>
         )}
         <DiskUsage />
+        <Trash />
         <div className="settings-sub">
           <IconGlobe size={15} />
           <div>

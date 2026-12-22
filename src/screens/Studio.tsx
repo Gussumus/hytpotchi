@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useStore } from '../store'
+import { confirmConflicts } from '../lib/conflicts'
 import { api,marketDemo } from '../lib/ipc'
 import { loaderName, timeAgo } from '../lib/format'
 import { useWizard } from '../lib/studioWizard'
@@ -82,6 +83,7 @@ function Projects() {
 
   const exportPack = (id: string) =>
     run(async () => {
+      if (!(await confirmConflicts(id, 'Всё равно сохранить файл?'))) return
       const path = await api.exportInstance(id)
       if (path) toast('success', `Модпак сохранён: ${path}`)
     })

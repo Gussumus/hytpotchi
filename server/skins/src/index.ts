@@ -204,7 +204,7 @@ async function packsRoute(request: Request, env: Env, op: string): Promise<Respo
   if (op === 'purge') return error('Нет такого действия', 404)
   let me: { id: string; nick: string } | null = null
   // Код открывают и без аккаунта; остальное — только вошедшие
-  if (op !== 'get') {
+  if (op !== 'get' && op !== 'rev') {
     const who = await hubOf(env).fetch(
       new Request('https://hub/internal/whoami', { method: 'POST', headers: { authorization: request.headers.get('authorization') ?? '' } }),
     )
