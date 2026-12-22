@@ -37,7 +37,7 @@ struct Local {
     /// Имя на диске: у выключенного мода с `.disabled`
     name: String,
     sha1: String,
-    /// Проект Modrinth или CurseForge, если лаунчер его знает
+    /// Проект Modrinth, если лаунчер его знает
     project: Option<String>,
 }
 
@@ -105,7 +105,7 @@ fn read_local(id: &str, index: &ModIndex) -> Result<Vec<Local>> {
             if !plain.ends_with(share::ext_of(kind)) || !e.path().is_file() {
                 continue;
             }
-            let project = index.entries.iter().find(|(_, m)| m.filename.strip_suffix(OFF).unwrap_or(&m.filename) == plain).map(|(k, _)| k.clone());
+            let project = index.entries.iter().find(|(k, m)| !k.starts_with("cf:") && m.filename.strip_suffix(OFF).unwrap_or(&m.filename) == plain).map(|(k, _)| k.clone());
             out.push(Local { kind: kind.into(), sha1: hashes(&e.path())?.0, name, project });
         }
     }

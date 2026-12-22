@@ -205,7 +205,7 @@ pub(crate) async fn install(http: &HttpClient, project_id: &str, instance_id: &s
 }
 
 /// Моды в папке: (файл, id мода из jar) — чтобы не поставить тот же мод второй раз из другого источника
-fn mod_ids(dir: &Path) -> Vec<(String, Option<String>)> {
+pub(super) fn mod_ids(dir: &Path) -> Vec<(String, Option<String>)> {
     let Ok(read) = std::fs::read_dir(dir) else { return Vec::new() };
     read.flatten()
         .filter_map(|e| e.file_name().into_string().ok())

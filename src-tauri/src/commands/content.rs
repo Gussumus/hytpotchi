@@ -151,6 +151,22 @@ pub(crate) struct ModIndex {
     pub(crate) entries: HashMap<String, IndexEntry>,
 }
 
+/// Об одном файле бывает две записи: мод с CurseForge привёл библиотеку, которая уже стояла с Modrinth
+impl ModIndex {
+    /// По одной записи на файл. Из двух берём Modrinth: там известны версии и зависимости
+    pub(crate) fn by_file(&self) -> HashMap<&str, &IndexEntry> {
+        let (cf, modrinth): (Vec<_>, Vec<_>) = self.entries.values().partition(|e| e.project_id.starts_with("cf:"));
+        cf.into_iter().chain(modrinth).map(|e| (e.filename.as_str(), e)).collect()
+    }
+
+    /// Файл заменили: вторая запись о нём не должна указывать на пустое место
+    pub(crate) fn replace_file(&mut self, old: &str, new: &str) {
+        for e in self.entries.values_mut().filter(|e| e.filename == old) {
+            e.filename = new.into();
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IndexEntry {
@@ -322,12 +338,11 @@ pub(super) async fn download_to(http: &HttpClient, dir: &Path, version: &MrVersi
 
 /// Записать скачанную версию в индекс, убрав старый файл этого же проекта (чтобы не было дубликатов)
 pub(crate) fn record_version(instance_id: &str, index: &mut ModIndex, entry: IndexEntry) -> Result<()> {
-    if let Some(old) = index.entries.get(&entry.project_id) {
-        if old.filename != entry.filename {
-            let old_dir = content_dir(instance_id, &old.kind)?;
-            let _ = std::fs::remove_file(old_dir.join(&old.filename));
-            let _ = std::fs::remove_file(old_dir.join(format!("{}.disabled", old.filename)));
-        }
+    if let Some(old) = index.entries.get(&entry.project_id).filter(|old| old.filename != entry.filename).cloned() {
+        let old_dir = content_dir(instance_id, &old.kind)?;
+        let _ = std::fs::remove_file(old_dir.join(&old.filename));
+        let _ = std::fs::remove_file(old_dir.join(format!("{}.disabled", old.filename)));
+        index.replace_file(&old.filename, &entry.filename);
     }
     index.entries.insert(entry.project_id.clone(), entry);
     Ok(())
@@ -545,7 +560,7 @@ pub struct LocalContent {
     pub version_type: Option<String>,
 }
 
-fn scan_dir(dir: &Path, kind: &str, by_file: &HashMap<String, IndexEntry>, out: &mut Vec<LocalContent>) {
+fn scan_dir(dir: &Path, kind: &str, by_file: &HashMap<&str, &IndexEntry>, out: &mut Vec<LocalContent>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let Ok(meta) = entry.metadata() else { continue };
@@ -559,7 +574,7 @@ fn scan_dir(dir: &Path, kind: &str, by_file: &HashMap<String, IndexEntry>, out: 
         if !valid {
             continue;
         }
-        let known = by_file.get(&base);
+        let known = by_file.get(base.as_str());
         out.push(LocalContent {
             title: known.map(|k| k.title.clone()).unwrap_or_else(|| {
                 base.trim_end_matches(".jar").trim_end_matches(".zip").to_string()
@@ -579,11 +594,7 @@ fn scan_dir(dir: &Path, kind: &str, by_file: &HashMap<String, IndexEntry>, out: 
 #[command]
 pub async fn local_mods_scan(instance_id: String) -> CmdResult<Vec<LocalContent>> {
     let index = load_index(&instance_id);
-    let by_file: HashMap<String, IndexEntry> = index
-        .entries
-        .values()
-        .map(|e| (e.filename.clone(), e.clone()))
-        .collect();
+    let by_file = index.by_file();
     let mut out = Vec::new();
     for kind in ["mod", "resourcepack", "shader"] {
         let dir = content_dir(&instance_id, kind).map_err(err)?;

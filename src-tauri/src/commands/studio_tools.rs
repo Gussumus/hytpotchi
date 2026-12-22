@@ -8,6 +8,7 @@ use crate::engine::{
     core::{http::HttpClient, route},
 };
 use crate::engine::{
+    content::mod_version,
     core::paths::*,
     game::GameWatcher,
     profiles::{store, studio_history as history},
@@ -675,14 +676,30 @@ pub async fn studio_icons(
     Ok(result)
 }
 
+/// Как мод относится к другому моду
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Rule {
+    /// Без него игра не запустится
+    Needs,
+    /// Может и не стоять, но если стоит — версия должна подойти
+    Fits,
+    /// Вместе с ним игра не запустится
+    Breaks,
+    /// Загрузчик только предупреждает
+    Warns,
+}
+
 #[derive(Default)]
 struct Mod {
     nested: bool,
+    /// Описание Forge и NeoForge (mods.toml), а не Fabric и Quilt
+    toml: bool,
     id: String,
     version: String,
     license: String,
-    rules: Vec<(String, String, bool)>,
-    provides: Vec<String>,
+    rules: Vec<(String, String, Rule)>,
+    /// Какие моды он заменяет собой. Без версии — у замены та же, что у мода
+    provides: Vec<(String, Option<String>)>,
 }
 fn string(v: &Value) -> String {
     v.as_str().unwrap_or_default().into()
@@ -703,12 +720,17 @@ fn parse(v: &Value) -> Vec<Mod> {
                     if d["side"] == "SERVER" {
                         continue;
                     }
-                    let conflict = d["type"] == "incompatible" || d["type"] == "discouraged";
-                    if conflict || d["mandatory"] == true || d["type"] == "required" {
-                        rules.push((string(&d["modId"]), string(&d["versionRange"]), conflict))
-                    }
+                    let rule = match string(&d["type"]).to_lowercase().as_str() {
+                        "incompatible" => Rule::Breaks,
+                        "discouraged" => Rule::Warns,
+                        "optional" => Rule::Fits,
+                        "" if d["mandatory"] == false => Rule::Fits,
+                        _ => Rule::Needs,
+                    };
+                    rules.push((string(&d["modId"]), string(&d["versionRange"]), rule))
                 }
                 Mod {
+                    toml: true,
                     id,
                     version: string(&m["version"]),
                     rules,
@@ -734,42 +756,47 @@ fn parse(v: &Value) -> Vec<Mod> {
             string(l)
         }
     }
+    // Quilt может назвать мод вместе с группой: org.quiltmc:quilt_loader
+    let short = |v: &Value| string(v).rsplit(':').next().unwrap_or_default().to_string();
     for p in data["provides"].as_array().into_iter().flatten() {
         m.provides.push(if p.is_string() {
-            string(p)
+            (short(p), None)
         } else {
-            string(&p["id"])
+            (short(&p["id"]), p["version"].as_str().map(String::from))
         })
     }
-    for key in ["depends", "breaks", "conflicts"] {
+    if v["environment"] == "server" {
+        return vec![m];
+    }
+    for (key, rule) in [("depends", Rule::Needs), ("breaks", Rule::Breaks), ("conflicts", Rule::Warns)] {
         for (id, range) in data[key].as_object().into_iter().flatten() {
             let range = if let Some(a) = range.as_array() {
                 a.iter().map(string).collect::<Vec<_>>().join(" || ")
             } else {
                 string(range)
             };
-            m.rules.push((id.clone(), range, key != "depends"))
+            m.rules.push((id.clone(), range, rule))
         }
         for d in data[key].as_array().into_iter().flatten() {
-            if d["optional"] == true {
+            let id = short(if d.is_string() { d } else { &d["id"] });
+            // Списки «любой из» и условия «кроме» проверить нельзя — не выдумываем проблем
+            if id.is_empty() || !d["unless"].is_null() {
                 continue;
             }
-            m.rules.push((
-                if d.is_string() {
-                    string(d)
-                } else {
-                    string(&d["id"])
-                },
-                string(&d["versions"]),
-                key != "depends",
-            ))
+            let rule = if rule == Rule::Needs && d["optional"] == true { Rule::Fits } else { rule };
+            // Номер без знака у Quilt значит «эта или новее»
+            let mut range = string(&d["versions"]);
+            if range.starts_with(|c: char| c.is_ascii_digit()) && !range.contains([' ', 'x', '*']) {
+                range.insert(0, '^');
+            }
+            m.rules.push((id, range, rule))
         }
     }
     vec![m]
 }
 fn metadata(path: &Path, loader: &str) -> Result<Vec<Mod>> {
     read_mods(
-        std::fs::File::open(path)?,
+        std::io::BufReader::new(std::fs::File::open(path)?),
         loader,
         0,
         &mut (64 * 1024 * 1024),
@@ -782,19 +809,17 @@ fn read_mods<R: Read + std::io::Seek>(
     budget: &mut u64,
 ) -> Result<Vec<Mod>> {
     let mut zip = zip::ZipArchive::new(source)?;
-    let mut formats = [
-        "fabric.mod.json",
-        "quilt.mod.json",
-        "META-INF/neoforge.mods.toml",
-        "META-INF/mods.toml",
-    ];
-    formats.sort_by_key(|s| {
-        !s.contains(if loader == "forge" {
-            "INF/mods"
-        } else {
-            loader
-        })
-    });
+    // Универсальный мод описан для всех сразу: берём описание, которое прочтёт этот загрузчик
+    const FABRIC: &str = "fabric.mod.json";
+    const QUILT: &str = "quilt.mod.json";
+    const FORGE: &str = "META-INF/mods.toml";
+    const NEOFORGE: &str = "META-INF/neoforge.mods.toml";
+    let formats = match loader {
+        "quilt" => [QUILT, FABRIC, NEOFORGE, FORGE],
+        "neoforge" => [NEOFORGE, FORGE, FABRIC, QUILT],
+        "forge" => [FORGE, NEOFORGE, FABRIC, QUILT],
+        _ => [FABRIC, QUILT, NEOFORGE, FORGE],
+    };
     for name in formats {
         if let Some(bytes) = entry(&mut zip, name) {
             let v: Value = if name.ends_with("toml") {
@@ -820,107 +845,68 @@ fn read_mods<R: Read + std::io::Seek>(
                 !mods.is_empty() && mods.iter().all(|m| !m.id.is_empty()),
                 "Нет ID мода"
             );
-            if depth < 3 {
-                let mut nested: Vec<String> = v["jars"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|j| string(&j["file"]))
-                    .collect();
-                if let Some(raw) = entry(&mut zip, "META-INF/jarjar/metadata.json") {
-                    let index: Value = serde_json::from_slice(&raw)?;
-                    nested.extend(
-                        index["jars"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .map(|j| string(&j["path"])),
-                    );
-                }
-                for file in nested {
-                    if !file.ends_with(".jar") {
-                        continue;
-                    }
-                    let mut data = Vec::new();
-                    let reader = zip.by_name(&file)?;
-                    ensure!(reader.size() <= *budget, "Лимит вложенных библиотек");
-                    reader.take(*budget + 1).read_to_end(&mut data)?;
-                    *budget = budget
-                        .checked_sub(data.len() as u64)
-                        .context("Слишком много вложенных данных")?;
-                    if let Ok(other) =
-                        read_mods(std::io::Cursor::new(data), loader, depth + 1, budget)
-                    {
-                        mods.extend(other)
-                    }
-                }
-            }
+            let listed = v["jars"].as_array().or(v["quilt_loader"]["jars"].as_array());
+            let listed = listed.into_iter().flatten().map(|j| string(if j.is_string() { j } else { &j["file"] })).collect();
+            mods.extend(read_nested(&mut zip, listed, loader, depth, budget)?);
             return Ok(mods);
         }
     }
-    anyhow::bail!("Метаданные не найдены")
+    // Kotlin for Forge и Connector сами себя не описывают: мод лежит внутри
+    let mods = read_nested(&mut zip, vec![], loader, depth, budget)?;
+    ensure!(!mods.is_empty(), "Метаданные не найдены");
+    Ok(mods)
 }
-fn ver(s: &str) -> Option<semver::Version> {
-    let mut v = s.trim().to_owned();
-    if v.chars().all(|c| c.is_ascii_digit() || c == '.') {
-        while v.matches('.').count() < 2 {
-            v.push_str(".0")
+
+/// Моды внутри мода: перечисленные в описании и лежащие в META-INF/jarjar
+fn read_nested<R: Read + std::io::Seek>(
+    zip: &mut zip::ZipArchive<R>,
+    mut files: Vec<String>,
+    loader: &str,
+    depth: usize,
+    budget: &mut u64,
+) -> Result<Vec<Mod>> {
+    let mut mods = vec![];
+    if depth >= 3 {
+        return Ok(mods);
+    }
+    // Список бывает неполным (Connector) и может указывать в другую папку (META-INF/jars)
+    if let Some(index) = entry(zip, "META-INF/jarjar/metadata.json").and_then(|raw| serde_json::from_slice::<Value>(&raw).ok()) {
+        files.extend(index["jars"].as_array().into_iter().flatten().map(|j| string(&j["path"])));
+    }
+    files.extend(zip.file_names().filter(|n| n.starts_with("META-INF/jarjar/")).map(String::from));
+    files.sort();
+    files.dedup();
+    for file in files.iter().filter(|f| f.ends_with(".jar")) {
+        // Не нашлось или слишком большое — остальное всё равно прочтём
+        let Ok(reader) = zip.by_name(file) else { continue };
+        if reader.size() > *budget {
+            continue;
+        }
+        let mut data = Vec::new();
+        reader.take(*budget + 1).read_to_end(&mut data)?;
+        *budget = budget
+            .checked_sub(data.len() as u64)
+            .context("Слишком много вложенных данных")?;
+        if let Ok(other) = read_mods(std::io::Cursor::new(data), loader, depth + 1, budget) {
+            mods.extend(other)
         }
     }
-    v.parse().ok()
+    Ok(mods)
 }
-fn matches_range(actual: &str, range: &str) -> Option<bool> {
-    let r = range.trim();
-    if r.is_empty() || r == "*" {
-        return Some(true);
-    }
-    if r.contains("||") {
-        let results: Vec<_> = r
-            .split("||")
-            .map(|part| matches_range(actual, part))
-            .collect();
-        return if results.contains(&Some(true)) {
-            Some(true)
-        } else if results.contains(&None) {
-            None
-        } else {
-            Some(false)
-        };
-    }
-    let a = ver(actual)?;
-    if r.starts_with(['[', '(']) && r.ends_with([']', ')']) {
-        let inner = &r[1..r.len() - 1];
-        let Some((lo, hi)) = inner.split_once(',') else {
-            return Some(a == ver(inner)?);
-        };
-        if !lo.trim().is_empty() {
-            let v = ver(lo)?;
-            if a < v || a == v && r.starts_with('(') {
-                return Some(false);
-            }
-        }
-        if !hi.trim().is_empty() {
-            let v = ver(hi)?;
-            if a > v || a == v && r.ends_with(')') {
-                return Some(false);
-            }
-        }
-        return Some(true);
-    }
-    if let Some(exact) = ver(r) {
-        return Some(a == exact);
-    }
-    let req =
-        semver::VersionReq::parse(&r.split_whitespace().collect::<Vec<_>>().join(", ")).ok()?;
-    if req.matches(&a) {
-        return Some(true);
-    }
-    // semver пускает предварительные версии только в диапазоны с тем же номером, загрузчики — шире.
-    // Сомневаемся — не называем это ошибкой
-    if !a.pre.is_empty() && req.matches(&semver::Version { pre: semver::Prerelease::EMPTY, ..a }) {
-        return None;
-    }
-    Some(false)
+/// Версии, которые Forge и NeoForge засчитывают вдобавок к настоящим: моды для 1.21 работают и на 1.21.1.
+/// Взято из VersionSupportMatrix самих загрузчиков
+fn also_counts(game: &str, id: &str) -> Option<&'static str> {
+    Some(match (game, id) {
+        ("1.19.2", "minecraft") => "1.19.1",
+        ("1.19.2", "forge") => "42.0.9",
+        ("1.20.1", "forge") => "47.1.79",
+        ("1.21.1", "minecraft") => "1.21",
+        ("1.21.1", "forge") => "51.0.33",
+        ("1.21.1", "neoforge") => "21.0.166",
+        ("1.21.8", "minecraft") => "1.21.7",
+        ("1.21.8", "neoforge") => "21.7.26-beta",
+        _ => return None,
+    })
 }
 
 /// Главные id модов в .jar (без вложенных библиотек); не прочитался — пусто
@@ -958,11 +944,10 @@ pub async fn mod_conflicts(instance_id: String) -> Result<Vec<String>, String> {
     .map_err(err)
 }
 
-/// Проблемы, которых не было до замены модов. Версию игры не сверяем: файлы уже подобраны под неё каталогом,
-/// а в самих модах она бывает указана с ошибкой (Iris для NeoForge 1.21.1)
+/// Проблемы, которых не было до замены модов
 pub(super) fn new_problems(inst: &store::Instance, before: &Path, after: &Path) -> Result<Vec<String>> {
     let old = audit(inst, before)?.problems;
-    Ok(audit(inst, after)?.problems.into_iter().filter(|(k, _)| !old.contains_key(k) && !k.contains("|minecraft|")).map(|(_, v)| v).collect())
+    Ok(audit(inst, after)?.problems.into_iter().filter(|(k, _)| !old.contains_key(k)).map(|(_, v)| v).collect())
 }
 
 pub(super) fn audit(inst: &store::Instance, dir: &Path) -> Result<Audit> {
@@ -991,99 +976,121 @@ pub(super) fn audit(inst: &store::Instance, dir: &Path) -> Result<Audit> {
         "quilt" => "quilt_loader",
         other => other,
     };
-    installed.insert(
-        key.into(),
-        (inst.loader_version.clone().unwrap_or_default(), loader.into()),
-    );
-    let mut external = std::collections::HashSet::new();
+    let loader_version = inst.loader_version.clone().unwrap_or_default();
+    // NeoForge для 1.20.1 ещё называл себя forge, а версию писали и так: 1.20.1-47.1.106
+    if loader == "neoforge" && inst.game_version == "1.20.1" {
+        installed.insert("forge".into(), (loader_version.trim_start_matches("1.20.1-").into(), loader.into()));
+    }
+    // Загрузчики Fabric и Quilt несут моды в себе: MixinExtras, а Quilt — ещё и замену Fabric Loader
+    if let Some(bundled) = match loader {
+        "fabric" => Some(format!("net/fabricmc/fabric-loader/{loader_version}/fabric-loader-{loader_version}.jar")),
+        "quilt" => Some(format!("org/quiltmc/quilt-loader/{loader_version}/quilt-loader-{loader_version}.jar")),
+        _ => None,
+    } {
+        for m in metadata(&libraries_dir()?.join(bundled), loader).unwrap_or_default() {
+            for (id, version) in m.provides {
+                installed.insert(id, (version.unwrap_or_else(|| m.version.clone()), loader.into()));
+            }
+            installed.entry(m.id).or_insert((m.version, loader.into()));
+        }
+        // Загрузчик ещё не скачан: знаем, что они там есть, но не знаем версий
+        for id in ["mixinextras", "fabricloader"] {
+            installed.entry(id.into()).or_insert_with(|| (String::new(), loader.into()));
+        }
+    }
+    installed.insert(key.into(), (loader_version, loader.into()));
+    // Старый Forge не читает mods.toml: там остаются заготовки от новых версий
+    let old_forge = loader == "forge" && mod_version::forge(&inst.game_version, "(,1.13)") == Some(true);
+    let toml = matches!(loader, "forge" | "neoforge");
+    let matches = if toml { mod_version::forge } else { mod_version::fabric };
+    // Fabric зовёт снимки игры по-своему (24w14a — это 1.20.5-alpha.24.14.a)
+    let release = inst.game_version.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+
+    let mut files = vec![];
     if dir.exists() {
         for f in std::fs::read_dir(dir)? {
             let path = f?.path();
-            if !path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("jar"))
-            {
-                continue;
-            }
-            let file = path
-                .file_name()
-                .context("Нет имени")?
-                .to_string_lossy()
-                .to_string();
-            history::reject_link(&path)?;
-            if let Ok(info) = repair::inspect_jar(&path) {
-                if loader == "vanilla" || repair::fits_loader(&info, loader) == Some(false) {
-                    problems.insert(format!("loader|{file}"), format!("{file} · другой загрузчик ({loader})"));
-                }
-            }
-            match metadata(&path, loader) {
-                Err(e) => issues.push(format!("{file} · не проверен: {e}")),
-                Ok(mods) => {
-                    for m in mods {
-                        let license = if m.license.is_empty() {
-                            "неизвестна"
-                        } else {
-                            &m.license
-                        };
-                        licenses.push(format!(
-                            "{} {} · {} · {}{}",
-                            m.id,
-                            m.version,
-                            license,
-                            file,
-                            if m.nested {
-                                " (вложенный)"
-                            } else {
-                                ""
-                            }
-                        ));
-                        if m.license.is_empty()
-                            || license.to_lowercase().contains("reserved")
-                            || license == "ARR"
-                        {
-                            issues.push(format!("{file} · проверить права на распространение"))
-                        }
-                        if m.nested {
-                            installed
-                                .entry(m.id.clone())
-                                .or_insert((m.version.clone(), file.clone()));
-                        } else {
-                            let prev =
-                                installed.insert(m.id.clone(), (m.version.clone(), file.clone()));
-                            if !external.insert(m.id.clone())
-                                && let Some((_, prev)) = prev
-                            {
-                                problems.insert(format!("twice|{}", m.id), format!("Дубликат {} · {prev} и {file}", m.id));
-                            }
-                        }
-                        for p in m.provides {
-                            installed
-                                .entry(p)
-                                .or_insert((m.version.clone(), file.clone()));
-                        }
-                        for (id, r, c) in m.rules {
-                            rules.push((format!("{}|{id}|{c}", m.id), file.clone(), id, r, c))
-                        }
-                    }
-                }
+            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("jar")) {
+                history::reject_link(&path)?;
+                files.push(path);
             }
         }
     }
-    for (key, file, id, r, c) in rules {
-        match installed.get(&id) {
-            None if !c => {
+    files.sort();
+    let read: Vec<_> = files.iter().map(|p| (p, repair::inspect_jar(p).ok(), metadata(p, loader))).collect();
+    let connector = read.iter().any(|(_, info, _)| info.as_ref().is_some_and(|i| i.connector));
+    let mut external = std::collections::HashSet::new();
+    for (path, info, mods) in read {
+        let file = path.file_name().context("Нет имени")?.to_string_lossy().to_string();
+        let foreign = info.is_some_and(|i| loader == "vanilla" || repair::wrong_loader(&i, loader, connector));
+        if foreign {
+            problems.insert(format!("loader|{file}"), format!("{file} · другой загрузчик ({loader})"));
+        }
+        let mods = match mods {
+            Ok(mods) => mods,
+            Err(e) => {
+                issues.push(format!("{file} · не проверен: {e}"));
+                continue;
+            }
+        };
+        for m in mods {
+            let license = if m.license.is_empty() { "неизвестна" } else { &m.license };
+            let inside = if m.nested { " (вложенный)" } else { "" };
+            licenses.push(format!("{} {} · {license} · {file}{inside}", m.id, m.version));
+            if m.license.is_empty() || license.to_lowercase().contains("reserved") || license == "ARR" {
+                issues.push(format!("{file} · проверить права на распространение"))
+            }
+            if foreign || old_forge {
+                continue;
+            }
+            let own = (m.version.clone(), file.clone());
+            for (id, version) in m.provides {
+                installed.entry(id).or_insert((version.unwrap_or_else(|| m.version.clone()), file.clone()));
+            }
+            if m.nested {
+                // Из одинаковых вложенных загрузчик берёт новейший, а с невыполненными условиями — пропускает
+                let newer = installed.get(&m.id).is_none_or(|(old, _)| mod_version::newer(toml, &own.0, old));
+                if newer && !external.contains(&m.id) {
+                    installed.insert(m.id, own);
+                }
+                continue;
+            }
+            let prev = installed.insert(m.id.clone(), own);
+            if !external.insert(m.id.clone())
+                && let Some((_, prev)) = prev
+            {
+                problems.insert(format!("twice|{}", m.id), format!("Дубликат {} · {prev} и {file}", m.id));
+            }
+            // Моды Fabric в Forge проверяет сам Connector, своими правилами
+            if m.toml == toml {
+                rules.extend(m.rules.into_iter().map(|(id, r, rule)| (format!("{}|{id}|{rule:?}", m.id), file.clone(), id, r, rule)));
+            }
+        }
+    }
+    for (key, file, id, r, rule) in rules {
+        let Some((v, other)) = installed.get(&id) else {
+            if rule == Rule::Needs {
                 problems.insert(key, format!("{file} · не найдена зависимость: {id} {r}"));
             }
-            Some((v, other)) => match matches_range(v, &r) {
-                Some(true) if c => {
-                    problems.insert(key, format!("Конфликт · {file} и {other} ({id} {r})"));
-                }
-                Some(false) if !c => {
-                    problems.insert(key, format!("{file} · нужен {id} {r}, найден {v} ({other})"));
-                }
-                None => issues.push(format!("{file} · проверьте версию {id} {v} вручную ({r})")),
-                _ => {}
-            },
+            continue;
+        };
+        let mut fits = matches(v, &r);
+        if toml && also_counts(&inst.game_version, &id).is_some_and(|v| matches(v, &r) == Some(true)) {
+            fits = Some(true);
+        }
+        if id == "minecraft" && !release {
+            fits = None;
+        }
+        match (rule, fits) {
+            (Rule::Warns, Some(true)) => issues.push(format!("{file} · не дружит с {other} ({id} {r})")),
+            (Rule::Warns, _) => {}
+            (_, None) => issues.push(format!("{file} · проверьте версию {id} {v} вручную ({r})")),
+            (Rule::Breaks, Some(true)) => {
+                problems.insert(key, format!("Конфликт · {file} и {other} ({id} {r})"));
+            }
+            (Rule::Needs | Rule::Fits, Some(false)) => {
+                problems.insert(key, format!("{file} · нужен {id} {r}, найден {v} ({other})"));
+            }
             _ => {}
         }
     }
@@ -1096,6 +1103,122 @@ pub(super) fn audit(inst: &store::Instance, dir: &Path) -> Result<Audit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Файл .jar в памяти: имена и содержимое
+    fn jar(files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+        for (name, body) in files {
+            z.start_file(*name, zip::write::FileOptions::default()).unwrap();
+            z.write_all(body).unwrap();
+        }
+        z.finish().unwrap().into_inner()
+    }
+
+    /// Какие проблемы найдёт проверка в сборке из этих файлов
+    fn problems(loader: &str, game: &str, version: &str, mods: &[(&str, Vec<u8>)]) -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, body) in mods {
+            std::fs::write(dir.path().join(name), body).unwrap();
+        }
+        let inst = serde_json::from_value(json!({
+            "id": "t", "name": "t", "gameVersion": game, "loader": loader, "loaderVersion": version,
+            "memoryMb": 2048, "createdAt": ""
+        }))
+        .unwrap();
+        audit(&inst, dir.path()).unwrap().problems.into_keys().collect()
+    }
+
+    fn fabric(meta: Value) -> Vec<u8> {
+        jar(&[("fabric.mod.json", meta.to_string().as_bytes())])
+    }
+
+    fn forge(id: &str, version: &str, needs: &[(&str, &str, bool)]) -> Vec<u8> {
+        let mut t = format!("license=\"MIT\"\n[[mods]]\nmodId=\"{id}\"\nversion=\"{version}\"\n");
+        for (dep, range, must) in needs {
+            t += &format!("[[dependencies.{id}]]\nmodId=\"{dep}\"\nmandatory={must}\nversionRange=\"{range}\"\nside=\"BOTH\"\n");
+        }
+        jar(&[("META-INF/mods.toml", t.as_bytes())])
+    }
+
+    #[test]
+    fn audit_follows_forge_rules() {
+        let lib = forge("lib", "2001.4.22", &[]);
+        let run = |mods: &[(&str, Vec<u8>)]| problems("forge", "1.20.1", "47.4.28", mods);
+        // Номер без скобок — совет, а не условие
+        assert!(run(&[("a.jar", forge("a", "1", &[("lib", "2001.4.17", true), ("forge", "[47,)", true)])), ("lib.jar", lib.clone())]).is_empty());
+        // Настоящие поломки: нет библиотеки, старая библиотека, необязательный мод не той версии, два одинаковых
+        assert_eq!(run(&[("a.jar", forge("a", "1", &[("lib", "[1,)", true)]))]), ["a|lib|Needs"]);
+        assert_eq!(run(&[("a.jar", forge("a", "1", &[("lib", "[2001.4.23,)", true)])), ("lib.jar", lib.clone())]), ["a|lib|Needs"]);
+        assert_eq!(run(&[("a.jar", forge("a", "1", &[("lib", "[2002,)", false)])), ("lib.jar", lib.clone())]), ["a|lib|Fits"]);
+        assert!(run(&[("a.jar", forge("a", "1", &[("lib", "[2002,)", false)]))]).is_empty());
+        assert_eq!(run(&[("lib.jar", lib.clone()), ("lib2.jar", lib.clone())]), ["twice|lib"]);
+        // Библиотека внутри: без описания снаружи (Kotlin for Forge, Connector) и в другой папке по списку
+        let a = ("a.jar", forge("a", "1", &[("lib", "[1,)", true)]));
+        assert!(run(&[a.clone(), ("all.jar", jar(&[("META-INF/jarjar/lib.jar", &lib)]))]).is_empty());
+        let list = json!({"jars": [{"path": "META-INF/jars/lib.jar"}]}).to_string();
+        assert!(run(&[a, ("all.jar", jar(&[("META-INF/jarjar/metadata.json", list.as_bytes()), ("META-INF/jars/lib.jar", &lib)]))]).is_empty());
+        // Мод для 1.21 загрузчик сам пускает на 1.21.1, но не на 1.21.4
+        let iris = ("iris.jar", forge("iris", "1.8", &[("minecraft", "[1.21,1.21.1)", true)]));
+        assert!(problems("neoforge", "1.21.1", "21.1.200", std::slice::from_ref(&iris)).is_empty());
+        assert_eq!(problems("neoforge", "1.21.4", "21.4.100", &[iris]), ["iris|minecraft|Needs"]);
+        // Forge для 1.12.2 не читает mods.toml, NeoForge для 1.20.1 ещё зовётся forge
+        let old = ("a.jar", forge("a", "1", &[("minecraft", "[1.14.4]", true), ("lib", "[1,)", true)]));
+        assert!(problems("forge", "1.12.2", "14.23.5.2860", &[old]).is_empty());
+        assert!(problems("neoforge", "1.20.1", "1.20.1-47.1.106", &[("a.jar", forge("a", "1", &[("forge", "[47,)", true)]))]).is_empty());
+    }
+
+    #[test]
+    fn audit_follows_fabric_rules() {
+        let sodium = fabric(json!({"id": "sodium", "version": "0.5.8+mc1.20.1"}));
+        let run = |mods: &[(&str, Vec<u8>)]| problems("fabric", "1.20.1", "99.0.0-test", mods);
+        assert_eq!(run(&[("iris.jar", fabric(json!({"id": "iris", "version": "1", "breaks": {"sodium": "<0.5.9"}}))), ("s.jar", sodium.clone())]), ["iris|sodium|Breaks"]);
+        assert_eq!(run(&[("iris.jar", fabric(json!({"id": "iris", "version": "1", "depends": {"sodium": ["0.5.9", "0.5.11"]}}))), ("s.jar", sodium.clone())]), ["iris|sodium|Needs"]);
+        // Здесь номер без знаков — точный, а «conflicts» загрузчик только пишет в журнал
+        assert_eq!(run(&[("a.jar", fabric(json!({"id": "a", "version": "1", "depends": {"sodium": "0.5.7"}}))), ("s.jar", sodium.clone())]), ["a|sodium|Needs"]);
+        assert!(run(&[("a.jar", fabric(json!({"id": "a", "version": "1", "conflicts": {"sodium": "*"}}))), ("s.jar", sodium.clone())]).is_empty());
+        // Вложенный мод с невыполненным условием загрузчик пропускает, MixinExtras приносит с собой
+        let inner = fabric(json!({"id": "c2me-math", "version": "1", "depends": {"java": ">=99"}}));
+        let outer = json!({"id": "c2me", "version": "1", "jars": [{"file": "in/m.jar"}], "depends": {"mixinextras": ">=0.5.5", "fabricloader": ">=0.15"}});
+        assert!(run(&[("c2me.jar", jar(&[("fabric.mod.json", outer.to_string().as_bytes()), ("in/m.jar", &inner)]))]).is_empty());
+        // Моды Fabric на Quilt: загрузчик заменяет собой Fabric Loader
+        let q = json!({"quilt_loader": {"id": "q", "version": "1", "jars": ["in/s.jar"], "depends": [{"id": "sodium", "versions": "0.5.1"}, {"id": "none", "versions": "*", "optional": true}]}});
+        let q = jar(&[("quilt.mod.json", q.to_string().as_bytes()), ("in/s.jar", &sodium)]);
+        let a = fabric(json!({"id": "a", "version": "1", "depends": {"fabricloader": ">=0.15", "sodium": "*"}}));
+        assert!(problems("quilt", "1.20.1", "99.0.0-test", &[("a.jar", a), ("q.jar", q)]).is_empty());
+        // Моды Fabric в Forge — ошибка, пока нет Connector
+        let bridge = jar(&[("META-INF/MANIFEST.MF", b"Automatic-Module-Name: org.sinytra.connector\r\n")]);
+        assert_eq!(problems("forge", "1.20.1", "47.4.28", &[("s.jar", sodium.clone())]), ["loader|s.jar"]);
+        assert!(problems("forge", "1.20.1", "47.4.28", &[("s.jar", sodium), ("connector.jar", bridge)]).is_empty());
+    }
+
+    /// На что проверка ругается в рабочих сборках: ложные тревоги обесценивают предупреждение. Только читает.
+    /// HYT_PACKS=<папка instances> cargo test --lib audit_real_packs -- --ignored --nocapture
+    #[test]
+    #[ignore = "Нужна папка настоящих сборок в HYT_PACKS"]
+    fn audit_real_packs() -> Result<()> {
+        let dirs: Vec<_> = std::fs::read_dir(std::env::var("HYT_PACKS")?)?.flatten().map(|e| e.path()).collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    while let Some(dir) = dirs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        let Ok(raw) = std::fs::read(dir.join("instance.json")) else { continue };
+                        let inst: store::Instance = serde_json::from_slice(&raw).unwrap();
+                        let at = std::time::Instant::now();
+                        let a = audit(&inst, &dir.join("minecraft/mods")).unwrap();
+                        let id = dir.file_name().unwrap().to_string_lossy()[..8].to_string();
+                        let odd: Vec<_> = a.issues.iter().filter(|i| i.contains("не проверен") || i.contains("вручную") || i.contains("не дружит")).collect();
+                        println!("== {id} {} {:?} {:?} | проблем {}, вопросов {}, {} мс\n{}\n{}", inst.game_version, inst.loader, inst.loader_version, a.problems.len(), odd.len(), at.elapsed().as_millis(),
+                            a.problems.iter().map(|(k, v)| format!("  !! [{k}] {v}")).collect::<Vec<_>>().join("\n"),
+                            odd.iter().map(|i| format!("  ?? {i}")).collect::<Vec<_>>().join("\n"));
+                    }
+                });
+            }
+        });
+        Ok(())
+    }
+
     #[tokio::test]
     async fn creator_upload_resumes_over_http_after_pause_and_transient_error() -> Result<()> {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -1258,14 +1381,6 @@ mod tests {
         std::fs::File::create(&path)?.set_len(MAX_ARCHIVE + 1)?;
         assert!(archive_plan(&path).is_err());
         Ok(())
-    }
-    #[test]
-    fn ranges() {
-        assert_eq!(matches_range("1.20.1", "[1.20,1.21)"), Some(true));
-        assert_eq!(matches_range("1.21", "[1.20,1.21)"), Some(false));
-        assert_eq!(matches_range("2.0.0", ">=1 <3"), Some(true));
-        assert_eq!(matches_range("1.19", "1.18"), Some(false));
-        assert_eq!(matches_range("unknown", "~1.0"), None);
     }
     #[test]
     fn trial_has_no_worlds() {

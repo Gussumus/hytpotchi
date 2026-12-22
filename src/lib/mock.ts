@@ -894,7 +894,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'mod_updates':
       return r({checked:2,skipped:[],updates:[{project:'demo',version:'demo-new',current:'1.0',next:'1.1',title:'Пример обновления'}]})
     case 'mod_updates_apply':
-      return r([])
+      return r(['Sodium Extra · sodium-extra-fabric-0.6.5.jar · нужен fabricloader >=0.17, найден 0.16.9 (fabric)'])
     case 'repair_checkpoint':
       return r(demoRepaired.has(String(args.instanceId)) ? [true,true] : null)
     case 'repair_undo':

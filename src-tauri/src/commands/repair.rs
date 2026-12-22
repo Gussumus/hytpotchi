@@ -183,6 +183,8 @@ fn check_java(ctx: &mut Context_, manifest: &VersionManifest) {
 pub struct JarInfo {
     pub mod_id: Option<String>,
     pub loaders: Vec<&'static str>,
+    /// Это Sinytra Connector: с ним моды Fabric работают в Forge и NeoForge
+    pub connector: bool,
 }
 
 fn read_entry<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<String> {
@@ -261,6 +263,8 @@ pub fn inspect_jar(path: &Path) -> Result<JarInfo> {
     if neoforge && !info.loaders.contains(&"neoforge") {
         info.loaders.push("neoforge");
     }
+    info.connector = read_entry(&mut zip, "META-INF/MANIFEST.MF")
+        .is_some_and(|t| t.lines().any(|l| l.trim_end() == "Automatic-Module-Name: org.sinytra.connector"));
     Ok(info)
 }
 
@@ -278,6 +282,12 @@ pub fn fits_loader(info: &JarInfo, loader: &str) -> Option<bool> {
         "neoforge" => has("neoforge") || has("forge"),
         _ => true,
     })
+}
+
+/// Мод для другого загрузчика: игра его не увидит или не запустится
+pub fn wrong_loader(info: &JarInfo, loader: &str, connector: bool) -> bool {
+    let bridged = connector && matches!(loader, "forge" | "neoforge") && info.loaders.contains(&"fabric");
+    fits_loader(info, loader) == Some(false) && !bridged
 }
 
 fn loader_name(l: &str) -> &'static str {
@@ -308,9 +318,13 @@ async fn check_mods(http: &HttpClient, ctx: &mut Context_) {
     let mut flagged: HashSet<String> = HashSet::new();
     let mut healthy: Vec<(String, PathBuf)> = Vec::new();
 
+    let mut read = Vec::with_capacity(jars.len());
     for (name, path) in &jars {
         let p = path.clone();
-        let info = tokio::task::spawn_blocking(move || inspect_jar(&p)).await;
+        read.push((name, path, tokio::task::spawn_blocking(move || inspect_jar(&p)).await));
+    }
+    let connector = read.iter().any(|(_, _, r)| matches!(r, Ok(Ok(i)) if i.connector));
+    for (name, path, info) in read {
         match info {
             Ok(Err(e)) => {
                 let mut f = Found::new(problem(
@@ -326,7 +340,7 @@ async fn check_mods(http: &HttpClient, ctx: &mut Context_) {
                 flagged.insert(name.clone());
             }
             Ok(Ok(info)) => {
-                if fits_loader(&info, &loader) == Some(false) {
+                if wrong_loader(&info, &loader, connector) {
                     let other = info.loaders.first().copied().unwrap_or_default();
                     let mut f = Found::new(problem(
                         format!("wrong:{name}"),
@@ -895,6 +909,13 @@ mod tests {
         assert_eq!(info.mod_id.as_deref(), Some("jei"));
         assert_eq!(fits_loader(&info, "neoforge"), Some(true));
         assert_eq!(fits_loader(&info, "fabric"), Some(false));
+
+        // Connector запускает моды Fabric в Forge, но не наоборот
+        let bridge = jar(&dir, "e.jar", &[("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nAutomatic-Module-Name: org.sinytra.connector\r\n")]);
+        assert!(inspect_jar(&bridge).unwrap().connector && !inspect_jar(&fabric).unwrap().connector);
+        let (fabric, forge) = (inspect_jar(&fabric).unwrap(), info);
+        assert!(wrong_loader(&fabric, "forge", false) && !wrong_loader(&fabric, "forge", true));
+        assert!(wrong_loader(&forge, "fabric", true) && !wrong_loader(&forge, "forge", false));
 
         let lib = jar(&dir, "c.jar", &[("x/Y.class", "")]);
         assert_eq!(fits_loader(&inspect_jar(&lib).unwrap(), "fabric"), None);

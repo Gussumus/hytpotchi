@@ -187,10 +187,13 @@ async fn find(http: &HttpClient, instance_id: &str) -> Result<Report> {
         Err(e) => log::warn!("Не удалось опознать моды: {e:#}"),
     }
     let active = active_mods(&index, &dir.join("minecraft/mods"));
+    let by_file = index.by_file();
     let mut report = Report::default();
     let mut tasks = Vec::new();
-    for id in active.keys() {
-        let entry = &index.entries[id];
+    for entry in active.keys().map(|id| &index.entries[id]) {
+        if by_file[entry.filename.as_str()].project_id != entry.project_id {
+            continue;
+        }
         let request = candidate(http, &inst, entry, &active);
         tasks.push(async move { (&entry.title, request.await) });
     }
@@ -297,10 +300,11 @@ async fn apply(http: &HttpClient, id: &str, selected: BTreeMap<String, String>) 
     ensure!(!changes.is_empty(), "Моды не обновлены: новые версии не подойдут этой сборке. {}", held.join("; "));
     for (update, name) in changes {
         let entry = index.entries.get_mut(&update.project).unwrap();
-        entry.filename = name;
+        let old = entry.filename.clone();
         entry.version_id = Some(update.version);
         entry.version_number = Some(update.next);
         entry.version_type = Some("release".into());
+        index.replace_file(&old, &name);
     }
     fs::write(
         next.join("content.json"),
@@ -450,6 +454,7 @@ mod tests {
             Ok(held) => held,
             Err(e) => {
                 println!("  отказ: {e:#}");
+                assert!(e.to_string().starts_with("Моды не обновлены"), "это не осознанный отказ, а сбой");
                 assert_eq!(state()?, before, "после отказа файлы должны остаться прежними");
                 return Ok(());
             }
@@ -469,6 +474,21 @@ mod tests {
         assert_eq!(state()?, before, "откат возвращает те же файлы");
         println!("  обновлено и откачено без потерь: {}", report.updates.len() - held.len());
         Ok(())
+    }
+
+    /// Мод с CurseForge привёл библиотеку, которая уже стояла с Modrinth: файл один, записей две
+    #[test]
+    fn one_file_two_records() {
+        let mut index: ModIndex = serde_json::from_value(serde_json::json!({"entries": {
+            "cf:1": {"projectId": "cf:1", "title": "", "filename": "lib-1.jar", "kind": "mod"},
+            "Abc": {"projectId": "Abc", "title": "", "filename": "lib-1.jar", "kind": "mod"},
+            "cf:2": {"projectId": "cf:2", "title": "", "filename": "mod.jar", "kind": "mod"},
+        }}))
+        .unwrap();
+        assert_eq!((index.by_file().len(), index.by_file()["lib-1.jar"].project_id.as_str()), (2, "Abc"));
+        index.replace_file("lib-1.jar", "lib-2.jar");
+        let name = |id: &str| index.entries[id].filename.as_str();
+        assert_eq!([name("Abc"), name("cf:1"), name("cf:2")], ["lib-2.jar", "lib-2.jar", "mod.jar"]);
     }
 
     #[test]

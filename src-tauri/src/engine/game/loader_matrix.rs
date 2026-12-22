@@ -29,12 +29,12 @@ const DEFAULT: &str = "forge:1.7.10 forge:1.8.9 forge:1.12.2 forge:1.16.5 forge:
     neoforge:1.20.1 neoforge:1.21.1 neoforge:1.21.4 neoforge:26.3 \
     fabric:1.20.1 fabric:26.3 quilt:1.20.1 quilt:26.3";
 
-/// Строка лога, после которой игра считается дошедшей до главного меню (есть во всех версиях)
-const READY: &[&str] = &["Sound engine started"];
+/// Строки лога, которые должны появиться по порядку, и сколько ещё подержать игру — вдруг упадёт сразу
+type Ready<'a> = (&'a [&'a str], Duration);
+/// Главное меню (строка есть во всех версиях)
+const MENU: Ready = (&["Sound engine started"], Duration::from_secs(8));
 /// Сколько ждать меню
 const READY_TIMEOUT: Duration = Duration::from_secs(300);
-/// Сколько ещё подержать игру после меню — вдруг упадёт сразу
-const AFTER_READY: Duration = Duration::from_secs(8);
 
 fn work_dir() -> PathBuf {
     std::env::var_os("LOADER_MATRIX_DIR")
@@ -49,8 +49,8 @@ async fn pump<R: AsyncRead + Unpin>(stream: R, lines: Arc<Mutex<Vec<String>>>) {
     }
 }
 
-/// Поставить загрузчик и запустить игру. Ok(версия) — дошла до меню
-async fn run_case(http: &HttpClient, loader: &str, mc: &str, dir: &Path) -> Result<String> {
+/// Поставить загрузчик и запустить игру (можно сразу в мир). Ok(версия) — дождались строк `ready` и игра не упала
+pub(crate) async fn run_case(http: &HttpClient, loader: &str, mc: &str, dir: &Path, world: Option<&str>, (ready, hold): Ready<'_>) -> Result<String> {
     let log_lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let console = {
         let lines = log_lines.clone();
@@ -87,7 +87,7 @@ async fn run_case(http: &HttpClient, loader: &str, mc: &str, dir: &Path) -> Resu
             access_token: "0".into(),
             user_type: "legacy".into(),
         };
-        let plan = plan_launch(LaunchContext {
+        let mut plan = plan_launch(LaunchContext {
             manifest: &manifest,
             java: &java,
             game_dir: &game_dir,
@@ -99,6 +99,9 @@ async fn run_case(http: &HttpClient, loader: &str, mc: &str, dir: &Path) -> Resu
             server: None,
             client_jar: None,
         })?;
+        if let Some(world) = world {
+            plan.args.extend(["--quickPlaySingleplayer".into(), world.into()]);
+        }
         std::fs::write(dir.join("command.txt"), plan.args.join("\n"))?;
 
         let mut child = start_game(&plan)?;
@@ -110,16 +113,20 @@ async fn run_case(http: &HttpClient, loader: &str, mc: &str, dir: &Path) -> Resu
         loop {
             if let Some(status) = child.try_wait()? {
                 let _ = tokio::join!(out, err);
-                bail!("игра закрылась ({status}) {}", if ready_at.is_some() { "после меню" } else { "до меню" });
+                bail!("игра закрылась ({status}) {}", if ready_at.is_some() { "после готовности" } else { "до готовности" });
             }
-            if ready_at.is_none() && log_lines.lock().unwrap().iter().any(|l| READY.iter().any(|r| l.contains(r))) {
+            let mut left = ready.iter().peekable();
+            for l in log_lines.lock().unwrap().iter() {
+                left.next_if(|r| l.contains(**r));
+            }
+            if ready_at.is_none() && left.peek().is_none() {
                 ready_at = Some(Instant::now());
             }
             match ready_at {
-                Some(t) if t.elapsed() >= AFTER_READY => break,
+                Some(t) if t.elapsed() >= hold => break,
                 None if started.elapsed() > READY_TIMEOUT => {
                     let _ = child.kill().await;
-                    bail!("за {} с игра не дошла до меню", READY_TIMEOUT.as_secs());
+                    bail!("за {} с в журнале нет строк {ready:?}", READY_TIMEOUT.as_secs());
                 }
                 _ => {}
             }
@@ -149,7 +156,7 @@ async fn loader_matrix() {
         let _ = std::fs::remove_dir_all(dir.join("minecraft").join("crash-reports"));
         std::fs::create_dir_all(&dir).unwrap();
         println!("▶ {case}");
-        match run_case(&http, loader, mc, &dir).await {
+        match run_case(&http, loader, mc, &dir, None, MENU).await {
             Ok(info) => println!("  ✔ {case}: {info}"),
             Err(e) => {
                 println!("  ✘ {case}: {e:#}\n    лог: {}", dir.join("run.log").display());

@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, command};
 
 use super::boost::RENDERER_MARKERS;
-use super::content::{IndexEntry, MrVersion, download_to, err, identify_unknown, load_index, loaders_for, pick_best, save_index, versions_for};
+use super::content::{IndexEntry, MrVersion, download_to, err, load_index, loaders_for, pick_best, versions_for};
+use super::curseforge::mod_ids;
 use super::studio_mods::{fetch_many, make_plan};
-use super::{studio_advanced, studio_tools};
+use super::{repair, studio_advanced, studio_tools};
 use crate::engine::core::http::HttpClient;
 use crate::engine::core::paths::instance_path;
 use crate::engine::game::GameWatcher;
@@ -38,11 +39,20 @@ const PACKS: [Pack; 3] = [
     Pack { slug: "bsl-shaders", title: "BSL", level: "Мощный компьютер", about: "Яркое кинематографичное освещение, нужна хорошая видеокарта" },
 ];
 
-/// Мод, который включает шейдеры: проект на Modrinth, название, файл настроек
-const IRIS: (&str, &str, &str) = ("YL57xq9U", "Iris", "iris.properties");
-const OCULUS: (&str, &str, &str) = ("GchcoXML", "Oculus", "oculus.properties");
+/// Мод, который включает шейдеры
+struct Core {
+    /// Проект на Modrinth
+    project: &'static str,
+    /// Id внутри .jar
+    id: &'static str,
+    title: &'static str,
+    config: &'static str,
+}
 
-fn cores(loader: &str) -> &'static [(&'static str, &'static str, &'static str)] {
+const IRIS: Core = Core { project: "YL57xq9U", id: "iris", title: "Iris", config: "iris.properties" };
+const OCULUS: Core = Core { project: "GchcoXML", id: "oculus", title: "Oculus", config: "oculus.properties" };
+
+fn cores(loader: &str) -> &'static [Core] {
     match loader {
         "fabric" | "quilt" => &[IRIS],
         "neoforge" => &[IRIS, OCULUS],
@@ -72,7 +82,8 @@ struct Backup {
 struct Replaced {
     old: String,
     new: String,
-    entry: IndexEntry,
+    /// Что было записано о прежнем файле
+    entries: Vec<IndexEntry>,
 }
 
 fn read_backup(dir: &Path) -> Option<Backup> {
@@ -132,11 +143,29 @@ async fn pack_version(http: &HttpClient, slug: &str, game: &str) -> Result<Optio
     Ok(pick_best(&versions_for(http, slug, game, &["iris".into()]).await?).cloned())
 }
 
-async fn pick_core(http: &HttpClient, inst: &Instance) -> Result<Option<(&'static str, &'static str, &'static str)>> {
+/// Файлы модов и id внутри них. По id узнаём мод, откуда бы он ни пришёл: с Modrinth, с CurseForge или вручную
+type Installed = Vec<(String, Option<String>)>;
+
+async fn installed(dir: &Path) -> Result<Installed> {
+    let mods = dir.join("minecraft/mods");
+    Ok(tokio::task::spawn_blocking(move || mod_ids(&mods)).await?)
+}
+
+/// Файл мода: включённый, а если такого нет — выключенный
+fn find<'a>(mods: &'a Installed, id: &str) -> Option<&'a str> {
+    mods.iter().filter(|(_, m)| m.as_deref() == Some(id)).map(|(f, _)| f.as_str()).min_by_key(|f| f.ends_with(OFF))
+}
+
+/// Чем включать шейдеры: тем, что уже стоит, иначе тем, что вышло для этой версии игры
+async fn pick_core(http: &HttpClient, inst: &Instance, mods: &Installed) -> Result<Option<&'static Core>> {
+    let cores = cores(inst.loader.as_deref().unwrap_or_default());
+    if let Some(core) = cores.iter().find(|c| find(mods, c.id).is_some()) {
+        return Ok(Some(core));
+    }
     let loaders = loaders_for(inst, "mod")?;
-    for core in cores(inst.loader.as_deref().unwrap_or_default()) {
-        if !versions_for(http, core.0, &inst.game_version, &loaders).await?.is_empty() {
-            return Ok(Some(*core));
+    for core in cores {
+        if !versions_for(http, core.project, &inst.game_version, &loaders).await?.is_empty() {
+            return Ok(Some(core));
         }
     }
     Ok(None)
@@ -156,8 +185,8 @@ async fn plan(http: &HttpClient, id: &str) -> Result<ShaderPlan> {
         return Ok(out);
     }
     let offline = "Нет связи с каталогом Modrinth";
-    match pick_core(http, &inst).await.context(offline)? {
-        Some(core) => out.core = core.1.into(),
+    match pick_core(http, &inst, &installed(&dir).await?).await.context(offline)? {
+        Some(core) => out.core = core.title.into(),
         None => {
             out.unsupported = Some(format!("Для Minecraft {} пока нет мода, который включает шейдеры", inst.game_version));
             return Ok(out);
@@ -183,16 +212,13 @@ async fn apply(http: &HttpClient, id: &str, slug: &str, progress: &(dyn Fn(u64, 
         bail!(why);
     }
     progress(0, 1);
-    let core = pick_core(http, &inst).await?.context("Для этой версии игры нет мода, который включает шейдеры")?;
+    let installed = installed(&dir).await?;
+    let core = pick_core(http, &inst, &installed).await?.context("Для этой версии игры нет мода, который включает шейдеры")?;
+    let off = |title: &str| format!("{title} в этой сборке выключен. Включите его во вкладке «Моды» и попробуйте снова");
+    let core_file = find(&installed, core.id);
+    ensure!(!core_file.is_some_and(|f| f.ends_with(OFF)), off(core.title));
     let shader = pack_version(http, slug, &inst.game_version).await?.with_context(|| format!("{} не вышел для Minecraft {}", pack.title, inst.game_version))?;
     let mut index = load_index(id);
-    identify_unknown(http, id, &mut index).await.context("Не удалось опознать моды сборки")?;
-    save_index(id, &index)?;
-
-    let files = jars(&dir);
-    let present = |project: &str| index.entries.get(project).filter(|e| files.contains(&e.filename));
-    let core_off = index.entries.get(core.0).is_some_and(|e| files.contains(&format!("{}{OFF}", e.filename)));
-    ensure!(!core_off, "{} в этой сборке выключен. Включите его во вкладке «Моды» и попробуйте снова", core.1);
 
     let stage = tempfile::Builder::new().prefix(".shaders-").tempdir_in(&dir)?;
     let next = stage.path().join("next");
@@ -206,26 +232,16 @@ async fn apply(http: &HttpClient, id: &str, slug: &str, progress: &(dyn Fn(u64, 
     let mut backup = read_backup(&dir).unwrap_or_default();
     let first = backup.config.is_empty();
     let mut paths: Vec<PathBuf> = vec![BACKUP.into()];
-    if present(core.0).is_none() {
-        let wanted = make_plan(http, &inst.game_version, inst.loader.as_deref().unwrap_or_default(), &[core.0.to_string()]).await?;
+    if core_file.is_none() {
+        let wanted = make_plan(http, &inst.game_version, inst.loader.as_deref().unwrap_or_default(), &[core.project.to_string()]).await?;
         if let Some(r) = wanted.rejected.first() {
             bail!("{}: {}", r.title, r.reason);
         }
         let ids: Vec<String> = wanted.mods.iter().map(|m| m.version_id.clone()).collect();
         let versions: Vec<MrVersion> = fetch_many(http, "versions", &ids).await?;
         ensure!(versions.len() == ids.len(), "Modrinth отдал не все нужные моды, попробуйте позже");
-        let own_renderer = files.iter().any(|f| f.ends_with(".jar") && is_renderer(f));
-        // Сначала только добавляем недостающее. Не подошло к стоящему Sodium — берём ту версию, которую просит Iris
-        let (mut fresh, mut swap) = (vec![], vec![]);
-        for v in &versions {
-            let name = v.file().context("У версии нет файлов")?.filename.clone();
-            if present(&v.project_id).is_some() {
-                swap.push(v);
-            } else if !(own_renderer && is_renderer(&name)) {
-                fresh.push(v);
-            }
-        }
-        let total = (fresh.len() + 1) as u64;
+        let own_renderer = installed.iter().any(|(f, _)| f.ends_with(".jar") && is_renderer(f));
+        let total = versions.len() as u64 + 1;
         let entry = |v: &MrVersion, filename: String| {
             let m = wanted.mods.iter().find(|m| m.version_id == v.id);
             IndexEntry {
@@ -239,28 +255,36 @@ async fn apply(http: &HttpClient, id: &str, slug: &str, progress: &(dyn Fn(u64, 
                 version_type: Some(v.version_type.clone()),
             }
         };
-        let mut entries = Vec::new();
-        for (i, v) in fresh.iter().enumerate() {
+        // Сначала только добавляем недостающее. Не подошло к стоящему Sodium — берём ту версию, которую просит Iris
+        let (mut entries, mut swap) = (vec![], vec![]);
+        for (i, v) in versions.iter().enumerate() {
             let name = download_to(http, &downloads, v).await.context("Не скачался мод для шейдеров. Сборка не изменилась")?;
-            ensure!(!next_mods.join(&name).try_exists()?, "В сборке уже есть файл {name}");
-            std::fs::rename(downloads.join(&name), next_mods.join(&name))?;
-            backup.added.push(name.clone());
-            entries.push(entry(v, name));
             progress(i as u64 + 1, total);
+            let mod_id = repair::inspect_jar(&downloads.join(&name))?.mod_id.unwrap_or_default();
+            let new = entry(v, name.clone());
+            match find(&installed, &mod_id) {
+                Some(old) if old.ends_with(OFF) => bail!(off(&new.title)),
+                Some(old) => swap.push((old, new)),
+                // Похожий движок отрисовки уже стоит, второй не нужен
+                None if own_renderer && is_renderer(&name) => {}
+                None => {
+                    ensure!(!next_mods.join(&name).try_exists()?, "В сборке уже есть файл {name}");
+                    std::fs::rename(downloads.join(&name), next_mods.join(&name))?;
+                    backup.added.push(name);
+                    entries.push(new);
+                }
+            }
         }
         if !studio_tools::new_problems(&inst, &mods, &next_mods)?.is_empty() {
             let keep = next.join(PREVIOUS);
             std::fs::create_dir_all(&keep)?;
-            for v in &swap {
-                let old = present(&v.project_id).context("Состав сборки изменился")?.clone();
-                if old.version_id.as_deref() == Some(v.id.as_str()) {
-                    continue;
-                }
-                let name = download_to(http, &downloads, v).await.context("Не скачался мод для шейдеров. Сборка не изменилась")?;
-                std::fs::rename(next_mods.join(&old.filename), keep.join(&old.filename))?;
-                std::fs::rename(downloads.join(&name), next_mods.join(&name))?;
-                entries.push(entry(v, name.clone()));
-                backup.replaced.push(Replaced { old: old.filename.clone(), new: name, entry: old });
+            for (old, new) in swap.into_iter().filter(|(old, new)| *old != new.filename) {
+                std::fs::rename(next_mods.join(old), keep.join(old))?;
+                std::fs::rename(downloads.join(&new.filename), next_mods.join(&new.filename))?;
+                let known = index.entries.values().filter(|e| e.filename == old).cloned().collect();
+                backup.replaced.push(Replaced { old: old.into(), new: new.filename.clone(), entries: known });
+                index.entries.retain(|_, e| e.filename != old);
+                entries.push(new);
             }
             let broken = studio_tools::new_problems(&inst, &mods, &next_mods)?;
             ensure!(broken.is_empty(), "Шейдеры не подойдут к модам этой сборки: {}. Сборка не изменилась", broken.join("; "));
@@ -281,15 +305,15 @@ async fn apply(http: &HttpClient, id: &str, slug: &str, progress: &(dyn Fn(u64, 
         backup.packs.push(name.clone());
         paths.push(rel);
     }
-    let config = PathBuf::from("minecraft/config").join(core.2);
+    let config = PathBuf::from("minecraft/config").join(core.config);
     let before = std::fs::read_to_string(dir.join(&config)).ok();
     std::fs::create_dir_all(next.join("minecraft/config"))?;
     std::fs::write(next.join(&config), set_props(before.as_deref().unwrap_or_default(), &[("shaderPack", Some(&name)), ("enableShaders", Some("true"))]))?;
     paths.push(config);
     if first {
-        backup.config = core.2.into();
+        backup.config = core.config.into();
         backup.config_before = before;
-        backup.core = core.0.into();
+        backup.core = core.project.into();
     }
     backup.active = slug.into();
     std::fs::write(next.join(BACKUP), serde_json::to_vec_pretty(&backup)?)?;
@@ -336,7 +360,8 @@ fn undo(id: &str) -> Result<()> {
             if next_mods.join(&r.new).try_exists()? && saved.try_exists()? {
                 std::fs::remove_file(next_mods.join(&r.new))?;
                 std::fs::copy(saved, next_mods.join(&r.old))?;
-                restored.push(r.entry.clone());
+                gone.push(r.new.clone());
+                restored.extend(r.entries.iter().cloned());
             }
         }
         if studio_tools::new_problems(&inst, &mods, &next_mods)?.is_empty() {
@@ -383,6 +408,7 @@ pub async fn shaders_undo(watcher: State<'_, GameWatcher>, instance_id: String) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::content::save_index;
 
     #[test]
     fn properties_keep_other_lines() {
@@ -401,15 +427,19 @@ mod tests {
         // SAFETY: тест запускается один
         unsafe { std::env::set_var("HYTPOTCHI_HOME", home.path()) };
         let http = HttpClient::new().unwrap();
-        for (mc, loader, old_sodium) in [("1.21.1", "fabric", true), ("1.20.1", "fabric", false), ("1.20.1", "forge", false), ("1.21.1", "neoforge", false)] {
+        for (mc, loader, old_sodium) in [("1.21.1", "fabric", true), ("1.20.1", "fabric", false), ("1.20.1", "forge", false), ("1.21.1", "neoforge", false), ("1.21.1", "quilt", false)] {
             let inst = store::create("Ш", mc, Some(loader.into()), 2048, None).unwrap();
             let dir = instance_path(&inst.id).unwrap();
             std::fs::create_dir_all(dir.join("minecraft/mods")).unwrap();
             if old_sodium {
-                // Старый Sodium, с которым новый Iris не запустится
+                // Старый Sodium с CurseForge, с которым новый Iris не запустится
                 let list = versions_for(&http, "sodium", mc, &["fabric".into()]).await.unwrap();
-                download_to(&http, &dir.join("minecraft/mods"), list.last().unwrap()).await.unwrap();
+                let name = download_to(&http, &dir.join("minecraft/mods"), list.last().unwrap()).await.unwrap();
+                let entry = serde_json::json!({"entries": {"cf:394468": {"projectId": "cf:394468", "title": "Sodium", "filename": name, "kind": "mod"}}});
+                save_index(&inst.id, &serde_json::from_value(entry).unwrap()).unwrap();
             }
+            let records = || serde_json::to_value(load_index(&inst.id)).unwrap();
+            let known = records();
             let sorted = || {
                 let mut j = jars(&dir);
                 j.sort();
@@ -421,16 +451,64 @@ mod tests {
             apply(&http, &inst.id, "makeup-ultra-fast-shaders", &|_, _| {}).await.unwrap();
             println!("{mc} {loader}: {before:?} -> {:?}", sorted());
             let audit = studio_tools::audit(&inst, &dir.join("minecraft/mods")).unwrap();
-            // У Iris для NeoForge 1.21.1 версия игры в описании указана с ошибкой
-            assert!(audit.problems.keys().all(|k| k.contains("|minecraft|")), "{:?}", audit.problems);
+            assert!(audit.problems.is_empty(), "{:?}", audit.problems);
             apply(&http, &inst.id, "bsl-shaders", &|_, _| {}).await.unwrap();
             let b = read_backup(&dir).unwrap();
             let conf = std::fs::read_to_string(dir.join("minecraft/config").join(&b.config)).unwrap();
             assert_eq!((prop(&conf, "enableShaders"), prop(&conf, "shaderPack")), (Some("true"), Some(b.packs[1].as_str())));
             undo(&inst.id).unwrap();
-            assert_eq!(sorted(), before, "{mc} {loader}");
+            assert_eq!((sorted(), records()), (before, known), "{mc} {loader}");
             assert!(!active(&dir) && !dir.join(PREVIOUS).exists() && !dir.join("minecraft/config").join(&b.config).exists());
             assert_eq!(std::fs::read_dir(dir.join("minecraft/shaderpacks")).unwrap().count(), 0);
+
+            // Те же моды игрок поставил сам с CurseForge: второй раз не ставим и не убираем
+            apply(&http, &inst.id, "makeup-ultra-fast-shaders", &|_, _| {}).await.unwrap();
+            let mut index = load_index(&inst.id);
+            let renamed = index.entries.into_values().enumerate().map(|(i, e)| IndexEntry { project_id: format!("cf:{i}"), ..e });
+            index.entries = renamed.map(|e| (e.project_id.clone(), e)).collect();
+            save_index(&inst.id, &index).unwrap();
+            std::fs::remove_file(dir.join(BACKUP)).unwrap();
+            let own = (sorted(), records());
+            apply(&http, &inst.id, "bsl-shaders", &|_, _| {}).await.unwrap();
+            assert_eq!((sorted(), records()), own, "{mc} {loader}");
+            undo(&inst.id).unwrap();
+            assert_eq!((sorted(), records()), own, "{mc} {loader}");
+            let conf = std::fs::read_to_string(dir.join("minecraft/config").join(&b.config)).unwrap();
+            assert_eq!(prop(&conf, "shaderPack"), Some(b.packs[0].as_str()));
+        }
+    }
+
+    /// Настоящая игра: ставим шейдеры кнопкой, заходим в копию мира и ждём, что Iris включит набор без ошибок.
+    /// HYTPOTCHI_HOME=<отдельная папка> HYT_WORLD=<папка мира> HYT_CASES="neoforge:1.21.1:bsl-shaders" \
+    ///   cargo test --lib shaders_in_game -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore = "запускает игру — только вручную"]
+    async fn shaders_in_game() {
+        std::env::var("HYTPOTCHI_HOME").expect("нужна отдельная папка данных");
+        let world = std::env::var("HYT_WORLD").unwrap();
+        let http = HttpClient::new().unwrap();
+        for case in std::env::var("HYT_CASES").unwrap().split_whitespace() {
+            let [loader, mc, slug] = case.split(':').collect::<Vec<_>>()[..] else { panic!("загрузчик:версия:шейдер") };
+            let inst = store::create("Ш", mc, Some(loader.into()), 2048, None).unwrap();
+            let dir = instance_path(&inst.id).unwrap();
+            apply(&http, &inst.id, slug, &|_, _| {}).await.unwrap();
+            let pack = read_backup(&dir).unwrap().packs[0].clone();
+            studio_history::copy_tree(Path::new(&world), &dir.join("minecraft/saves/w")).unwrap();
+            let options = "soundCategory_master:0.0\npauseOnLostFocus:false\nonboardAccessibility:false\ntutorialStep:none\n";
+            std::fs::write(dir.join("minecraft/options.txt"), options).unwrap();
+            // Набор собирается в потоке отрисовки. Строка о достижениях из того же потока значит, что он справился
+            let ready: (&[&str], _) = (&["Creating pipeline for dimension", " advancements"], std::time::Duration::from_secs(20));
+            let info = crate::engine::game::loader_matrix::run_case(&http, loader, mc, &dir, Some("w"), ready).await;
+            println!("{case} · {pack}: {info:?}\n  {}", dir.display());
+            info.unwrap();
+            let log = std::fs::read_to_string(dir.join("run.log")).unwrap();
+            assert!(log.contains(&format!("Using shaderpack: {pack}")), "{case}: набор не включился");
+            for bad in ["Failed to create shader rendering pipeline", "Failed to compile", "Shaders are disabled", "Failed to load the shaderpack"] {
+                assert!(!log.contains(bad), "{case}: {bad}");
+            }
+            let conf = dir.join("minecraft/config").join(read_backup(&dir).unwrap().config);
+            let conf = std::fs::read_to_string(conf).unwrap();
+            assert_eq!((prop(&conf, "enableShaders"), prop(&conf, "shaderPack")), (Some("true"), Some(pack.as_str())), "{case}: игра сбросила выбор");
         }
     }
 }
