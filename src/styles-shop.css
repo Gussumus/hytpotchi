@@ -409,3 +409,6 @@
   height: 12px;
   border-radius: 4px;
 }
+
+/* Предмет продаётся на время (ROADMAP 13) */
+.shop-card-until { font-size: 12px; color: var(--warn); }

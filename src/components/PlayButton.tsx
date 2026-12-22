@@ -2,9 +2,9 @@ import { useStore } from '../store'
 import type { Instance, LaunchProgress } from '../lib/types'
 import { IconPlay, IconStop } from './Icons'
 
-const STAGES = ['loader', 'version', 'java', 'client', 'libraries', 'assets', 'natives', 'account', 'starting', 'running']
+const STAGES = ['loader', 'version', 'java', 'client', 'libraries', 'assets', 'natives', 'account', 'worlds', 'starting', 'running']
 // Вес этапов: тяжёлые загрузки занимают больше полосы
-const WEIGHTS = [8, 2, 18, 6, 14, 38, 3, 3, 7, 1]
+const WEIGHTS = [8, 2, 18, 6, 14, 36, 3, 3, 2, 7, 1]
 
 export function progressPercent(p: LaunchProgress): number {
   const idx = Math.max(0, STAGES.indexOf(p.stage))

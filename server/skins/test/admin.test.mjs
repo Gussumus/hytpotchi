@@ -900,5 +900,57 @@ assert.ok(!brief({ files: { a: 'QUJD' }, password: 'p' }).includes('QUJD'))
   assert.ok(!jr.some((e) => e.op === 'moderation/reports'), 'просмотр не пишется')
 }
 
+// Ограниченные предметы и постоянные наборы (ROADMAP 13, 12)
+{
+  const sell = (id, from, to) => call('POST', '/api/admin/sales/window', { token: boss, body: { id, from, to } })
+  const buy = (item, to) => call('POST', '/api/shop/buy', { token: player, body: { nick: 'Player', item, ...(to && { to }) } })
+  const item = async (id, q = '') => (await call('GET', `/api/cosmetics/catalog${q}`)).body.items.find((c) => c.id === id)
+  assert.equal((await call('POST', '/api/admin/sales/window', { token: player, body: { id: 'angel_wings', to: 1 } })).status, 403)
+  assert.equal((await sell('nope', null, Date.now() + 1e6)).status, 400)
+  assert.equal((await sell('angel_wings', Date.now() + 2e6, Date.now() + 1e6)).status, 400)
+  const until = Date.now() + 86_400_000
+  assert.deepEqual((await sell('angel_wings', null, until)).body.windows, { angel_wings: { from: null, to: until } })
+  assert.equal((await item('angel_wings')).saleUntil, until)
+  // Счёт выставлен до конца продажи — после оплаты предмет выдаётся, даже если срок уже вышел
+  const early = await buy('angel_wings')
+  assert.equal(early.status, 200)
+  await sell('angel_wings', null, Date.now() - 1000)
+  assert.equal(await item('angel_wings'), undefined, 'старым лаунчерам не показываем')
+  assert.equal((await item('angel_wings', '?retired=1')).retired, true)
+  assert.equal((await buy('angel_wings')).status, 404)
+  assert.equal((await buy('angel_wings', 'Helper')).status, 404, 'и подарить нельзя')
+  assert.ok(!(await call('POST', '/api/admin/models/states', { token: boss, body: {} })).body.retired.includes('angel_wings'), 'в «снятые» не попадает')
+  await call('GET', `/api/shop/payment/${early.body.paymentId}`, { token: player })
+  assert.ok((await call('GET', '/api/cosmetics/Player')).body.owned.includes('angel_wings'))
+  await sell('angel_wings', Date.now() + 1e6, null)
+  assert.equal((await buy('angel_wings')).status, 404, 'продажа ещё не началась')
+
+  const three = ['fox_tail', 'cat_ears', 'cat_tail']
+  assert.equal((await call('POST', '/api/admin/sales/set', { token: boss, body: { set: { name: 'Мало', discount: 20, items: ['fox_tail'] } } })).status, 400)
+  const made = await call('POST', '/api/admin/sales/set', { token: boss, body: { set: { name: 'Лис', discount: 30, items: three } } })
+  assert.equal(made.status, 200)
+  const set = made.body.sets[0]
+  assert.ok(set.id.startsWith('set_') && made.body.windows.angel_wings, 'набор не стирает даты')
+  const price = (id) => CATALOG.find((c) => c.id === id).price
+  const now = (await call('GET', '/api/cosmetics/catalog')).body
+  assert.equal(now.items.find((c) => c.id === 'fox_tail').price, price('fox_tail'), 'по отдельности — обычная цена')
+  assert.equal(now.sales.length, 0, 'набор — не акция')
+  assert.equal(now.sets[0].bundle, `bundle_${set.id}`)
+  let b = await buy(`bundle_${set.id}`)
+  assert.equal(invoices.get(b.body.paymentId).amount, three.reduce((s, id) => s + Math.round(price(id) * 0.7), 0))
+  // Остался один предмет — скидки набора нет
+  await call('POST', '/api/admin/player/grant', { token: boss, body: { nick: 'Player', items: ['fox_tail', 'cat_ears'], item: 'fox_tail' } })
+  // Предмет набора вне дат — в набор не входит
+  await sell('cat_tail', null, Date.now() - 1000)
+  assert.deepEqual((await call('GET', '/api/cosmetics/catalog')).body.sets[0].items, ['fox_tail', 'cat_ears'])
+  await sell('cat_tail', null, null)
+  await call('GET', '/api/cosmetics/catalog')
+  const one = sales.bundleFor(set.id, ['fox_tail', 'cat_ears'], [])
+  assert.equal(one.price, price('cat_tail'))
+  await call('POST', '/api/admin/sales/unset', { token: boss, body: { id: set.id } })
+  assert.equal((await buy(`bundle_${set.id}`)).status, 404)
+  await sell('angel_wings', null, null)
+}
+
 globalThis.fetch = realFetch
 console.log('admin: все проверки пройдены')

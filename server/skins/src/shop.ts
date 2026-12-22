@@ -285,15 +285,17 @@ export async function createPayment(
   let price: number
   let name: string
   if (item.startsWith(BUNDLE_PREFIX)) {
-    const bundle = bundleFor(item.slice(BUNDLE_PREFIX.length), have, sales)
-    if (!bundle) throw new ShopError('Эта акция уже закончилась', 404)
-    if (bundle.items.length === 0) throw new ShopError('Все предметы этого набора уже куплены', 409)
-    // Предмет месяца Plus в набор не входит (не продаётся); подписчику — по каждому предмету бо́льшая из скидок
+    // Предмет месяца Plus в набор не входит (не продаётся) — исключаем до расчёта, чтобы скидка набора
+    // не досталась единственному оставшемуся; подписчику — по каждому предмету бо́льшая из скидок
     const exclusive = exclusiveItems(await plusConfig(env))
-    items = bundle.items.filter((id) => !exclusive.has(id))
+    const id = item.slice(BUNDLE_PREFIX.length)
+    if (bundleFor(id, have, sales)?.items.length === 0) throw new ShopError('Все предметы этого набора уже куплены', 409)
+    const bundle = bundleFor(id, [...have, ...exclusive], sales)
+    if (!bundle) throw new ShopError('Этого набора уже нет в продаже', 404)
+    items = bundle.items
     if (items.length === 0) throw new ShopError('В этом наборе не осталось предметов, которые можно купить', 409)
     const discount = await plusDiscountFor(env, nick)
-    price = items.reduce((sum, id) => sum + plusPrice(CATALOG.find((c) => c.id === id)?.price ?? 0, salePrice(id, sales) ?? 0, discount), 0)
+    price = items.reduce((sum, id) => sum + plusPrice(CATALOG.find((c) => c.id === id)?.price ?? 0, bundle.prices[id] ?? 0, discount), 0)
     if (price <= 0) throw new ShopError('Этот набор бесплатный', 400)
     name = `набор «${bundle.name}»`
   } else if (item === PLUS_ITEM) {

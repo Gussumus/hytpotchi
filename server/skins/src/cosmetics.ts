@@ -570,6 +570,27 @@ export function setRetired(ids: string[]) {
 }
 
 /**
+ * Ограниченные предметы (ROADMAP 13): продаются только в свои даты, у купивших остаются.
+ * Хранятся в хабе вместе с акциями (sales.ts), сюда их кладёт currentSales перед каждым ответом.
+ * В `retired` не записываются: список «снято с продажи» меняет только админ.
+ */
+export interface SellWindow {
+  /** Начало и конец, мс; null — без границы */
+  from: number | null
+  to: number | null
+}
+let WINDOWS: Record<string, SellWindow> = {}
+export function setWindows(windows: Record<string, SellWindow> = {}) {
+  WINDOWS = windows
+}
+export const windowOf = (id: string): SellWindow | undefined => (Object.hasOwn(WINDOWS, id) ? WINDOWS[id] : undefined)
+/** Сейчас не купить: снят админом или вне своих дат */
+export function offSale(id: string, now = Date.now()): boolean {
+  const w = windowOf(id)
+  return isRetired(id) || (!!w && ((w.from !== null && now < w.from) || (w.to !== null && now >= w.to)))
+}
+
+/**
  * Убраны полностью (владелец 2026-12-05: модельер переделывает старые модели): нет нигде — ни в
  * магазине, ни в лаунчере, ни на сайте, ни в игре, даже у купивших. Записи о покупках не стираются:
  * «Вернуть» — и предмет снова у тех, кто его покупал. KV `removed`.

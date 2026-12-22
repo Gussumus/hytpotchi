@@ -35,6 +35,8 @@
  *   sales/save {sale}                  → {holidays, custom}       создать или изменить свою акцию
  *   sales/delete {id}                  → {holidays, custom}
  *   sales/holiday {id, enabled}        → {holidays, custom}       включить / отключить праздник
+ *   sales/window {id, from, to}        → то же   даты продажи предмета; обе пустые — продаётся всегда
+ *   sales/set {set}, sales/unset {id}  → то же   постоянный набор: сохранить / удалить
  *   holiday                            → {config, active}         праздничное оформление (см. holiday.ts)
  *   holiday/set {mode?, gift?}         → {config, active}
  *   referral                           → {config, stats}          «Пригласи друга»: награды (referral.ts)
@@ -85,7 +87,7 @@ import {
   type ModelActor,
 } from './cosmetics-custom.ts'
 import type { Order } from './orders.ts'
-import { activeSales, cleanCustomSale, EMPTY_SALES, salesOverview, type SalesConfig } from './sales.ts'
+import { activeSales, applyShopConfig, cleanCustomSale, cleanSet, cleanWindow, EMPTY_SALES, salesOverview, type SalesConfig } from './sales.ts'
 import { activeHoliday, cleanHolidayConfig, EMPTY_HOLIDAY, type HolidayConfig } from './holiday.ts'
 import { downloadToken, listSnapshots, runBackup, type BackupEnv } from './backup.ts'
 import { EMPTY_MONITOR, telegram, type MonitorEnv, type MonitorState } from './monitor.ts'
@@ -157,6 +159,7 @@ export async function currentSales(env: AdminEnv) {
   if (env.FRIENDS) {
     try {
       config = (await hubAdmin<{ config: SalesConfig }>(env, 'sales')).config
+      applyShopConfig(config)
     } catch (e) {
       console.error('Акции: настройки недоступны', e)
     }
@@ -684,9 +687,12 @@ async function beforeOf(env: AdminEnv, op: string, body: Record<string, unknown>
     if (op === 'picks/save') return brief((await hubAdmin<{ picks: { title: string }[] }>(env, 'picks/list')).picks.map((p) => p.title))
     if (op === 'holiday/set') return brief((await hubAdmin<{ config: unknown }>(env, 'holiday')).config)
     if (op === 'referral/set') return brief((await hubAdmin<{ config: unknown }>(env, 'referral')).config)
-    if (op === 'sales/save' || op === 'sales/delete' || op === 'sales/holiday') {
+    if (['sales/save', 'sales/delete', 'sales/holiday', 'sales/window', 'sales/set', 'sales/unset'].includes(op)) {
       const { config } = await hubAdmin<{ config: SalesConfig }>(env, 'sales')
       const id = op === 'sales/save' ? (body.sale as Record<string, unknown> | undefined)?.id : body.id
+      if (op === 'sales/window') return brief(config.windows?.[String(id)] ?? null)
+      if (op === 'sales/set' || op === 'sales/unset')
+        return brief(config.sets?.find((s) => s.id === (op === 'sales/set' ? (body.set as Record<string, unknown> | undefined)?.id : id)) ?? null)
       if (op === 'sales/holiday') return brief({ enabled: !config.disabled.includes(String(id)) })
       return brief(config.custom.find((s) => s.id === id) ?? null)
     }
@@ -1353,6 +1359,9 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
       case 'sales':
       case 'sales/save':
       case 'sales/delete':
+      case 'sales/window':
+      case 'sales/set':
+      case 'sales/unset':
       case 'sales/holiday': {
         let { config } = await hubAdmin<{ config: SalesConfig }>(env, 'sales')
         if (op === 'sales/save') {
@@ -1365,6 +1374,22 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
           config = { ...config, custom: [...config.custom.filter((s) => s.id !== sale.id), sale] }
         } else if (op === 'sales/delete') {
           config = { ...config, custom: config.custom.filter((s) => s.id !== body.id) }
+        } else if (op === 'sales/window' || op === 'sales/set') {
+          try {
+            if (op === 'sales/window') {
+              const { id, window } = cleanWindow(body)
+              const windows = { ...config.windows }
+              delete windows[id]
+              config = { ...config, windows: window ? { ...windows, [id]: window } : windows }
+            } else {
+              const set = cleanSet((body.set ?? {}) as Record<string, unknown>, role.nick)
+              config = { ...config, sets: [...(config.sets ?? []).filter((s) => s.id !== set.id), set] }
+            }
+          } catch (e) {
+            return json({ error: (e as Error).message }, 400)
+          }
+        } else if (op === 'sales/unset') {
+          config = { ...config, sets: (config.sets ?? []).filter((s) => s.id !== body.id) }
         } else if (op === 'sales/holiday') {
           const id = String(body.id ?? '')
           const disabled = config.disabled.filter((x) => x !== id)

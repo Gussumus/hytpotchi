@@ -10,7 +10,7 @@
  */
 import type { StorageLike } from './hub.ts'
 import type { LedgerRow } from './money.ts'
-import { EMPTY_SALES, HOLIDAYS, MAX_CUSTOM_SALES, type SalesConfig } from './sales.ts'
+import { EMPTY_SALES, HOLIDAYS, MAX_CUSTOM_SALES, MAX_SETS, type SalesConfig } from './sales.ts'
 import { EMPTY_HOLIDAY, type HolidayConfig } from './holiday.ts'
 
 export const MAX_ADMINS = 20
@@ -483,6 +483,8 @@ export class AdminStore {
       // Закончившиеся акции не храним
       custom: config.custom.filter((s) => s.to > now).slice(-MAX_CUSTOM_SALES),
       disabled: [...new Set(config.disabled.filter((id) => HOLIDAYS.some((h) => h.id === id)))],
+      windows: config.windows ?? {},
+      sets: (config.sets ?? []).slice(-MAX_SETS),
     }
     await this.storage.put('sales', clean)
     return clean

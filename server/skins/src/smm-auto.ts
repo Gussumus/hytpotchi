@@ -4,7 +4,7 @@
  * Ошибки не мешают основному делу (объявлению, крону) — пост просто останется «ушёл не везде».
  */
 import { hubAdmin, type AdminEnv } from './admin-routes.ts'
-import { activeSales, EMPTY_SALES, type SalesConfig } from './sales.ts'
+import { activeSales, applyShopConfig, EMPTY_SALES, type SalesConfig } from './sales.ts'
 import { publishPost } from './smm-publish.ts'
 import { UPDATE_IMAGE, type AutoConfig, type AutoKind, type Channel, type ChannelConfig, type Post } from './smm.ts'
 
@@ -62,6 +62,7 @@ export async function autoCron(env: AutoEnv, f: Fetch = fetch, now = Date.now())
   const { auto } = await hubAdmin<{ auto: AutoConfig }>(env, 'smm/channels')
   if (auto.sale) {
     const { config } = await hubAdmin<{ config: SalesConfig }>(env, 'sales')
+    if (config) applyShopConfig(config)
     for (const s of activeSales(config ?? EMPTY_SALES, now)) {
       const text = `🎉 Акция «${s.name}»: −${s.discount}% на косметику до ${ruDate(s.until - 1)}. Заходите в лаунчер Hytpotchi → «Косметика».`
       await autoShare(env, 'sale', `sale:${s.id}:${s.until}`, text, auto.link, f)

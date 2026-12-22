@@ -132,6 +132,8 @@ function demoSpeedupSettings(applied: boolean) {
 /** Демо: «Общие настройки игры» */
 let demoSharedOptions = false
 let demoWorldCopies = 5
+const demoWindows: Record<string, { from: number | null; to: number | null }> = { santa_hat: { from: null, to: Date.now() + 2.5 * 86_400_000 } }
+let demoSets = [{ id: 'set_demon', name: 'Демон', discount: 25, items: ['horns', 'demon_wings', 'dragon_tail'] }]
 let demoCache = 140_000_000
 let sharedServer: string | null = null
 let sharedEnabled = true
@@ -947,7 +949,9 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       // Демо-акция: −20% на пару предметов
       const saleItems = ['crown', 'santa_hat', 'halo']
       const items = cosmeticsDemo.items.filter((c) => !demoRemoved.includes(c.id)).map((c) =>
-        demoRetired.includes(c.id)
+        c.id === 'santa_hat'
+          ? { ...c, price: Math.round(c.price * 0.8), basePrice: c.price, saleUntil: Date.now() + 2.5 * 86_400_000 }
+          : demoRetired.includes(c.id)
           ? { ...c, retired: true }
           : saleItems.includes(c.id) && c.price > 0
             ? { ...c, price: Math.round(c.price * 0.8), basePrice: c.price }
@@ -955,7 +959,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       )
       const sale = { id: 'newyear', name: 'Новый год', discount: 20, items: saleItems, until: Date.now() + 5 * 86_400_000, bundle: 'bundle_newyear' }
       const monthItem = demoPlusConfig.monthItem
-      return r({ ...cosmeticsDemo, items: items.map((c) => (c.id === monthItem ? { ...c, plusOnly: true } : c)), shop: true, sales: [sale], sale, plusPrice: 499, plusDiscount: 20 })
+      return r({ ...cosmeticsDemo, items: items.map((c) => (c.id === monthItem ? { ...c, plusOnly: true } : c)), shop: true, sales: [sale], sets: demoSets.map((s) => ({ ...s, bundle: `bundle_${s.id}` })), sale, plusPrice: 499, plusDiscount: 20 })
     }
     case 'holiday_get':
       return r({ holiday: demoHoliday() })
@@ -2352,6 +2356,20 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
     case 'sales/delete':
       demoCustomSales = demoCustomSales.filter((x) => x.id !== body.id)
       return demoSales()
+    case 'sales/window': {
+      const { id, from, to } = body as { id: string; from: number | null; to: number | null }
+      delete demoWindows[id]
+      if (from !== null || to !== null) demoWindows[id] = { from, to }
+      return demoSales()
+    }
+    case 'sales/set': {
+      const set = body.set as (typeof demoSets)[number]
+      demoSets = [...demoSets.filter((x) => x.id !== set.id), { ...set, id: set.id ?? `set_${Date.now().toString(36)}` }]
+      return demoSales()
+    }
+    case 'sales/unset':
+      demoSets = demoSets.filter((x) => x.id !== body.id)
+      return demoSales()
     default:
       return demoSales()
   }
@@ -2363,6 +2381,8 @@ function demoSales() {
       { id: 'halloween', name: 'Хеллоуин', discount: 15, items: ['horns', 'demon_wings', 'dragon_tail'], from: [10, 25], to: [11, 3], disabled: false, active: false },
     ],
     custom: demoCustomSales,
+    windows: { ...demoWindows },
+    sets: demoSets,
   }
 }
 

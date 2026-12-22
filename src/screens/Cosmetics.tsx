@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { activeAccount, useStore } from '../store'
 import { api, openExternal, type ThemeCard } from '../lib/ipc'
-import type { ActiveSale, CosmeticDef, PlusView, Purchase, SkinProfile } from '../lib/types'
+import type { ActiveSale, CosmeticDef, CosmeticSet, PlusView, Purchase, SkinProfile } from '../lib/types'
 import { dropPlusTheme, PLUS_ITEM, PlusBanner, plusPriceOf } from '../components/PlusPanel'
 import { SkinViewer3D } from '../components/SkinViewer3D'
 import { Modal } from '../components/Modal'
 import { IconCheck, IconCrown, IconExternal, IconGift, IconReceipt, IconRefresh } from '../components/Icons'
 import { PageHead } from '../components/PageHead'
+import { plural } from '../lib/format'
 import { CosmeticThumb } from '../components/CosmeticThumb'
 import { ThemesShop } from '../components/ThemesShop'
 import { Outfits } from '../components/Outfits'
@@ -75,6 +76,7 @@ export function Cosmetics() {
   const [plusPrice, setPlusPrice] = useState<number | null>(null)
   const [shopOpen, setShopOpen] = useState(false)
   const [sales, setSales] = useState<ActiveSale[]>([])
+  const [sets, setSets] = useState<CosmeticSet[]>([])
   const [themes, setThemes] = useState<ThemeCard[]>([])
   const [worn, setWorn] = useState<string[]>([])
   const [owned, setOwned] = useState<string[]>([])
@@ -136,6 +138,7 @@ export function Cosmetics() {
         setPlusPrice(cat.plusPrice ?? null)
         setShopOpen(!!cat.shop)
         setSales(cat.sales ?? [])
+        setSets(cat.sets ?? [])
         confirmedRef.current = state.items
         // Пока грузились, игрок уже что-то надел/снял — его выбор важнее
         if (!syncingRef.current) setWornBoth(state.items)
@@ -288,7 +291,7 @@ export function Cosmetics() {
   }
 
   /** Купить набор акции: всё, чего ещё нет, одним платежом */
-  async function buyBundle(sale: ActiveSale) {
+  async function buyBundle(sale: CosmeticSet) {
     if (!account) return
     setBusy(true)
     try {
@@ -313,7 +316,7 @@ export function Cosmetics() {
       setOwned(r.owned ?? [])
       if (r.status === 'succeeded') {
         setPaying(null)
-        const bundle = sales.find((s) => s.bundle === p.item)
+        const bundle = [...sales, ...sets].find((s) => s.bundle === p.item)
         const theme = themes.find((t) => t.id === p.item)
         const itemName = p.item === PLUS_ITEM ? 'Hytpotchi Plus' : catalog.find((c) => c.id === p.item)?.name ?? (theme ? `Тема «${theme.name}»` : 'Предмет')
         if (p.item === PLUS_ITEM) {
@@ -342,7 +345,7 @@ export function Cosmetics() {
       // Сеть моргнула — спросим ещё раз
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- wear читает свежее состояние сам
-  }, [account, catalog, sales, themes, toast, reloadPlus])
+  }, [account, catalog, sales, sets, themes, toast, reloadPlus])
 
   useEffect(() => {
     if (!paying) return
@@ -386,7 +389,7 @@ export function Cosmetics() {
         </button>
       </PageHead>
       {orderOpen && <CustomOrderModal accountId={account.id} onClose={() => setOrderOpen(false)} />}
-      {historyOpen && <PurchaseHistory accountId={account.id} catalog={catalog} sales={sales} themes={themes} onClose={() => setHistoryOpen(false)} />}
+      {historyOpen && <PurchaseHistory accountId={account.id} catalog={catalog} sales={[...sales, ...sets]} themes={themes} onClose={() => setHistoryOpen(false)} />}
 
       <div className="shop-layout">
         <section className="skin-stage shop-stage">
@@ -443,6 +446,7 @@ export function Cosmetics() {
                 </button>
               )}
               {!owns && current.plusOnly && <span className="muted small">Эксклюзив месяца: его получают подписчики Plus, купить нельзя</span>}
+              {!owns && current.saleUntil && <span className="shop-card-until">{leftText(current.saleUntil)}, потом купить будет нельзя</span>}
               {!owns && !current.plusOnly && paying?.item !== current.id && <span className="muted small">Покупка — навсегда, на аккаунт {account.username}</span>}
               {/* Подарок (ROADMAP 15): любому игроку Hytpotchi, оплата как обычно */}
               {shopOpen && current.price > 0 && !current.retired && !current.plusOnly && paying?.item !== current.id &&
@@ -541,6 +545,29 @@ export function Cosmetics() {
               </div>
             )
           })}
+          {sets.map((set) => {
+            // Как на сервере (bundleFor): скидка набора действует, пока покупают два предмета и больше
+            const left = set.items.map((id) => catalog.find((c) => c.id === id)).filter((c) => !!c && !owned.includes(c.id) && !c.plusOnly && !c.retired) as CosmeticDef[]
+            if (left.length < 2) return null
+            const single = left.reduce((acc, c) => acc + c.price, 0)
+            const sum = left.reduce((acc, c) => acc + Math.min(c.price, Math.max(1, Math.round(((c.basePrice ?? c.price) * (100 - set.discount)) / 100))), 0)
+            return (
+              <div key={set.id} className="sale-banner">
+                <div>
+                  <strong>Набор «{set.name}»</strong>
+                  <span className="muted small">{left.map((c) => c.name).join(', ')}</span>
+                </div>
+                <span className="spacer" />
+                {paying?.item === set.bundle ? (
+                  <span className="muted small">Ждём оплату…</span>
+                ) : (
+                  <button className="btn primary sm" disabled={busy || !shopOpen || paying !== null} onClick={() => buyBundle(set)}>
+                    Купить за {sum} ₽ {sum < single && <s className="old-price">{single}</s>}
+                  </button>
+                )}
+              </div>
+            )
+          })}
           {error && <div className="shared-status error">{error}</div>}
           {!error && shown.length === 0 && (
             <p className="muted small">{filter === 'mine' ? 'Тут появится купленное и надетое' : 'Пусто'}</p>
@@ -561,6 +588,7 @@ export function Cosmetics() {
                   <span className={`shop-card-price ${has(c) ? 'owned' : ''}`}>
                     <Price c={c} owned={owned.includes(c.id)} />
                   </span>
+                  {c.saleUntil && !has(c) && <span className="shop-card-until">{leftText(c.saleUntil)}</span>}
                   {on && (
                     <span className="shop-worn" title="Надето">
                       <IconCheck size={14} />
@@ -595,7 +623,7 @@ function PurchaseHistory({
 }: {
   accountId: string
   catalog: CosmeticDef[]
-  sales: ActiveSale[]
+  sales: CosmeticSet[]
   themes: ThemeCard[]
   onClose: () => void
 }) {
@@ -675,6 +703,14 @@ function PurchaseHistory({
       <p className="muted small">Оплатили, а предмета нет? Подождите 5 минут — сервер перепроверит оплату сам. Не появился — напишите админу и укажите время покупки.</p>
     </Modal>
   )
+}
+
+/** «Осталось 3 дня» у предмета, который продаётся на время */
+function leftText(until: number): string {
+  const hours = Math.max(0, Math.ceil((until - Date.now()) / 3600_000))
+  if (hours <= 24) return hours <= 1 ? 'Остался последний час' : `Осталось ${hours} ${plural(hours, 'час', 'часа', 'часов')}`
+  const days = Math.ceil(hours / 24)
+  return `${plural(days, 'Остался', 'Осталось', 'Осталось')} ${days} ${plural(days, 'день', 'дня', 'дней')}`
 }
 
 /** Цена: бесплатно / куплено / со скидкой (старая зачёркнута) / обычная */

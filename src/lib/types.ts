@@ -157,6 +157,8 @@ export interface CosmeticDef {
   meshes?: CosmeticMeshPart[]
   /** Снят с продажи: не купить, но у кого он есть — носят (виден только им) */
   retired?: boolean
+  /** Продаётся только до этого времени, мс (ROADMAP 13) */
+  saleUntil?: number
   /** Эксклюзив месяца Plus: не продаётся, его получают подписчики */
   plusOnly?: boolean
 }
@@ -300,6 +302,7 @@ export type LaunchStage =
   | 'assets'
   | 'natives'
   | 'account'
+  | 'worlds'
   | 'starting'
   | 'running'
 
@@ -633,6 +636,9 @@ export interface ActiveSale {
   /** id покупки набора: bundle_<акция> */
   bundle: string
 }
+
+/** Постоянный набор: вместе дешевле (ROADMAP 12). bundle — id покупки */
+export type CosmeticSet = Omit<ActiveSale, 'until'>
 
 /** Строка «Моих покупок» (ROADMAP 14): to — я подарил, from — мне подарили */
 export interface Purchase {

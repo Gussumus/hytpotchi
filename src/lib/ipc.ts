@@ -2,6 +2,7 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import type { HolidayInfo } from './holiday'
 import { listen } from '@tauri-apps/api/event'
 import type {
+  CosmeticSet,
   DiskUsage,
   PcReport,
   ActiveSale,
@@ -339,7 +340,7 @@ export const api = {
   capeSet: (accountId: string, capeId: string | null) => call<SkinProfile>('cape_set', { accountId, capeId }),
   hytpotchiCapeUpload: (accountId: string) => call<SkinProfile | null>('hytpotchi_cape_upload', { accountId }),
   hytpotchiCapeRemove: (accountId: string) => call<SkinProfile>('hytpotchi_cape_remove', { accountId }),
-  cosmeticsCatalog: () => call<{ version: number; shop?: boolean; items: CosmeticDef[]; sales?: ActiveSale[]; plusPrice?: number; plusDiscount?: number }>('cosmetics_catalog'),
+  cosmeticsCatalog: () => call<{ version: number; shop?: boolean; items: CosmeticDef[]; sales?: ActiveSale[]; sets?: CosmeticSet[]; plusPrice?: number; plusDiscount?: number }>('cosmetics_catalog'),
   /** Партнёрские серверы для «Главной» (ROADMAP 16) */
   partnerServers: () => call<{ servers: PartnerServerCard[]; bot: string | null }>('partner_servers'),
   /** События для «Главной» (ROADMAP 37) */

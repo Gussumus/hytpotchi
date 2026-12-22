@@ -5,6 +5,7 @@ import { api } from '../lib/ipc'
 import type { CosmeticDef } from '../lib/types'
 import { CosmeticsAdmin } from '../components/CosmeticsAdmin'
 import { ItemsStateAdmin } from '../components/ItemsStateAdmin'
+import { ShopScheduleAdmin } from '../components/ShopScheduleAdmin'
 import { HolidayAdmin } from '../components/HolidayAdmin'
 import { ReferralAdmin } from '../components/ReferralAdmin'
 import { ServerAdmin } from '../components/ServerAdmin'
@@ -385,6 +386,7 @@ function SalesTab({ accountId }: { accountId: string }) {
       <HolidayAdmin accountId={accountId} catalog={catalog} />
       <ReferralAdmin accountId={accountId} catalog={catalog} />
       <SalesPanel accountId={accountId} />
+      <ShopScheduleAdmin accountId={accountId} catalog={catalog} />
     </>
   )
 }

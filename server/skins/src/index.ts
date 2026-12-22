@@ -702,12 +702,12 @@ async function route(request: Request, env: Env): Promise<Response> {
       // Мод в игре получает и черновики модельеров — чтобы автор увидел свой на себе (и другие на нём)
       const forMod = (request.headers.get('user-agent') ?? '').startsWith('HytpotchiCosmetics/')
       // ?retired=1 — с предметами, снятыми с продажи (пометка retired): новый лаунчер и сайт показывают их купившим
-      const { items: all, sales, sale } = catalogWithSales(await currentSales(env), forMod, url.searchParams.get('retired') === '1')
+      const { items: all, sales, sale, sets } = catalogWithSales(await currentSales(env), forMod, url.searchParams.get('retired') === '1')
       // Предметы месяца Plus: в магазине не продаются (лаунчер показывает «только Plus»)
       const pc = await plusConfig(env)
       const exclusive = exclusiveItems(pc)
       const items = exclusive.size ? all.map((i) => (exclusive.has(i.id) ? { ...i, plusOnly: true } : i)) : all
-      const res = json({ version: CATALOG_VERSION, shop: shopEnabled(env), items, sales, sale, plusPrice: pc.price, plusDiscount: pc.discount }, 200, 'public, max-age=60')
+      const res = json({ version: CATALOG_VERSION, shop: shopEnabled(env), items, sales, sets, sale, plusPrice: pc.price, plusDiscount: pc.discount }, 200, 'public, max-age=60')
       res.headers.set('vary', 'user-agent')
       return cors(res)
     }
