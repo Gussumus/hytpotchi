@@ -99,6 +99,15 @@ test('подбор файла: «Все версии» и запрет разд�
   assert.equal(atm.type, 'modpack')
 })
 
+test('модпак: серверный пакет не выбирается вместо клиентского', async () => {
+  const { call } = fakeApi({
+    '/mods/7': { data: { id: 7, name: 'Pack', classId: 4471 } },
+    '/mods/7/files': { data: [file(71, 7, 'Pack-Server-1.1.zip', { isServerPack: true }), file(70, 7, 'Pack-1.1.zip')] },
+  })
+  const [pack] = await cfResolve(call, 7, {})
+  assert.equal(pack.fileId, 70)
+})
+
 test('файлы модпака: ссылки, типы и запрещённые файлы', async () => {
   const { call } = fakeApi({
     '/mods/files': (_u, init) => ({ data: JSON.parse(init.body).fileIds.map((id) => file(id, id * 10, 'f' + id + '.jar', id === 2 ? { downloadUrl: null } : {})) }),

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
-import { link, newChapter, newQuest, shapes, readBook, type Chapter, type Quest, type QuestBook } from '../lib/studioQuests'
+import { arrangeQuests, link, newChapter, newQuest, shapes, readBook, type Chapter, type Quest, type QuestBook } from '../lib/studioQuests'
 import {api,isTauri} from '../lib/ipc'
 import {writeCampaign} from '../lib/studioWizard'
 import {chapterDir,chapterPath,importChapter,exportChapter,taskKinds,rewardKinds} from '../lib/ftbQuests'
@@ -184,6 +184,9 @@ export function QuestEditor({instanceId,files,refresh,book,change,initialChapter
           const c=newChapter(book.chapters.length+1)
           change({...book,chapters:[...book.chapters,c]}); select(c.id); pick('')
         }}>+ Глава</button>
+        <button className="btn ghost sm" disabled={quests.length < 2} onClick={()=>{
+          try { update({quests:arrangeQuests(quests)}) } catch(e) { toast('error',(e as Error).message) }
+        }}>Выровнять по связям</button>
         <button className="btn primary sm" onClick={add}>+ Квест</button>
       </>}
       <button className="btn ghost sm" onClick={()=>show(!preview)}>{preview?'К правке':'Предпросмотр'}</button>

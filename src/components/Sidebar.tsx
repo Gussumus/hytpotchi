@@ -1,3 +1,7 @@
+import { useState } from 'react'
+import { Downloads, useDownloads } from './Downloads'
+import { Download, Images, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { Gallery } from './Gallery'
 import { activeAccount, useStore, type Screen } from '../store'
 import { loaderName } from '../lib/format'
 import { Avatar } from './Avatar'
@@ -21,6 +25,10 @@ const NAV: { id: Screen; label: string; icon: typeof IconHome }[] = [
 ]
 
 export function Sidebar() {
+  const [collapsed, collapse] = useState(() => localStorage.getItem('hyt.rail') === '1')
+  const [downloads, showDownloads] = useState(false)
+  const pending = useDownloads(s=>s.pending.length)
+  const [gallery, showGallery] = useState(false)
   const screen = useStore((s) => s.screen)
   const setScreen = useStore((s) => s.setScreen)
   const instances = useStore((s) => s.instances)
@@ -62,6 +70,12 @@ export function Sidebar() {
             </button>
           ))}
         </nav>
+        <button className="icon-btn" title="Загрузки" aria-label="Загрузки" onClick={()=>showDownloads(true)}><Download size={18}/>{pending || null}</button>
+        <button className="icon-btn" title="Галерея всех сборок" aria-label="Галерея всех сборок" onClick={() => showGallery(true)}><Images size={18}/></button>
+        <button className="icon-btn" title={collapsed?'Показать сборки':'Свернуть панель сборок'} aria-label="Панель сборок" aria-expanded={!collapsed} onClick={() => {
+          localStorage.setItem('hyt.rail', collapsed ? '0' : '1')
+          collapse(!collapsed)
+        }}>{collapsed?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}</button>
         <button
           className={`rail-account ${screen === 'accounts' ? 'on' : ''}`}
           onClick={() => setScreen('accounts')}
@@ -72,7 +86,9 @@ export function Sidebar() {
         </button>
       </div>
 
-      <div className="side-panel">
+      {downloads && <Downloads close={()=>showDownloads(false)}/>}
+      {gallery && <Gallery onClose={() => showGallery(false)}/>}
+      <div className="side-panel" style={collapsed ? {display:'none'} : undefined}>
         <button className="side-search" onClick={openQuickSearch} title="Быстрый поиск">
           <IconSearch size={15} />
           <span>Поиск</span>

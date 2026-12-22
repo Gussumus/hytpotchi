@@ -1,0 +1,19 @@
+[Unit]
+Description=Hytpotchi runner loopback bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=identity:/etc/hyt-runner-tunnel/id_ed25519
+LoadCredential=known_hosts:/etc/hyt-runner-tunnel/known_hosts
+# RUNNER_HOST: put the real address in the installed copy only, never in git.
+ExecStart=/usr/bin/ssh -F /dev/null -NT -o UserKnownHostsFile=%d/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o UpdateHostKeys=no -o ExitOnForwardFailure=yes -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -i %d/identity -L 127.0.0.1:18789:127.0.0.1:8789 hyt-tunnel@RUNNER_HOST
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

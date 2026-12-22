@@ -104,7 +104,7 @@ export function Skins() {
             profile ? (
               <>
                 <div className="skin-stage-preview">
-                  <SkinViewer3D
+                  <SkinViewer3D wardrobe
                     src={tryOn?.image ?? profile.skin}
                     slim={(tryOn?.variant ?? profile.variant) === 'slim'}
                     cape={activeCape?.image}

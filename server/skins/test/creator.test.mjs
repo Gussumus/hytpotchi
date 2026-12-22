@@ -249,13 +249,60 @@ test('runner queues verified bytes once and gates moderation by digest',async t=
  assert.equal((await call(alice,'testProgress',{digest})).stage,'Подготовка · место 1')
  await call(bob,'testProgress',{digest},404)
  status=200
- assert.equal((await call(alice,'testProgress',{digest})).complete,true)
+ answer={digest,passed:false,report:'Нет образа для этой версии игры и загрузчика'}
+ assert.deepEqual(await call(alice,'testProgress',{digest}),{complete:true,passed:false,stage:answer.report})
+ assert.equal((await call(admin,'list')).review.length,0)
  answer={passed:true,digest:'a'.repeat(64)}
+ await call(alice,'testProgress',{digest},503)
  await call(alice,'submit',body,400)
  answer={passed:false,digest}
  await call(alice,'submit',body,400)
  answer={passed:true,digest,report:'OK'}
- assert.equal((await call(alice,'submit',body)).state,'review')
+ assert.deepEqual(await call(alice,'testProgress',{digest}),{complete:true,passed:true,stage:'OK'})
+ // A successful game test alone must never create a submission or an invoice.
+ assert.deepEqual((await call(alice,'list')).mine,[])
+ assert.deepEqual((await call(admin,'list')).review,[])
+ await call(alice,'submit',{...body,version:'different'},400)
+ assert.deepEqual((await call(admin,'list')).review,[])
+ const first=await call(alice,'submit',body)
+ assert.equal(first.state,'review')
+ assert.equal((await call(alice,'submit',body)).id,first.id)
+ assert.deepEqual((await call(admin,'list')).review.map(r=>r.id),[first.id])
+ await call(admin,'review',{id:first.id,approve:false,reason:'Revise the description'})
+ assert.deepEqual((await call(admin,'list')).review,[])
+ const retry=await call(alice,'submit',{...body,description:'Revised'})
+ assert.equal(retry.state,'review')
+ assert.notEqual(retry.id,first.id)
+ assert.deepEqual((await call(admin,'list')).review.map(r=>r.id),[retry.id])
+ assert.deepEqual((await call(bob,'list')).catalog,[])
+ assert.equal(uploads,1)
+})
+test('preflight reveals runtime versions without disclosing queued submissions',async()=>{
+ const {env,call}=fixture()
+ const profiles=['1.20.1','1.20.1-forge-47.4.28']
+ env.CREATOR_CHECK.fetch=async req=>{
+   assert.equal(new URL(req.url).pathname,'/queue')
+   return Response.json({profiles:[...profiles,'/private',null],ready:true,paused:false,
+     jobs:[{digest:'private',stage:'private'}],capacity:1,free:45,blockers:['private']})
+ }
+ assert.equal((await call(alice,'list')).compatibilityCheck,true)
+ assert.deepEqual(await call(alice,'compatibility'),{profiles,ready:true,paused:false,full:true})
+ env.CREATOR_CHECK.fetch=async()=>Response.json({ready:true,capacity:4,jobs:[]})
+ assert.equal((await call(alice,'compatibility')).profiles,undefined)
+ env.CREATOR_CHECK.fetch=async()=>new Response(null,{status:503})
+ assert.match((await call(alice,'compatibility',{},503)).error,/Стенд/)
+})
+test('a failed store request returns actionable JSON and can be retried',async t=>{
+ const {env,call}=fixture()
+ const digest='a'.repeat(64),payload={size:1,digest,parts:[digest]}
+ env.CREATOR_VPS_TOKEN='unit'
+ let status=507
+ t.mock.method(globalThis,'fetch',async()=>new Response(null,{status}))
+ assert.match((await call(alice,'parts',payload,507)).error,/места/)
+ status=502
+ assert.match((await call(alice,'parts',payload,503)).error,/хранилище/i)
+ status=404
+ assert.deepEqual((await call(alice,'parts',payload)).missing,[0])
 })
 test('assistant requires consent, strips unrelated context and reserves one budget for all players',async t=>{
  const {env,call}=fixture()

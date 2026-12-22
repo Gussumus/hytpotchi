@@ -194,6 +194,13 @@ fn resolve(cat: &Catalog, game: &str, loader: &str, selected: &[String]) -> Resu
                     queue.push_back(id);
                 }
             }
+            // Medieval 2.0.6 (Forge 1.20.1) loads AutoConfig's ConfigData at startup.
+            if project.id == "xtbCwT29" && version.id == "yQaNbV2y"
+                && !needs.iter().any(|id| id == "9s6osm5g")
+            {
+                needs.push("9s6osm5g".into());
+                queue.push_back("9s6osm5g".into());
+            }
             walk.order.push(project.id.clone());
             walk.needs.insert(project.id.clone(), needs);
             walk.chosen.insert(project.id.clone(), version);
@@ -532,6 +539,21 @@ mod tests {
     }
 
     #[test]
+    fn medieval_requires_cloth_config_even_without_declared_deps() {
+        let mut cat = Catalog::default();
+        for (project, id) in [("xtbCwT29", "yQaNbV2y"), ("9s6osm5g", "t8TXrZvZ")] {
+            let mut v = version(id, project, "2025-01-01", json!([]));
+            v.game_versions = vec!["1.20.1".into()];
+            v.loaders = vec!["forge".into()];
+            add(&mut cat, project, vec![v]);
+        }
+        let Step::Ready(plan) = resolve(&cat, "1.20.1", "forge", &["xtbCwT29".into()]).unwrap()
+        else { panic!("expected both mods") };
+        assert!(picked(&plan).contains(&("t8TXrZvZ", true)));
+        assert_eq!(plan.mods.len(), 2);
+    }
+
+    #[test]
     fn dependencies_are_added_once() {
         let mut cat = Catalog::default();
         add(&mut cat, "a", vec![version("a1", "a", "1", json!([needs("lib")]))]);
@@ -761,7 +783,7 @@ async fn add_preset(http: &HttpClient, watcher: &GameWatcher, instance_id: &str,
     crate::engine::core::diskgate::check(wanted.iter().map(|w| w.2).sum())?;
     let mut report = PresetReport::default();
     for (title, name, size, sha1, url) in wanted {
-        let bytes = http.client.get(&url).send().await
+        let bytes = http.client.get(crate::engine::core::mirror::curseforge_url(&url)).send().await
             .with_context(|| format!("Не скачался {title}: нет связи с CurseForge"))?
             .error_for_status()?
             .bytes().await?;

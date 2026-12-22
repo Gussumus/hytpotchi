@@ -5,6 +5,7 @@ pub mod game;
 pub mod content;
 pub mod boost;
 pub mod repair;
+pub mod mod_updates;
 pub mod extras;
 pub mod profiles;
 pub mod skins;

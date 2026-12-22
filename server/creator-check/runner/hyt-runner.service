@@ -1,0 +1,33 @@
+[Unit]
+Description=Hytpotchi Creator Market isolated runner
+After=network-online.target
+ConditionPathExists=|/dev/kvm
+ConditionPathExists=|/etc/hyt-runner-tcg
+ConditionPathExists=|/etc/hyt-runner-gvisor
+
+[Service]
+User=hyt-runner
+SupplementaryGroups=kvm
+StateDirectory=hyt-runner
+StateDirectoryMode=0700
+LoadCredential=token:/etc/hyt-runner.key
+ExecStart=/usr/bin/python3 /opt/hyt-runner/runner.py
+Restart=on-failure
+RestartSec=10
+MemoryMax=8500M
+TasksMax=128
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

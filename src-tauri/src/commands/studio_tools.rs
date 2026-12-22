@@ -5,7 +5,7 @@ use super::{
 };
 use crate::engine::{
     accounts::{hytpotchi, session::AccountStore, vault::TokenVault},
-    core::http::HttpClient,
+    core::{http::HttpClient, route},
 };
 use crate::engine::{
     core::paths::*,
@@ -37,7 +37,8 @@ pub async fn creator_request(
 ) -> Result<Value, String> {
     let token = credentials(&store, &vault).await.map_err(err)?;
     let url = format!("{}/api/creator", hytpotchi::server().map_err(err)?);
-    let res = http
+    let can_retry = matches!(body["action"].as_str(), Some("list" | "compatibility" | "testProgress" | "media" | "assistantStatus" | "room.wait"));
+    let request = http
         .oneshot
         .post(url)
         .timeout(std::time::Duration::from_secs(
@@ -48,10 +49,10 @@ pub async fn creator_request(
             },
         ))
         .bearer_auth(token)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+        .json(&body);
+    // Mutations such as payments must never be resubmitted after a lost response.
+    let res = route::send(&http, request, can_retry).await
+        .map_err(|_| "Нет связи с сервисом Creator. Обновите список публикаций.".to_owned())?;
     if !res.status().is_success() {
         return Err(err(hytpotchi::server_error(res).await));
     }
@@ -131,14 +132,218 @@ fn inspect_pack(path: &Path) -> Result<Value> {
         }
         files.push(json!({"path":rel,"bytes":entry.size(),"source":"Архив","warning":warning}));
     }
-    Ok(json!({"files":files,"external":external,"local":local,"size":path.metadata()?.len()}))
+    Ok(json!({"files":files,"external":external,"local":local,"size":path.metadata()?.len(),
+        "dependencies":index["dependencies"]}))
 }
 
-async fn checked(response: reqwest::Response) -> Result<reqwest::Response> {
-    if !response.status().is_success() {
-        return Err(hytpotchi::server_error(response).await);
+fn mod_differences(path: &Path, dir: &Path, metadata: &mut Value, strict: bool) -> Result<Vec<String>> {
+    use crate::engine::profiles::studio_history::reject_link;
+    use sha1::{Digest, Sha1};
+    use std::collections::{BTreeSet, HashSet};
+
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path)?)?;
+    let index: Value = serde_json::from_reader(
+        zip.by_name("modrinth.index.json")?.take(2*1024*1024)
+    )?;
+    if metadata["review"].is_object() {
+        metadata["review"]["dependencies"] = index["dependencies"].clone();
     }
-    Ok(response)
+    let excluded: HashSet<_> = metadata["excluded"].as_array().into_iter()
+        .flatten().filter_map(Value::as_str).collect();
+    let mut expected = BTreeMap::new();
+    for file in index["files"].as_array().context("Нет списка файлов")? {
+        if let Some(name) = file["path"].as_str().and_then(|p| p.strip_prefix("mods/")) {
+            if name.ends_with(".jar") {
+                expected.insert(name.to_owned(), (file["fileSize"].as_u64().context("Нет размера файла")?,
+                    file["hashes"]["sha1"].as_str().map(str::to_owned)));
+            }
+        }
+    }
+    for i in 0..zip.len() {
+        let entry = zip.by_index_raw(i)?;
+        if let Some(name) = entry.name().strip_prefix("overrides/mods/").filter(|n| n.ends_with(".jar")) {
+            expected.insert(name.to_owned(), (entry.size(), None));
+        }
+    }
+    let mut changed = BTreeSet::new();
+    let mods = dir.join("minecraft/mods");
+    reject_link(&dir.join("minecraft"))?;
+    reject_link(&mods)?;
+    let exported = path.metadata()?.modified()?;
+    if mods.try_exists()? {
+        for item in std::fs::read_dir(mods)? {
+            let item = item?;
+            let name = item.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".jar") || excluded.contains(format!("mods/{name}").as_str())
+                || name.eq_ignore_ascii_case(crate::engine::skins::cosmetics::MOD_FILE) {
+                continue;
+            }
+            reject_link(&item.path())?;
+            if !item.file_type()?.is_file() { continue; }
+            let Some((size, sha)) = expected.remove(&name) else {changed.insert(name); continue};
+            let stat = item.metadata()?;
+            if size != stat.len() {
+                changed.insert(name);
+            } else if strict || stat.modified()? > exported {
+                let mut actual = Sha1::new();
+                std::io::copy(&mut std::fs::File::open(item.path())?, &mut actual)?;
+                let original = if let Some(sha) = sha {
+                    sha
+                } else {
+                    let mut hasher = Sha1::new();
+                    let mut source = zip.by_name(&format!("overrides/mods/{name}"))?;
+                    std::io::copy(&mut source, &mut hasher)?;
+                    hex::encode(hasher.finalize())
+                };
+                if !original.eq_ignore_ascii_case(&hex::encode(actual.finalize())) { changed.insert(name); }
+            }
+        }
+    }
+    changed.extend(expected.into_keys());
+    Ok(changed.into_iter().collect())
+}
+
+fn cached_export(path: &Path, dir: &Path, strict: bool) -> Result<Value> {
+    if !path.is_file() {
+        return Ok(json!({"cached":false}));
+    }
+    let mut metadata: Value = serde_json::from_slice(
+        &std::fs::read(path.with_extension("json")).context("Пересоберите архив, у копии нет описания")?,
+    )?;
+    // 3.0.x exports predate the compatibility check. Read the actual loader from
+    // the saved index. The version currently selected in Studio can be different.
+    let changed = mod_differences(path, dir, &mut metadata, strict)?;
+    let stale = !changed.is_empty() || metadata["repairRevision"].as_str() != repair::revision(dir)?.as_deref();
+    Ok(json!({"cached":true,"metadata":metadata,"stale":stale,"changedMods":changed}))
+}
+
+// Each transfer request addresses the archive or piece by its hash. A repeat is
+// safe even after a timeout. No payment or publication request goes via this path.
+async fn transfer_request(http: &HttpClient, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+    for attempt in 0..=2 {
+        let copy = request.try_clone().context("Не удалось подготовить передачу архива")?;
+        match route::send(http, copy, true).await {
+            Ok(response) if response.status().is_success() => return Ok(response),
+            Ok(response) if attempt < 2 && matches!(response.status().as_u16(), 408 | 500 | 502 | 503 | 504) => {}
+            Ok(response) => return Err(hytpotchi::server_error(response).await),
+            Err(_) if attempt == 2 => anyhow::bail!("Связь прервалась. Продолжите передачу с последней сохранённой части."),
+            Err(_) => {}
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(400 << attempt)).await;
+    }
+    unreachable!()
+}
+
+async fn upload_parts(
+    http: &HttpClient, base: &str, token: &str, path: &Path,
+    mut plan: Value, pause: &Pause, report: &(dyn Fn(u64,u64,&str) + Sync),
+) -> Result<Value> {
+    use std::io::{Seek, SeekFrom};
+    let client = &http.oneshot;
+    let timeout = std::time::Duration::from_secs(120);
+    let total = plan["size"].as_u64().context("Нет размера архива")?;
+    plan["action"] = json!("parts");
+    let mut missing = Vec::<u64>::new();
+    let mut offset = 0;
+    loop {
+        if *pause.1.borrow() {
+            return Ok(json!({"paused":true}));
+        }
+        plan["offset"] = json!(offset);
+        let status = transfer_request(http,
+            client
+                .post(base)
+                .timeout(timeout)
+                .bearer_auth(token)
+                .json(&plan),
+        )
+        .await?
+        .json::<Value>()
+        .await?;
+        missing.extend(serde_json::from_value::<Vec<u64>>(
+            status["missing"].clone(),
+        )?);
+        let Some(next) = status["next"].as_u64() else {
+            break;
+        };
+        ensure!(
+            next > offset && next < total.div_ceil(PART),
+            "Неверная позиция загрузки"
+        );
+        offset = next;
+    }
+    missing.sort_unstable();
+    missing.dedup();
+    let mut done = total;
+    for &i in &missing {
+        ensure!(i < total.div_ceil(PART), "Неверный номер части");
+        done = done
+            .checked_sub((total - i * PART).min(PART))
+            .context("Неверный список частей")?;
+    }
+    let mut file = std::fs::File::open(path)?;
+    for i in missing {
+        report(done, total, "Отправка");
+        if *pause.1.borrow() {
+            return Ok(json!({"paused":true}));
+        }
+        let offset = i * PART;
+        file.seek(SeekFrom::Start(offset))?;
+        let mut bytes = vec![0; (total - offset).min(PART) as usize];
+        file.read_exact(&mut bytes)?;
+        let hash = plan["parts"][i as usize].as_str().unwrap();
+        let len = bytes.len();
+        transfer_request(http,
+            client
+                .put(format!("{base}/files/{hash}/part"))
+                .timeout(timeout)
+                .bearer_auth(token)
+                .body(bytes),
+        )
+        .await?;
+        done += len as u64;
+        report(done, total, "Отправка");
+    }
+    drop(file);
+    report(total, total, "Сборка архива");
+    if *pause.1.borrow() {
+        return Ok(json!({"paused":true}));
+    }
+    plan["action"] = json!(if total > PART * 16 {
+        "queue"
+    } else {
+        "assemble"
+    });
+    let started = std::time::Instant::now();
+    let result = loop {
+        if *pause.1.borrow() {
+            return Ok(json!({"paused":true}));
+        }
+        ensure!(
+            started.elapsed().as_secs() < 900,
+            "Сервер ещё собирает архив. Продолжите загрузку позже."
+        );
+        let response = transfer_request(http,
+            client
+                .post(base)
+                .timeout(timeout)
+                .bearer_auth(token)
+                .json(&plan),
+        )
+        .await?
+        .json::<Value>()
+        .await?;
+        if response["pending"] != true {
+            break response;
+        }
+        report(total, total, "Сервер собирает архив");
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    };
+    ensure!(
+        result["digest"] == plan["digest"] && result["size"] == plan["size"],
+        "Не совпадает хеш архива"
+    );
+    Ok(result)
 }
 
 #[command]
@@ -155,7 +360,7 @@ pub async fn creator_pack(
     excluded: Option<Vec<String>>,
 ) -> Result<Value, String> {
     use sha2::{Digest, Sha256};
-    use std::io::{Seek, SeekFrom, Write};
+    use std::io::Write;
     use tauri::Emitter;
     let run = async {
         let account = store.active().context("Войдите в аккаунт Hytpotchi")?;
@@ -169,11 +374,8 @@ pub async fn creator_pack(
         let path = cache.join(format!("{key}.mrpack"));
         let manifest = path.with_extension("json");
         if action == "cached" {
-            let metadata = std::fs::read(&manifest)
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-
-            return Ok(json!({"cached":path.is_file(),"metadata":metadata}));
+            let dir = instance_path(&id)?;
+            return tokio::task::spawn_blocking(move || cached_export(&path, &dir, false)).await?;
         }
         let job = format!("creator-{id}");
         let pause = Pause::start(&job)?;
@@ -207,12 +409,14 @@ pub async fn creator_pack(
             if action == "prepare" {
                 let _guard = watcher.begin_prepare(&id).context("Закройте игру")?;
                 let (inst, meta) = project(&id)?;
-                exported = Some(
-                    json!({"name":inst.name,"version":meta.version,"description":meta.description}),
-                );
+                let excluded = excluded.unwrap_or_default();
+                exported = Some(json!({
+                    "name":inst.name,"version":meta.version,"description":meta.description,
+                    "excluded":excluded,"repairRevision":repair::revision(&instance_path(&id)?)?
+                }));
                 let temp = tempfile::tempdir_in(&cache)?;
                 let file = temp.path().join("export.mrpack");
-                crate::engine::profiles::export::export_selected(&http, &inst, &file, &|_, _, _| {},Some(&token),excluded.unwrap_or_default().into_iter().collect())
+                crate::engine::profiles::export::export_selected(&http, &inst, &file, &|stage,_,_| report(0,0,stage),Some(&token),excluded.into_iter().collect())
                     .await?;
                 let source=file.clone();
                 let review=tokio::task::spawn_blocking(move ||inspect_pack(&source)).await??;
@@ -221,7 +425,7 @@ pub async fn creator_pack(
                 std::fs::rename(file, &path)?;
             }
             let source = path.clone();
-            let mut plan = tokio::task::spawn_blocking(move || archive_plan(&source)).await??;
+            let plan = tokio::task::spawn_blocking(move || archive_plan(&source)).await??;
             let metadata = if let Some(mut item) = exported {
                 item["digest"] = plan["digest"].clone();
                 let tmp = manifest.with_extension("tmp");
@@ -229,117 +433,29 @@ pub async fn creator_pack(
                 std::fs::rename(tmp, &manifest)?;
                 item
             } else {
-                let item: Value = serde_json::from_slice(
-                    &std::fs::read(&manifest).context("Для старой копии нужен новый экспорт")?,
-                )?;
+                let source = path.clone();
+                let dir = instance_path(&id)?;
+                report(0,0,"Сверяем моды с сохранённой копией");
+                let mut cached = tokio::task::spawn_blocking(move || cached_export(&source, &dir, true)).await??;
+                ensure!(cached["stale"] == false, "Моды или настройки изменились. Пересоберите архив и снова проверьте файлы.");
+                let item = cached["metadata"].take();
                 ensure!(
                     item["digest"] == plan["digest"],
                     "Копия изменилась. Выполните новый экспорт"
                 );
                 item
             };
-            let total = plan["size"].as_u64().unwrap();
             if action=="prepare" {
                 return Ok(json!({"review":metadata["review"],"cached":true,"digest":metadata["digest"]}));
             }
             ensure!(digest.is_some() && digest.as_deref()==metadata["digest"].as_str() && metadata["review"].is_object(),"Сначала проверьте состав архива");
-            plan["action"] = json!("parts");
-            let mut missing = Vec::<u64>::new();
-            let mut offset = 0;
-            loop {
-                plan["offset"] = json!(offset);
-                let status = checked(
-                    client
-                        .post(&base)
-                        .timeout(timeout)
-                        .bearer_auth(&token)
-                        .json(&plan)
-                        .send()
-                        .await?,
-                )
-                .await?
-                .json::<Value>()
-                .await?;
-                missing.extend(serde_json::from_value::<Vec<u64>>(
-                    status["missing"].clone(),
-                )?);
-                let Some(next) = status["next"].as_u64() else {
-                    break;
-                };
-                ensure!(
-                    next > offset && next < total.div_ceil(PART),
-                    "Неверная позиция загрузки"
-                );
-                offset = next;
+            let mut result = upload_parts(&http, &base, &token, &path, plan, &pause, &report).await?;
+            if result["paused"] == true {
+                return Ok(result);
             }
-            let mut done = total;
-            for &i in &missing {
-                ensure!(i < total.div_ceil(PART), "Неверный номер части");
-                done = done
-                    .checked_sub((total - i * PART).min(PART))
-                    .context("Неверный список частей")?;
-            }
-            let mut file = std::fs::File::open(&path)?;
-            for i in missing {
-                report(done, total, "Отправка");
-                if *pause.1.borrow() {
-                    return Ok(json!({"paused":true}));
-                }
-                let offset = i * PART;
-                file.seek(SeekFrom::Start(offset))?;
-                let mut bytes = vec![0; (total - offset).min(PART) as usize];
-                file.read_exact(&mut bytes)?;
-                let hash = plan["parts"][i as usize].as_str().unwrap();
-                let len = bytes.len();
-                checked(
-                    client
-                        .put(format!("{base}/files/{hash}/part"))
-                        .timeout(timeout)
-                        .bearer_auth(&token)
-                        .body(bytes)
-                        .send()
-                        .await?,
-                )
-                .await?;
-                done += len as u64;
-            }
-            drop(file);
-            report(total, total, "Сборка архива");
-            if *pause.1.borrow() {
-                return Ok(json!({"paused":true}));
-            }
-            plan["action"] = json!(if total > PART * 16 {
-                "queue"
-            } else {
-                "assemble"
-            });
-            let started = std::time::Instant::now();
-            let mut result = loop {
-                ensure!(
-                    started.elapsed().as_secs() < 900,
-                    "Сервер ещё собирает архив. Продолжите загрузку позже."
-                );
-                let response = checked(
-                    client
-                        .post(&base)
-                        .timeout(timeout)
-                        .bearer_auth(&token)
-                        .json(&plan)
-                        .send()
-                        .await?,
-                )
-                .await?
-                .json::<Value>()
-                .await?;
-                if response["pending"] != true {
-                    break response;
-                }
-                report(total, total, "Сервер собирает архив");
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            };
             ensure!(
-                result["digest"] == plan["digest"],
-                "Не совпадает хеш архива"
+                metadata["repairRevision"].as_str() == repair::revision(&instance_path(&id)?)?.as_deref(),
+                "За время загрузки сборка изменилась. Пересоберите архив."
             );
             result["metadata"] = metadata;
             return Ok(result);
@@ -357,13 +473,11 @@ pub async fn creator_pack(
             if *pause.1.borrow() {
                 return Ok(json!({"paused":true}));
             }
-            let mut response = checked(
+            let mut response = transfer_request(&http,
                 client
                     .get(format!("{base}/files/{id}/{}", done / PART))
                     .timeout(timeout)
-                    .bearer_auth(&token)
-                    .send()
-                    .await?,
+                    .bearer_auth(&token),
             )
             .await?;
             let expected = (total - done).min(PART) as usize;
@@ -927,6 +1041,78 @@ pub async fn studio_audit(instance_id: String) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn creator_upload_resumes_over_http_after_pause_and_transient_error() -> Result<()> {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::TcpListener;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("upload.mrpack");
+        let mut bytes = vec![3; PART as usize];
+        bytes.extend_from_slice(b"tail");
+        std::fs::write(&path, &bytes)?;
+        let plan = archive_plan(&path)?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = format!("http://{}/api/creator", listener.local_addr()?);
+        let expected = plan.clone();
+        let server = tokio::spawn(async move {
+            for step in 0..6 {
+                let (stream, _) = listener.accept().await?;
+                let mut stream = BufReader::new(stream);
+                let mut request = String::new();
+                stream.read_line(&mut request).await?;
+                let mut len = 0;
+                loop {
+                    let mut line = String::new();
+                    if stream.read_line(&mut line).await? == 0 || line == "\r\n" {break;}
+                    if let Some(size) = line.to_lowercase().strip_prefix("content-length:") {
+                        len = size.trim().parse::<usize>()?;
+                    }
+                }
+                let mut data = vec![0; len];
+                stream.read_exact(&mut data).await?;
+                let result = match step {
+                    0 | 3 => {
+                        assert!(request.starts_with("POST /api/creator "));
+                        let cmd: Value = serde_json::from_slice(&data)?;
+                        assert_eq!(cmd["action"], "parts");
+                        assert_eq!(cmd["digest"], expected["digest"]);
+                        if step == 0 {json!({"missing":[1,0]})} else {json!({"missing":[1]})}
+                    }
+                    1 | 2 | 4 => {
+                        let i = usize::from(step == 4);
+                        let hash = expected["parts"][i].as_str().unwrap();
+                        assert!(request.starts_with(&format!("PUT /api/creator/files/{hash}/part ")));
+                        assert_eq!(data, bytes.chunks(PART as usize).nth(i).unwrap());
+                        json!({"size":data.len(),"digest":hash})
+                    }
+                    _ => {
+                        assert_eq!(serde_json::from_slice::<Value>(&data)?["action"], "assemble");
+                        json!({"digest":expected["digest"],"size":expected["size"]})
+                    }
+                };
+                let status = if step == 1 {"503 Service Unavailable"} else {"200 OK"};
+                let msg = result.to_string();
+                let frame = format!("HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{msg}",msg.len());
+                stream.get_mut().write_all(frame.as_bytes()).await?;
+            }
+            Ok::<_,anyhow::Error>(())
+        });
+        let http = HttpClient::new()?;
+        let job = "qa-market-upload";
+        let pause = Pause::start(job)?;
+        let stop = |done,_,_:&str| {
+            if done == PART {pack_pause(job.into(),true).unwrap();}
+        };
+        let result = upload_parts(&http,&endpoint,"demo",&path,plan.clone(),&pause,&stop).await?;
+        assert_eq!(result["paused"],true);
+        drop(pause);
+        let resumed = Pause::start(job)?;
+        let result = upload_parts(&http,&endpoint,"demo",&path,plan.clone(),&resumed,&|_,_,_|{}).await?;
+        assert_eq!(result["digest"],plan["digest"]);
+        server.await??;
+        Ok(())
+    }
+
     #[test]
     fn archive_review_counts_files_without_returning_config_values() -> Result<()> {
         use std::io::Write;
@@ -935,7 +1121,12 @@ mod tests {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&path)?);
         let opts = zip::write::FileOptions::default();
         zip.start_file("modrinth.index.json", opts)?;
-        let index = json!({"files":[{"path":"mods/a.jar","fileSize":123,"downloads":["https://edge.forgecdn.net/files/1/2/a.jar"]}]});
+        let sample = [7u8;123];
+        let mods = dir.path().join("minecraft/mods");
+        std::fs::create_dir_all(&mods)?;
+        std::fs::write(mods.join("a.jar"), sample)?;
+        use sha1::Digest;
+        let index = json!({"dependencies":{"minecraft":"1.20.1","forge":"47.4.28"},"files":[{"path":"mods/a.jar","fileSize":123,"hashes":{"sha1":hex::encode(sha1::Sha1::digest(sample))},"downloads":["https://edge.forgecdn.net/files/1/2/a.jar"]}]});
         zip.write_all(&serde_json::to_vec(&index)?)?;
         zip.start_file("overrides/config/demo.toml", opts)?;
         let config = b"password = 'example-private-value'";
@@ -948,6 +1139,28 @@ mod tests {
         assert_eq!(review["files"][0]["source"], "CurseForge");
         assert_eq!(review["files"][1]["warning"], true);
         assert!(!review.to_string().contains("example-private-value"));
+        assert_eq!(review["dependencies"],index["dependencies"]);
+        let manifest = path.with_extension("json");
+        std::fs::write(&manifest, br#"{"review":{"files":[]},"excluded":["private.txt"]}"#)?;
+        let saved = cached_export(&path, dir.path(), true)?;
+        assert_eq!(saved["metadata"]["review"]["dependencies"],index["dependencies"]);
+        assert_eq!(saved["metadata"]["excluded"][0], "private.txt");
+        assert_eq!(saved["stale"], false);
+        std::fs::write(mods.join("hytpotchi-cosmetics.jar"), b"managed")?;
+        assert_eq!(cached_export(&path, dir.path(), true)?["stale"], false);
+        std::fs::write(mods.join("cloth-config.jar"), b"new")?;
+        std::fs::write(mods.join("a.jar"), [1u8;123])?;
+        assert_eq!(cached_export(&path, dir.path(), true)?["changedMods"], json!(["a.jar", "cloth-config.jar"]));
+        std::fs::remove_file(mods.join("cloth-config.jar"))?;
+        std::fs::write(mods.join("a.jar"), sample)?;
+        repair::checkpoint(dir.path(), true, false, false)?;
+        assert_eq!(cached_export(&path, dir.path(), true)?["stale"], true);
+        let mut current = saved["metadata"].clone();
+        current["repairRevision"] = json!(repair::revision(dir.path())?);
+        std::fs::write(&manifest, serde_json::to_vec(&current)?)?;
+        assert_eq!(cached_export(&path, dir.path(), true)?["stale"], false);
+        repair::checkpoint(dir.path(), true, false, true)?;
+        assert_eq!(cached_export(&path, dir.path(), true)?["stale"], true);
         Ok(())
     }
     #[test]

@@ -72,8 +72,14 @@ pub async fn ensure_jar(http: &HttpClient) -> Result<PathBuf> {
     let latest = match latest {
         Ok(Ok(l)) => l,
         _ => {
-            // Без сети к сайту authlib-injector — играем с тем, что уже скачано
-            return cached_jar(&dir).context("Не удалось скачать authlib-injector (нужен для скинов)");
+            // Официальный GitHub Release v1.2.8 доступен независимо от сайта метаданных.
+            Latest {
+                version: "1.2.8".into(),
+                download_url: format!("{GITHUB}/v1.2.8/authlib-injector-1.2.8.jar"),
+                checksums: Checksums {
+                    sha256: "9c7f4343e6c82034958ffb48c14a2cb0c85928be7283103ce17da00c6d5a7b10".into(),
+                },
+            }
         }
     };
     if !latest.version.chars().all(|c| c.is_ascii_digit() || c == '.') {
@@ -92,14 +98,16 @@ pub async fn ensure_jar(http: &HttpClient) -> Result<PathBuf> {
     let mirror = format!("{GITHUB}/v{0}/authlib-injector-{0}.jar", latest.version);
     let result = match http.download_verified(&latest.download_url, &dest, expected.clone()).await {
         Ok(()) => Ok(()),
-        Err(_) => http.download_verified(&mirror, &dest, expected).await,
+        Err(_) if mirror != latest.download_url => http.download_verified(&mirror, &dest, expected).await,
+        Err(e) => Err(e),
     };
     match result {
         Ok(()) => {
             log::info!("authlib-injector {} скачан", latest.version);
             Ok(dest)
         }
-        Err(e) => cached_jar(&dir).ok_or(e).context("Не удалось скачать authlib-injector (нужен для скинов)"),
+        Err(e) => cached_jar(&dir).filter(|path| path != &dest).ok_or(e)
+            .context("Не удалось скачать authlib-injector (нужен для скинов)"),
     }
 }
 

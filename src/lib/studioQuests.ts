@@ -58,6 +58,27 @@ function checkGraph(quests: Quest[]) {
     }
   }
   if (queue.length !== quests.length) throw Error('Циклическая зависимость квестов')
+  return queue
+}
+
+/** Располагаем квесты после всех обязательных предшественников. */
+export function arrangeQuests(quests: Quest[]): Quest[] {
+  const nodes = new Map(quests.map(q => [q.id,q]))
+  const depth = new Map<string,number>()
+  const rows = new Map<number,number>()
+  const positions = new Map<string,{x:number;y:number}>()
+  for (const id of checkGraph(quests)) {
+    const q = nodes.get(id)!
+    const col = q.requires.reduce((n, pre) => Math.max(n, depth.get(pre)! + 1),0)
+    depth.set(id,col)
+    const row = rows.get(col) ?? 0
+    rows.set(col,row+1)
+    const x = 96 + col * 184
+    const y = 80 + row * 136
+    if (x > 10000 || y > 10000) throw Error('Слишком много квестов в одном ряду. Разделите главу.')
+    positions.set(id,{x,y})
+  }
+  return quests.map(q => ({...q,...positions.get(q.id)!}))
 }
 
 function validName(value: unknown): value is string {

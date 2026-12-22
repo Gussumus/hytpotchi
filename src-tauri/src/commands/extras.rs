@@ -12,6 +12,8 @@ use crate::engine::content::mrpack;
 use crate::engine::core::http::HttpClient;
 use crate::engine::core::paths::{instance_game_dir, instance_path, validate_segment};
 use crate::engine::profiles::store::Instance;
+use crate::engine::profiles::studio_history::reject_link;
+use crate::engine::game::GameWatcher;
 
 type CmdResult<T> = Result<T, String>;
 
@@ -54,7 +56,10 @@ pub async fn world_list(id: String) -> CmdResult<Vec<WorldInfo>> {
             .into_iter()
             .flatten()
             .flatten()
-            .filter(|e| e.path().join("level.dat").exists())
+            .filter(|e| !e.file_name().to_string_lossy().starts_with(".restore-")
+                && e.file_type().is_ok_and(|t| t.is_dir())
+                && reject_link(&e.path()).is_ok()
+                && e.path().join("level.dat").symlink_metadata().is_ok_and(|m| m.is_file()))
             .map(|e| {
                 let path = e.path();
                 let icon = std::fs::read(path.join("icon.png"))
@@ -78,30 +83,137 @@ pub async fn world_list(id: String) -> CmdResult<Vec<WorldInfo>> {
 
 fn world_path(id: &str, folder: &str) -> anyhow::Result<PathBuf> {
     // Имя папки мира может содержать почти что угодно, кроме разделителей и «..»
-    if folder.is_empty() || folder.contains(['/', '\\']) || folder == "." || folder == ".." {
+    if folder.is_empty() || folder.contains(['/', '\\', ':']) || folder.ends_with(['.', ' ']) {
         anyhow::bail!("Недопустимое имя мира");
     }
-    let path = instance_game_dir(id)?.join("saves").join(folder);
-    if !path.join("level.dat").exists() {
+    let game = instance_game_dir(id)?;
+    let saves = game.join("saves");
+    let path = saves.join(folder);
+    for entry in [&game, &saves, &path] { reject_link(entry)?; }
+    if !path.join("level.dat").symlink_metadata().is_ok_and(|m|m.is_file()) {
         anyhow::bail!("Мир не найден");
     }
     Ok(path)
 }
 
+#[command]
+pub async fn recent_world(id: String) -> CmdResult<Option<String>> {
+    let dir = instance_game_dir(&id).map_err(err)?.join("saves");
+    tokio::task::spawn_blocking(move || {
+        std::fs::read_dir(dir).ok()?.flatten().filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            if !entry.file_type().ok()?.is_dir() || name.starts_with(['.', '-']) { return None; }
+            reject_link(&entry.path()).ok()?;
+            let level = entry.path().join("level.dat").symlink_metadata().ok()?;
+            if !level.is_file() || level.len() == 0 { return None; }
+            Some((level.modified().ok()?, name))
+        }).max().map(|(_,name)| name)
+    }).await.map_err(|e| e.to_string())
+}
+
+#[command]
+pub async fn world_archives(id: String) -> CmdResult<Vec<String>> {
+    let dir = instance_path(&id).map_err(err)?.join("backups");
+    reject_link(&dir).map_err(err)?;
+    if !dir.exists() { return Ok(vec![]); }
+    let mut files = vec![];
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".zip") && entry.file_type().is_ok_and(|t| t.is_file()) {
+            files.push((entry.metadata().ok().and_then(|m| m.modified().ok()), name));
+        }
+    }
+    files.sort_unstable_by(|a,b| b.cmp(a));
+    Ok(files.into_iter().map(|(_,n)| n).collect())
+}
+
+fn restore_copy(src: &Path, saves: &Path) -> anyhow::Result<String> {
+    use anyhow::ensure;
+    use std::io::Read;
+    ensure!(src.symlink_metadata()?.is_file(), "Ожидается ZIP-файл");
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(src)?)?;
+    ensure!(zip.len() <= 200_000, "Слишком много файлов");
+    std::fs::create_dir_all(saves)?;
+    reject_link(saves)?;
+    let stage = tempfile::Builder::new().prefix(".restore-").tempdir_in(saves)?;
+    let mut remaining = 32u64 * 1024 * 1024 * 1024;
+    for i in 0..zip.len() {
+        let mut file = zip.by_index(i)?;
+        let rel = file.enclosed_name().ok_or_else(|| anyhow::anyhow!("Недопустимый путь в архиве"))?;
+        ensure!(rel.components().all(|p| matches!(p, std::path::Component::Normal(_)))
+            && !file.name().contains([':', '\\']), "Неверное имя файла");
+        let out = stage.path().join(rel);
+        if file.is_dir() { std::fs::create_dir_all(out)?; continue; }
+        if file.name() == "session.lock" { continue; }
+        let size = file.size();
+        ensure!(size <= remaining, "Мир больше 32 ГиБ");
+        std::fs::create_dir_all(out.parent().unwrap())?;
+        let mut dst = std::fs::File::create_new(out)?;
+        let copied = std::io::copy(&mut (&mut file).take(size+1), &mut dst)?;
+        ensure!(copied == size, "Ошибка размера файла");
+        if file.name() == "level.dat" {
+            // Unpacking an older save isn't a play session. Keep the date recorded
+            // by the launcher (ZIP stores whole even seconds).
+            use chrono::TimeZone;
+            let t = file.last_modified();
+            if let Some(date) = chrono::Utc.with_ymd_and_hms(
+                t.year().into(),t.month().into(),t.day().into(),t.hour().into(),
+                t.minute().into(),t.second().into()
+            ).single() {
+                dst.set_modified(std::time::SystemTime::from(date).min(std::time::SystemTime::now()))?;
+            }
+        }
+        remaining -= copied;
+    }
+    ensure!(stage.path().join("level.dat").metadata().is_ok_and(|m| m.is_file() && m.len()>0),
+        "В архиве отсутствует level.dat или файл пуст");
+    let name = format!("Recovered-{}-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"), &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let dest = saves.join(&name);
+    ensure!(!dest.exists(), "Папка уже существует");
+    std::fs::rename(stage.path(), dest)?;
+    Ok(name)
+}
+
+#[command]
+pub async fn world_restore(id: String, archive: String, watcher: State<'_, crate::engine::game::GameWatcher>) -> CmdResult<String> {
+    let guard = watcher.begin_prepare(&id).ok_or("Сборка занята. Завершите игру или дождитесь окончания операции.")?;
+    if !world_archives(id.clone()).await?.contains(&archive) { return Err("Архив не найден".into()); }
+    let src = instance_path(&id).map_err(err)?.join("backups").join(archive);
+    let game = instance_game_dir(&id).map_err(err)?;
+    reject_link(&game).map_err(err)?;
+    let saves = game.join("saves");
+    tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        restore_copy(&src, &saves)
+    }).await.map_err(|e| e.to_string())?.map_err(err)
+}
+
 /// Резервная копия мира в zip (instances/<id>/backups)
 #[command]
-pub async fn world_backup(id: String, folder: String) -> CmdResult<String> {
+pub async fn world_backup(id: String, folder: String, watcher: State<'_, GameWatcher>) -> CmdResult<String> {
+    backup_world(id, folder, &watcher).await
+}
+
+async fn backup_world(id: String, folder: String, watcher: &GameWatcher) -> CmdResult<String> {
+    let guard = watcher.begin_prepare(&id).ok_or("Сборка занята. Завершите игру или дождитесь окончания операции.")?;
     let src = world_path(&id, &folder).map_err(err)?;
     let backups = instance_path(&id).map_err(err)?.join("backups");
+    reject_link(&backups).map_err(err)?;
     let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
-    let safe: String = folder.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-    let dest = backups.join(format!("{safe}_{stamp}.zip"));
+    let safe: String = folder.chars().take(80).map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+    let dest = backups.join(format!("{safe}_{stamp}_{}.zip",&uuid::Uuid::new_v4().simple().to_string()[..8]));
     let out = dest.clone();
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let _guard = guard;
+        use chrono::{Datelike,Timelike};
         std::fs::create_dir_all(&backups)?;
-        let mut zip = zip::ZipWriter::new(std::fs::File::create(&out)?);
+        anyhow::ensure!(src.join("level.dat").metadata()?.len()>0, "Пустой level.dat. Сохраните копию папки мира вручную.");
+        let temp = tempfile::NamedTempFile::new_in(&backups)?;
+        let mut zip = zip::ZipWriter::new(temp);
         let opts = zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        for entry in walkdir::WalkDir::new(&src).into_iter().flatten() {
+        for entry in walkdir::WalkDir::new(&src).follow_root_links(false) {
+            let entry = entry?;
+            reject_link(entry.path())?;
             let rel = entry.path().strip_prefix(&src)?.to_string_lossy().replace('\\', "/");
             if rel.is_empty() || rel == "session.lock" {
                 continue;
@@ -109,11 +221,18 @@ pub async fn world_backup(id: String, folder: String) -> CmdResult<String> {
             if entry.file_type().is_dir() {
                 zip.add_directory(rel, opts)?;
             } else {
-                zip.start_file(rel, opts)?;
+                let mut options = opts;
+                if rel == "level.dat" {
+                    let t: chrono::DateTime<chrono::Utc> = entry.metadata()?.modified()?.into();
+                    if let Ok(date) = zip::DateTime::from_date_and_time(
+                        t.year() as u16,t.month() as u8,t.day() as u8,t.hour() as u8,t.minute() as u8,t.second() as u8
+                    ) { options = options.last_modified_time(date); }
+                }
+                zip.start_file(rel, options)?;
                 std::io::copy(&mut std::fs::File::open(entry.path())?, &mut zip)?;
             }
         }
-        zip.finish()?;
+        zip.finish()?.persist_noclobber(&out)?;
         Ok(())
     })
     .await
@@ -123,7 +242,8 @@ pub async fn world_backup(id: String, folder: String) -> CmdResult<String> {
 }
 
 #[command]
-pub async fn world_delete(id: String, folder: String) -> CmdResult<()> {
+pub async fn world_delete(id: String, folder: String, watcher: State<'_, GameWatcher>) -> CmdResult<()> {
+    let _guard = watcher.begin_prepare(&id).ok_or("Сборка занята. Завершите игру или дождитесь окончания операции.")?;
     let path = world_path(&id, &folder).map_err(err)?;
     std::fs::remove_dir_all(path).map_err(|e| e.to_string())
 }
@@ -433,4 +553,59 @@ pub async fn instance_set_cover(app: AppHandle, id: String) -> CmdResult<Option<
 #[command]
 pub async fn instance_clear_cover(id: String) -> CmdResult<Instance> {
     store::clear_cover(&id).map_err(err)
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use std::{fs,io::Write};
+
+    #[tokio::test]
+    #[ignore = "Требуется отдельная HYTPOTCHI_HOME и тестовый мир в instances/qa310"]
+    async fn saved_world_round_trip() {
+        let home = std::env::var("HYTPOTCHI_HOME").expect("требуется отдельная папка");
+        let dir = Path::new(&home).join("instances/qa310/minecraft/saves");
+        let original = dir.join("Original");
+        let level = fs::read(original.join("level.dat")).unwrap();
+        let watcher = GameWatcher::new();
+        let guard = watcher.begin_prepare("qa310").unwrap();
+        assert!(backup_world("qa310".into(),"Original".into(),&watcher).await.is_err());
+        drop(guard);
+        let archive = backup_world("qa310".into(),"Original".into(),&watcher).await.unwrap();
+        let name = restore_copy(Path::new(&archive), &dir).unwrap();
+        let restored_at = fs::metadata(dir.join(&name).join("level.dat")).unwrap().modified().unwrap();
+        let original_at = fs::metadata(original.join("level.dat")).unwrap().modified().unwrap();
+        assert!(original_at.duration_since(restored_at).unwrap().as_secs()<2);
+        for entry in walkdir::WalkDir::new(&original) {
+            let item = entry.unwrap();
+            if !item.file_type().is_file() || item.file_name() == "session.lock" { continue; }
+            let rel = item.path().strip_prefix(&original).unwrap();
+            assert_eq!(fs::read(item.path()).unwrap(), fs::read(dir.join(&name).join(rel)).unwrap(), "{}", rel.display());
+        }
+        assert_eq!(fs::read(original.join("level.dat")).unwrap(),level);
+        assert!(!dir.join(name).join("session.lock").exists());
+    }
+
+    #[test]
+    fn restores_separately_and_discards_invalid_archives() {
+        let root = tempfile::tempdir().unwrap();
+        let saves = root.path().join("saves");
+        fs::create_dir_all(saves.join("original")).unwrap();
+        fs::write(saves.join("original/level.dat"), b"keep").unwrap();
+        let src = root.path().join("world.zip");
+        for (entry, valid) in [("../escape", false), ("region/file", false), ("level.dat", true)] {
+            let mut zip = zip::ZipWriter::new(fs::File::create(&src).unwrap());
+            zip.start_file(entry, zip::write::FileOptions::default()).unwrap();
+            zip.write_all(b"archive").unwrap();
+            zip.finish().unwrap();
+            let result = restore_copy(&src, &saves);
+            if valid {
+                assert_eq!(fs::read(saves.join(result.unwrap()).join("level.dat")).unwrap(), b"archive");
+            } else {
+                assert!(result.is_err());
+                assert_eq!(fs::read_dir(&saves).unwrap().count(), 1);
+            }
+            assert_eq!(fs::read(saves.join("original/level.dat")).unwrap(), b"keep");
+        }
+    }
 }

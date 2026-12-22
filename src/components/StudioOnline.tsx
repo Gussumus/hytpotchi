@@ -1,7 +1,9 @@
 import {useEffect,useState,useRef} from 'react'
 import {api,openExternal,on,isTauri,type PackReview} from '../lib/ipc'
 import type {Instance,StudioProject} from '../lib/types'
+import {RepairModal} from './InstanceTools'
 import {rememberTab,useStore} from '../store'
+import {archiveDependencyProblem,archiveProfile,canRepairPack,profileTitle,publicationError,unsupportedProfile,type MarketStand} from '../lib/creatorMarket'
 import './StudioAdvanced.css'
 
 type Pack={id:string;pack:string;owner:string;nick:string;name:string;description:string;version:string;digest:string;size:number;rating:number;count:number;time:number;tags?:string[];images?:number;downloads?:number;comments?:{user:string;nick:string;text:string}[]}
@@ -42,7 +44,7 @@ function Feedback({id,own,send}:{id:string;own:boolean;send:(d:Record<string,unk
  <button disabled={!reason.trim()} className="btn ghost sm" onClick={()=>void send({action:'report',id,reason})}>Отправить жалобу владельцу</button></div>
 }
 type Profile={nick:string;score:number;bio:string;pro:boolean}
-type Data={uploadsEnabled?:boolean;admin:boolean;profile:Profile;profiles:Record<string,Profile>;me:string;catalog:Pack[];mine:Release[];review:Release[];base:number|null;rate:number}
+type Data={compatibilityCheck?:boolean;uploadsEnabled?:boolean;admin:boolean;profile:Profile;profiles:Record<string,Profile>;me:string;catalog:Pack[];mine:Release[];review:Release[];base:number|null;rate:number}
 const states:Record<string,string>={review:'На проверке',quote:'Цена утверждена',pending:'Ожидает оплаты',live:'Опубликовано',previous:'Прошлая версия',blocked:'Заблокировано',rejected:'Отклонено',withdrawn:'Снято'}
 const size=(n:number)=>(n/1048576).toFixed(2)+' МиБ'
 
@@ -55,7 +57,7 @@ function CheckReport({report}:{report:string}){
  </details>
 }
 
-type Stand={ready:boolean;blockers?:string[];paused:boolean;capacity:number;load:number|null;free:number;jobs:{digest:string;stage:string;bytes:number;position:number;active:boolean}[]}
+type Stand={profiles?:string[];ready:boolean;blockers?:string[];paused:boolean;capacity:number;load:number|null;free:number;jobs:{digest:string;stage:string;bytes:number;position:number;active:boolean}[]}
 function RunnerPanel(){
  const [info,setInfo]=useState<Stand>()
  const [error,setError]=useState('')
@@ -84,6 +86,7 @@ function RunnerPanel(){
    {error&&<span>{error}</span>}
    {info&&<>
      <strong>{info.paused?'Очередь на паузе':info.ready?'Принимает задания':'Приём недоступен'} · {info.jobs.length} из {info.capacity}</strong>
+     {info.profiles&&<span>Доступные версии · {info.profiles.map(profileTitle).join(', ')||'Нет готовых версий'}</span>}
      {info.blockers?.map(reason=><div role="status" key={reason}>{reason}</div>)}
      <small>Свободно {(info.free/1073741824).toFixed(1)} ГиБ · Средняя нагрузка за минуту {info.load??'—'}</small>
      {info.jobs.map(job=><div key={job.digest}><strong>№{job.position} · {job.stage}</strong>
@@ -92,6 +95,15 @@ function RunnerPanel(){
        <small>Текущий запуск завершится. Пауза действует на следующие задания.</small></div>
    </>}
  </section>
+}
+
+function PublicationSteps({step,free=false}:{step:number;free?:boolean}){
+ const labels=['Архив','Загрузка','Тестовый запуск','Модерация','Оплата','В каталоге']
+ return <ol className="market-steps" aria-label="Этапы публикации">
+   {labels.map((label,i)=>free&&i===4?null:<li key={label} aria-current={i===step?'step':undefined} className={i<step?'complete':''}>
+     {i<step?'✓ ':''}{label}
+   </li>)}
+ </ol>
 }
 
 export function StudioOnline({inst,project,view}:{inst?:Instance;project?:StudioProject;view?:'catalog'|'review'}){
@@ -105,6 +117,13 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
  const [cached,cache]=useState(false)
  const [review,setReview]=useState<PackReview>()
  const [verified,verify]=useState<string>()
+ const [reading,readCache]=useState(!!inst)
+ const [compatibility,showCompatibility]=useState<MarketStand>()
+ const [checking,checkStand]=useState(false)
+ const [standError,reportStand]=useState('')
+ const runtime=archiveProfile(review?.dependencies)
+ const [stale,showStale]=useState('')
+ const dependency=archiveDependencyProblem(review)
  const [excluded,exclude]=useState<string[]>([])
  const [fileQuery,searchFiles]=useState('')
  const [pausing,pause]=useState(false)
@@ -114,7 +133,16 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
    let active=true
    watch(undefined);cache(false);describeSnapshot('');setReview(undefined);verify(undefined);exclude([]);allow(false)
    update('');setTags('');setImages([]);stop('');notify('');warn('')
-   if(inst)void api.creatorPack('cached',inst.id).then(r=>{if(active&&r.cached){cache(true);setReview(r.metadata?.review);verify(r.metadata?.digest);describeSnapshot(r.metadata?r.metadata.name+' · '+r.metadata.version:'')}}).catch(()=>{})
+   if(inst)void api.creatorPack('cached',inst.id).then(r=>{
+     if(!active||!r.cached)return
+     cache(true);setReview(r.metadata?.review);exclude(r.metadata?.excluded??[])
+     describeSnapshot(r.metadata?r.metadata.name+' · '+r.metadata.version:'')
+     if(r.stale)showStale(r.changedMods?.length?
+       'Состав модов изменился. Пересоберите архив. Отличаются файлы '+r.changedMods.slice(0,5).join(', ')+(r.changedMods.length>5?' и ещё '+(r.changedMods.length-5):''):
+       'Сборка изменилась после ремонта или обновления. Пересоберите архив и снова проверьте файлы.')
+     else verify(r.metadata?.digest)
+   }).catch(()=>{if(active)warn('Не удалось прочитать сохранённую копию. Пересоберите архив.')})
+     .finally(()=>{if(active)readCache(false)})
    return ()=>{active=false}
  },[inst?.id])
  async function transfer(action:'resume'|'install',id:string,total?:number){
@@ -127,7 +155,10 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
      return result
    }finally{
      track(undefined)
-     if(action!=='install')await api.creatorPack('cached',id).then(r=>{cache(!!r.cached);describeSnapshot(r.metadata?r.metadata.name+' · '+r.metadata.version:'')}).catch(()=>{})
+     if(action!=='install')await api.creatorPack('cached',id).then(r=>{
+       cache(!!r.cached);describeSnapshot(r.metadata?r.metadata.name+' · '+r.metadata.version:'')
+       if(!r.cached||r.stale||r.metadata?.digest!==verified){verify(undefined);allow(false)}
+     }).catch(()=>{})
    }
  }
  const [data,set]=useState<Data&Extra>()
@@ -145,29 +176,57 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
  const [previous,update]=useState('')
  const [notice,notify]=useState('')
  const [testing,watch]=useState<{body:Record<string,unknown>;digest:string;instance:string}>()
+ const [repair,showRepair]=useState(false)
  const [stage,setStage]=useState('')
+ const [standRefresh,refreshStand]=useState(0)
+ useEffect(()=>{
+   if(!data?.compatibilityCheck||!runtime||!verified||data.uploadsEnabled===false){
+     checkStand(false);showCompatibility(undefined);reportStand('');return
+   }
+   let active=true
+   checkStand(true);reportStand('')
+   void api.creator<MarketStand>({action:'compatibility'}).then(status=>{
+     if(active)showCompatibility(status)
+   }).catch(()=>{
+     if(active){showCompatibility(undefined);reportStand('Не удалось узнать доступные версии. Повторите проверку или продолжите отправку.')}
+   }).finally(()=>{if(active)checkStand(false)})
+   return ()=>{active=false}
+ },[runtime,verified,data?.compatibilityCheck,data?.uploadsEnabled,standRefresh])
+ const missing=unsupportedProfile(runtime,compatibility)
  useEffect(()=>{
    if(!testing||testing.instance!==inst?.id)return
    let active=true
+   let retries=0
    let timer=setTimeout(poll,8000)
    async function poll(){
      if(!testing||!active)return
      try{
-       const status=await api.creator<{complete:boolean;stage:string}>({action:'testProgress',digest:testing.digest})
+       const status=await api.creator<{complete:boolean;stage?:string;passed?:boolean}>({action:'testProgress',digest:testing.digest})
        if(!active)return
+       retries=0
        if(!status.complete){
-         setStage(status.stage)
+         setStage(status.stage||'Ожидаем ответа стенда')
          timer=setTimeout(poll,8000)
          return
        }
        watch(undefined)
+       if(status.passed===false){
+         warn(publicationError(status.stage||'Сборка не прошла тестовый запуск',runtime))
+         return
+       }
        await run(()=>publish(testing.body,testing.digest,testing.instance))
      }catch(e){
-       if(active){watch(undefined);warn((e as Error).message+' · Нажмите «Загрузить или продолжить» для повторной проверки.')}
+       if(!active)return
+       if(++retries<=3){
+         setStage('Восстанавливаем связь со стендом · '+retries+' из 3')
+         timer=setTimeout(poll,8000*retries)
+         return
+       }
+       watch(undefined);warn(publicationError((e as Error).message,runtime)+' · Нажмите «Загрузить или продолжить» для повторной проверки.')
      }
    }
    return ()=>{active=false;clearTimeout(timer)}
- },[testing,inst?.id])
+ },[testing,inst?.id,runtime])
  const [selected,select]=useState('')
  useEffect(()=>{
    if(!data?.me||view==='review')return
@@ -214,17 +273,26 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
  async function prepare(){
    if(!inst||!project)return
    allow(false);verify(undefined)
-   const r=await api.creatorPack('prepare',inst.id,undefined,undefined,excluded)
-   setReview(r.review);cache(!!r.cached);verify(r.digest);searchFiles('')
-   describeSnapshot(inst.name+' · '+project.version)
+   track({job:'creator-'+inst.id,done:0,total:0,stage:'Подготовка архива'})
+   try{
+     const r=await api.creatorPack('prepare',inst.id,undefined,undefined,excluded)
+     setReview(r.review);cache(!!r.cached);verify(r.digest);searchFiles('');showStale('')
+     describeSnapshot(inst.name+' · '+project.version)
+   }finally{track(undefined)}
  }
  async function submit(){
    if(!inst||!project||!verified||!review)throw Error('Пересоберите архив и проверьте файлы.')
    if(!rights)throw Error('Подтвердите проверку файлов перед отправкой.')
-   const {digest,paused,metadata}=await transfer('resume',inst.id)
-   if(paused)return
-   if(!digest)throw Error('Сервер не подтвердил сборку архива')
-   await publish({action:'submit',name:metadata?.name??inst.name,version:metadata?.version??project.version,description:metadata?.description??project.description,digest,rights,previous,tags:tags.split(','),images},digest,inst.id)
+   if(dependency)throw Error(dependency)
+   if(missing)throw Error(publicationError('Нет образа для этой версии',runtime))
+   try{
+     const {digest,paused,metadata}=await transfer('resume',inst.id)
+     if(paused)return
+     if(!digest||digest!==verified)throw Error('Сервер не подтвердил сборку архива')
+     track({job:'submit-'+inst.id,done:0,total:0,stage:'Архив получен. Передаём на проверку'})
+     await publish({action:'submit',name:metadata?.name??inst.name,version:metadata?.version??project.version,description:metadata?.description??project.description,digest,rights,previous,tags:tags.split(','),images},digest,inst.id)
+   }catch(e){throw Error(publicationError(e instanceof Error?e.message:String(e),runtime))}
+   finally{track(undefined)}
  }
  async function publish(body:Record<string,unknown>,digest:string,instance:string){
    const result=await api.creator<{existing?:boolean;state:string;reason?:string}>(body).catch(e=>{
@@ -241,8 +309,8 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
      return
    }
    useStore.getState().toast('success',String(body.name)+' · проверка пройдена, заявка у модератора')
-   await api.creatorPack('finish',instance,undefined,digest).then(()=>cache(false)).catch(()=>warn('Не удалось очистить сохранённую копию архива'))
-   allow(false);show('Публикации');notify('Архив отправлен на проверку')
+   await api.creatorPack('finish',instance,undefined,digest).then(()=>{cache(false);setReview(undefined);verify(undefined)}).catch(()=>warn('Не удалось очистить сохранённую копию архива'))
+   allow(false);update('');show('Публикации');notify('Архив отправлен на проверку')
  }
  const favorite=(p:Pack)=>data?.prefs?.favorites.includes(p.pack)
  const following=(p:Pack)=>data?.prefs?.following.includes(p.owner)
@@ -267,7 +335,12 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
        }}>{pausing?'Пауза после текущей части…':'Пауза'}</button>}
      </>}
    </section>}
-   {error&&<section className="sa-panel" role="alert"><strong>Не удалось завершить действие</strong><span>{error}</span></section>}
+   {error&&<section className="sa-panel" role="alert"><strong>Не удалось завершить действие</strong><span>{error}</span>
+     {inline && inst && canRepairPack(error) && <>
+       <p>Проверьте локальную сборку «{inst.name}». После исправления пересоберите архив и снова проверьте его содержимое.</p>
+       <button className="btn primary sm" disabled={busy||!!testing} onClick={()=>showRepair(true)}>Починить сборку</button>
+     </>}
+   </section>}
    {notice&&<p>{notice}</p>}
    {testing&&<section className="sa-panel" role="status">
      <strong>{String(testing.body.name)} · {stage}</strong><progress style={{width:'100%'}}/>
@@ -281,6 +354,15 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
      {busy&&!progress&&'Подключение…'}
    </div>
    {!isTauri&&view!=='review'&&<p>Демо · передача 96 МиБ имитируется в браузере. Прогресс сохранится после обновления страницы. Файлы и деньги не отправляются.</p>}
+   {repair&&inst&&<RepairModal inst={inst} onClose={()=>{
+     showRepair(false)
+     // Сбрасываем копию, только если ремонт действительно изменил моды или настройки
+     void api.creatorPack('cached',inst.id).then(r=>{
+       if(r.cached&&!r.stale&&r.metadata?.digest)return
+       allow(false);verify(undefined)
+       showStale(r.cached?'После ремонта пересоберите архив, чтобы отправить свежую копию.':'')
+     }).catch(()=>{allow(false);verify(undefined);showStale('Пересоберите архив и снова проверьте файлы.')})
+   }}/>}
    {!inline&&feedback}
    {data&&<><fieldset disabled={busy||!!testing}>
      {!view&&<div className="sa-line">
@@ -338,6 +420,7 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
        </div>
        {inst&&project?<section className="sa-panel">
          <h3>{inst.name} · {project.version}</h3>
+         <PublicationSteps step={testing||progress?.job.startsWith('submit-')?2:verified&&!dependency?1:0} free={!!previous}/>
          <input value={tags} onChange={e=>setTags(e.target.value)} placeholder="До 6 тегов через запятую, например RPG, магия"/>
          <label>Обложка и до трёх скриншотов<input type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={async e=>{
            const files=Array.from(e.target.files??[])
@@ -351,9 +434,14 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
          </select>
          <p>{previous?'Обновление бесплатно':data.base?data.rate?'Предварительно от '+data.base+' ₽ + '+data.rate+' ₽ за МБ. Цена подтверждается отдельно.':'Публикация стоит '+data.base+' ₽ после одобрения. Размер архива не влияет на цену.':'Тариф пока не задан'}</p>
          {data.uploadsEnabled===false&&<p role="status">Приём сборок пока закрыт. Профиль и каталог доступны.</p>}
-         <button className="btn ghost sm" disabled={busy} onClick={()=>{
+         <button className="btn ghost sm" disabled={busy||reading} onClick={()=>{
            if(!cached||confirm('Заменить сохранённую копию новым экспортом?'))void run(prepare)
-         }}>{review||cached?'Пересобрать архив':'Рассчитать размер и проверить файлы'}</button>
+         }}>{reading?'Ищем сохранённый архив…':review||cached?'Пересобрать архив':'Рассчитать размер и проверить файлы'}</button>
+         {stale&&<div className="info-box warn" role="alert">{stale}</div>}
+         {dependency&&!stale&&<div className="info-box warn" role="alert">
+           <span>{dependency}</span>
+           <button className="btn ghost sm" onClick={()=>showRepair(true)}>Починить сборку</button>
+         </div>}
          {review&&<>
            <strong>На сервере {size(review.size)} · По ссылкам {size(review.external)}</strong>
            <p>До сжатия в архиве {size(review.local)}. Всего файлов {review.files.length}.</p>
@@ -369,12 +457,21 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
                  }}/> {f.warning?'⚠ Возможны личные данные · ':''}{f.path} · {f.source} · {size(f.bytes)}
                </label>)}
            </div>
-           {!verified&&<p>Пересоберите архив для проверки размера и состава.</p>}
+           {!verified&&!stale&&<p>Пересоберите архив для проверки размера и состава.</p>}
          </>}
          <label style={{display:'flex',flexDirection:'row',alignItems:'flex-start',gap:8}}><input style={{width:'auto',flex:'none'}} type="checkbox" disabled={!verified||!review||busy} checked={rights} onChange={e=>allow(e.target.checked)}/> Проверил содержимое .mrpack, включая конфиги и скрипты. Личных данных нет, права на распространение есть.</label>
          <p>До 512 МиБ · части по 3 МиБ. После паузы или сбоя можно продолжить с сохранённой копии.</p>
          {cached&&<>
            <p>Сохранённая копия {snapshot}. Изменения после экспорта в неё не войдут.</p>
+           {runtime&&verified&&<div className={'info-box'+(missing||standError?' warn':'')} role="status">
+             <strong>{profileTitle(runtime)}</strong>
+             {checking?'Проверяем совместимость со стендом…':missing?<>
+               <span>{publicationError('Нет образа для этой версии',runtime)}</span>
+               <small>Доступно сейчас · {compatibility?.profiles?.map(profileTitle).join(', ')||'Нет готовых версий'}</small>
+             </>:standError||!compatibility?standError:
+               <span>{!compatibility.ready?'Стенд временно недоступен.':compatibility.paused?'Очередь на паузе.':compatibility.full?'Очередь заполнена.':compatibility.profiles?'Стенд поддерживает эту версию.':'Версия проверится на сервере.'}</span>}
+             {data.compatibilityCheck&&data.uploadsEnabled!==false&&<button className="btn ghost sm" disabled={busy||checking} onClick={()=>{warn('');refreshStand(n=>n+1)}}>Проверить ещё раз</button>}
+           </div>}
            {data.uploadsEnabled===false ? <div className="info-box warn" role="status">
              <strong>Сервер пока не принимает сборки</strong>
              <span>Копия сохранена на компьютере. Пересобирать её не нужно. Когда приём откроется, можно будет продолжить загрузку.</span>
@@ -382,9 +479,9 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
            </div> : <>
              {!data.base&&<p role="status">Загрузка недоступна, пока не настроен тариф публикации.</p>}
              {!review&&<p role="alert">У сохранённой копии нет списка файлов. Нажмите «Пересобрать архив».</p>}
-             {verified&&review&&!rights&&!!data.base&&!testing&&<p role="status">Для загрузки проверьте файлы и поставьте галочку «Проверил содержимое .mrpack» выше.</p>}
-             <button className="btn primary sm" disabled={busy||!verified||!review||review.size>512*1048576||!rights||!data.base} onClick={()=>void run(submit)}>
-               {testing?'Идёт проверка…':progress?progress.stage+'…':busy?'Обработка…':'Загрузить или продолжить'}
+             {verified&&review&&!dependency&&!missing&&!rights&&!!data.base&&!testing&&<p role="status">Для загрузки проверьте файлы и поставьте галочку «Проверил содержимое .mrpack» выше.</p>}
+             <button className="btn primary sm" disabled={busy||checking||missing||!!dependency||!verified||!review||review.size>512*1048576||!rights||!data.base} onClick={()=>void run(submit)}>
+               {testing?'Идёт проверка…':progress?progress.stage+'…':busy?'Обработка…':stale||!verified?'Нужна новая копия архива':missing?'Версия пока не поддерживается':dependency?'Проверьте зависимости':'Загрузить или продолжить'}
              </button>
            </>}
          </>}
@@ -396,11 +493,20 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
      {inline&&<>
        {data.mine.length>0&&<section className="sa-panel">
          <strong>Все версии · {data.mine.length}</strong>
+         {data.mine.length>1&&<details>
+           <summary>Установки по версиям</summary>
+           {data.mine.slice().sort((a,b)=>(b.downloads??0)-(a.downloads??0)).map(r=>
+             <div key={r.id} className="task310"><span>{r.name} · {r.version}</span>
+               <progress max={Math.max(1,...data.mine.map(m=>m.downloads??0))} value={r.downloads??0}/>
+               <strong>{r.downloads??0}</strong>
+             </div>)}
+         </details>}
          <span>Начали скачивание {data.mine.reduce((n,r)=>n+(r.starts??0),0)} · Установок {data.mine.reduce((n,r)=>n+(r.downloads??0),0)}</span>
          <small>Один игрок учитывается один раз для каждой версии. Начала скачиваний считаются с момента обновления сервиса.</small>
        </section>}
        {data.mine.map(r=><article className="sa-panel" key={r.id}>
          <strong>{r.name} · {r.version} · {states[r.state]}</strong>
+         {['review','quote','pending','live'].includes(r.state)&&<PublicationSteps step={r.state==='review'?3:r.state==='live'?6:4} free={r.state==='live' && !r.paidAt}/>}
          <small>Начали скачивание {r.starts??0} · Установок {r.downloads??0} · {r.paidAt?'Оплачено '+r.price+' ₽':''}</small>
          {r.state==='quote'&&<form onSubmit={e=>{e.preventDefault();void send({action:'redeem',id:r.id,code:new FormData(e.currentTarget).get('code')})}}><input name="code" required placeholder="Код бесплатной публикации"/><button className="btn ghost sm">Применить код</button></form>}
          {r.state==='review'&&<p>Заявка отправлена. Дождитесь решения владельца.</p>}

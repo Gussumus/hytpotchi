@@ -341,6 +341,21 @@ async fn check_mods(http: &HttpClient, ctx: &mut Context_) {
         }
     }
 
+    // Medieval's Forge metadata omits the AutoConfig dependency.
+    if loader == "forge" && ctx.instance.game_version == "1.20.1"
+        && by_id.get("medieval").is_some_and(|files| files.iter().any(|(n, _)| n == "medieval-1.20.1-2.0.6.jar"))
+        && !by_id.contains_key("cloth_config") && !by_id.contains_key("cloth-config")
+        && !jars.iter().any(|(n, _)| n.to_lowercase().starts_with("cloth-config"))
+    {
+        let mut f = Found::new(problem(
+            "dependency:9s6osm5g".into(), "mods", "Medieval требует Cloth Config API".into(),
+            "Без библиотеки AutoConfig игра может закрыться при запуске с ошибкой ConfigData.".into(),
+            "Установим Cloth Config API для Forge 1.20.1", true,
+        ));
+        f.replace_project = Some("9s6osm5g".into());
+        ctx.found.push(f);
+    }
+
     // Один и тот же мод дважды (обычно старая и новая версия)
     for (id, files) in by_id.iter().filter(|(_, f)| f.len() > 1) {
         // Оставляем поставленный лаунчером, иначе самый свежий файл
@@ -383,9 +398,33 @@ async fn check_mods(http: &HttpClient, ctx: &mut Context_) {
 struct HashVersion {
     project_id: String,
     #[serde(default)]
+    dependencies: Vec<super::content::MrDependency>,
+    #[serde(default)]
     game_versions: Vec<String>,
     #[serde(default)]
     loaders: Vec<String>,
+}
+
+fn missing_projects(found: &HashMap<String, HashVersion>, game: &str, loaders: &[String]) -> BTreeMap<String, String> {
+    let present: HashSet<_> = found.values().map(|v| v.project_id.as_str()).collect();
+    let mut missing = BTreeMap::new();
+    let mut pinned = HashSet::new();
+    for (hash, version) in found {
+        if !version.game_versions.iter().any(|g| g == game) || !version.loaders.iter().any(|l| loaders.contains(l)) {
+            continue;
+        }
+        for dep in &version.dependencies {
+            let Some(id) = &dep.project_id else { continue };
+            if dep.dependency_type != "required" || present.contains(id.as_str()) { continue; }
+            if dep.version_id.is_some() {
+                pinned.insert(id.clone());
+            } else {
+                missing.insert(id.clone(), hash.clone());
+            }
+        }
+    }
+    missing.retain(|id, _| !pinned.contains(id));
+    missing
 }
 
 async fn check_mod_versions(http: &HttpClient, ctx: &mut Context_, jars: &[(String, PathBuf)]) -> Result<()> {
@@ -409,6 +448,36 @@ async fn check_mod_versions(http: &HttpClient, ctx: &mut Context_, jars: &[(Stri
 
     let game = ctx.instance.game_version.clone();
     let loaders = loaders_for(&ctx.instance, "mod")?;
+    let mut missing = missing_projects(&found, &game, &loaders);
+    let index = load_index(&ctx.instance.id);
+    missing.retain(|id, _| {
+        !ctx.found.iter().any(|f| f.replace_project.as_ref() == Some(id))
+            && !index.entries.get(id).is_some_and(|e| jars.iter().any(|(n,_)| n == &e.filename))
+    });
+    if !missing.is_empty() {
+        #[derive(Deserialize)]
+        struct Summary { id: String, title: String, project_type: String }
+        let ids = serde_json::to_string(&missing.keys().collect::<Vec<_>>())?;
+        let url = format!("{API}/projects?ids={}", urlencoding::encode(&ids));
+        match http.get_json::<Vec<Summary>>(&url).await {
+            Ok(projects) => {
+                for project in projects {
+                    if project.project_type != "mod" { continue; }
+                    let Some(owner) = missing.get(&project.id).and_then(|h| by_hash.get(h)) else { continue };
+                    let mut f = Found::new(problem(
+                        format!("dependency:{}", project.id), "mods",
+                        format!("Не найдена зависимость «{}»", project.title),
+                        format!("Нужна для {}. Проверьте, нет ли копии из другого каталога или внутри другого мода.", owner.0),
+                        "Подберём подходящую версию на Modrinth и установим", false,
+                    ));
+                    f.replace_project = Some(project.id);
+                    ctx.found.push(f);
+                }
+            }
+            Err(_) => ctx.checked.push("Не удалось получить сведения о зависимостях".into()),
+        }
+    }
+    ctx.checked.push(format!("Распознано модов на Modrinth: {} из {}. Точные привязки версий проверяйте вручную.", found.len(), jars.len()));
     let mut sorted: Vec<(&String, &HashVersion)> = found.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(b.0));
     for (hash, v) in sorted {
@@ -553,6 +622,113 @@ fn move_to_backup(file: &Path, game: &Path, backup: &Path) -> Result<()> {
     Ok(())
 }
 
+// Снимок хранится отдельно от истории Studio. При откате текущее состояние
+// становится новой точкой возврата в той же транзакции.
+const UNDO: &str = "repair-undo";
+
+fn checkpoint_paths(mods: bool, options: bool) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if mods { paths.extend(["minecraft/mods".into(), "content.json".into()]); }
+    if options { paths.extend(["minecraft/options.txt".into(),"minecraft/config".into()]); }
+    paths
+}
+
+fn copy_repair_files(from: &Path, to: &Path, paths: &[PathBuf]) -> Result<()> {
+    use crate::engine::profiles::studio_history::{copy_tree, reject_link};
+    reject_link(from)?;
+    reject_link(&from.join("minecraft"))?;
+    std::fs::create_dir_all(to.join("minecraft"))?;
+    for rel in paths {
+        let path = from.join(rel);
+        reject_link(&path)?;
+        if path.try_exists()? {
+            if path.is_dir() {
+                copy_tree(&path, &to.join(rel))?;
+            } else {
+                std::fs::copy(path, to.join(rel))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn inventory(dir: &Path, paths: &[PathBuf]) -> Result<BTreeMap<PathBuf,u64>> {
+    let mut files = BTreeMap::new();
+    for rel in paths {
+        let path = dir.join(rel);
+        if !path.try_exists()? { continue; }
+        for item in walkdir::WalkDir::new(path) {
+            let item = item?;
+            crate::engine::profiles::studio_history::reject_link(item.path())?;
+            if item.file_type().is_file() {
+                files.insert(item.path().strip_prefix(dir)?.to_owned(), item.metadata()?.len());
+            }
+        }
+    }
+    Ok(files)
+}
+
+pub(super) fn checkpoint(dir: &Path, mods: bool, options: bool, undo: bool) -> Result<()> {
+    use crate::engine::profiles::studio_history::reject_link;
+    reject_link(dir)?;
+    let stage = tempfile::Builder::new().prefix(".repair-").tempdir_in(dir)?;
+    let next = stage.path().join("next");
+    let snapshot = next.join(UNDO);
+    let mut paths = checkpoint_paths(mods, options);
+    anyhow::ensure!(!paths.is_empty(), "Нет изменений для восстановления");
+    copy_repair_files(dir, &snapshot, &paths)?;
+    // Archive metadata uses this revision to reject a cached pre-repair export,
+    // including after relaunch or an undo of an update.
+    std::fs::write(snapshot.join("revision"), uuid::Uuid::new_v4().to_string())?;
+    std::fs::write(snapshot.join("inventory.json"), serde_json::to_vec(&inventory(&snapshot,&paths)?)?)?;
+    std::fs::write(snapshot.join("scope.json"), serde_json::to_vec(&(mods,options))?)?;
+    if undo {
+        let list = dir.join(UNDO).join("inventory.json");
+        reject_link(&list)?;
+        let expected: BTreeMap<PathBuf,u64> = serde_json::from_slice(&std::fs::read(list)?)?;
+        copy_repair_files(&dir.join(UNDO), &next, &paths)?;
+        anyhow::ensure!(inventory(&next,&paths)? == expected, "Точка восстановления неполная. Текущие файлы сохранены.");
+    } else {
+        paths.clear();
+    }
+    paths.push(UNDO.into());
+    super::studio_advanced::install_staged(dir, stage, &paths)
+}
+
+fn scope(dir: &Path) -> Result<(bool,bool)> {
+    let snapshot = dir.join(UNDO);
+    crate::engine::profiles::studio_history::reject_link(&snapshot)?;
+    let marker = snapshot.join("scope.json");
+    crate::engine::profiles::studio_history::reject_link(&marker)?;
+    Ok(serde_json::from_slice(&std::fs::read(marker)?)?)
+}
+
+pub(super) fn revision(dir: &Path) -> Result<Option<String>> {
+    let path = dir.join(UNDO).join("revision");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    crate::engine::profiles::studio_history::reject_link(&dir.join(UNDO))?;
+    crate::engine::profiles::studio_history::reject_link(&path)?;
+    Ok(Some(std::fs::read_to_string(path)?))
+}
+
+#[command]
+pub fn repair_checkpoint(instance_id: String) -> CmdResult<Option<(bool,bool)>> {
+    Ok(scope(&instance_path(&instance_id).map_err(err)?).ok())
+}
+
+#[command]
+pub async fn repair_undo(instance_id: String, watcher: State<'_, GameWatcher>) -> CmdResult<()> {
+    let guard = watcher.begin_prepare(&instance_id).ok_or("Сначала закройте игру")?;
+    let dir = instance_path(&instance_id).map_err(err)?;
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let _guard = guard;
+        let (mods, options) = scope(&dir)?;
+        checkpoint(&dir, mods, options, true)
+    }).await.map_err(|e| e.to_string())?.map_err(err)
+}
+
 /// Исправить отмеченное. Проверяем заново сами — пути с экрана не принимаем.
 #[command]
 pub async fn repair_apply(
@@ -570,6 +746,13 @@ pub async fn repair_apply(
         .map_err(err)?
         .join("repair-backup")
         .join(chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string());
+    let chosen = |group: &str| ctx.found.iter().any(|f| f.problem.group == group && ids.contains(&f.problem.id));
+    let (mods, options) = (chosen("mods"), chosen("config"));
+    if mods || options {
+        let dir = instance_path(&instance_id).map_err(err)?;
+        tokio::task::spawn_blocking(move || checkpoint(&dir, mods, options, false))
+            .await.map_err(|e| e.to_string())?.map_err(err)?;
+    }
     let mut used_backup = false;
     let mut done = Vec::new();
     let mut failed = Vec::new();
@@ -618,7 +801,7 @@ pub async fn repair_apply(
             Err(e) => failed.push(format!("{}: {e:#}", f.problem.title)),
         }
     }
-    save_index(&instance_id, &index).map_err(err)?;
+    if mods { save_index(&instance_id, &index).map_err(err)?; }
     drop(guard);
 
     let after = check_all(&http, &instance_id).await.map_err(err)?;
@@ -632,6 +815,46 @@ pub async fn repair_apply(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn repair_undo_can_be_reversed_without_touching_worlds() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let mods = dir.join("minecraft/mods");
+        let world = dir.join("minecraft/saves");
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), "world").unwrap();
+        std::fs::write(mods.join("a.jar"), "before").unwrap();
+        super::checkpoint(dir, true, false, false).unwrap();
+        assert_eq!(super::scope(dir).unwrap(), (true, false));
+        std::fs::write(mods.join("a.jar"), "after").unwrap();
+        std::fs::write(mods.join("b.jar"), "added").unwrap();
+        super::checkpoint(dir, true, false, true).unwrap();
+        assert_eq!(std::fs::read(mods.join("a.jar")).unwrap(), b"before");
+        assert!(!mods.join("b.jar").exists());
+        super::checkpoint(dir, true, false, true).unwrap();
+        assert_eq!(std::fs::read(mods.join("b.jar")).unwrap(), b"added");
+        assert_eq!(std::fs::read(world.join("level.dat")).unwrap(), b"world");
+    }
+
+    #[test]
+    fn required_unpinned_dependencies_only() {
+        let found = serde_json::from_value(serde_json::json!({
+            "hash":{"project_id":"owner","game_versions":["1.20.1"],"loaders":["forge"],"dependencies":[
+              {"project_id":"lib","dependency_type":"required"},
+              {"project_id":"installed","dependency_type":"required"},
+              {"project_id":"extra","dependency_type":"optional"},
+              {"project_id":"exact","dependency_type":"required","version_id":"v1"}
+            ]},
+            "other":{"project_id":"installed"}
+        })).unwrap();
+        let loaders = ["forge".to_string()];
+        let missing = super::missing_projects(&found, "1.20.1", &loaders);
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing["lib"], "hash");
+        assert!(super::missing_projects(&found, "1.21", &loaders).is_empty());
+    }
+
     use super::*;
     use std::io::Write;
 

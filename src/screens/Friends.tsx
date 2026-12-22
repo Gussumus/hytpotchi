@@ -109,8 +109,13 @@ export function Friends() {
   }
 
   const snap = state?.snapshot ?? null
-  const online = useMemo(() => snap?.friends.filter((f) => f.online) ?? [], [snap])
-  const offline = useMemo(() => snap?.friends.filter((f) => !f.online) ?? [], [snap])
+  const [friendQuery, findFriend] = useState('')
+  const [hostingOnly, filterHosts] = useState(false)
+  const filtered = useMemo(() => snap?.friends.filter(f =>
+    (!hostingOnly || f.host) && [f.nick,f.activity?.instance,f.activity?.mc,f.activity?.server].join(' ').toLowerCase().includes(friendQuery.trim().toLowerCase())
+  ) ?? [],[snap,hostingOnly,friendQuery])
+  const online = filtered.filter(f => f.online)
+  const offline = filtered.filter(f => !f.online)
   const myHost: LocalHost | null = state?.hosted[0] ?? null
   // Значки и Plus (золотые ник и рамка) — у друзей, заявок и приглашений
   const badges = useMainBadges(badgeAccount?.id, snap ? [...snap.friends.map((f) => f.nick), ...snap.requests.map((r) => r.nick), ...snap.outgoing.map((r) => r.nick), ...snap.invites.map((i) => i.fromNick)] : [])
@@ -305,6 +310,10 @@ export function Friends() {
             <h3>
               В сети <span className="count">{online.length}</span>
             </h3>
+            {!!snap?.friends.length && <div className="home-options">
+              <input className="grow" type="search" aria-label="Поиск друзей" placeholder="Ник, сборка, сервер или версия" value={friendQuery} onChange={e=>findFriend(e.target.value)}/>
+              <label><input type="checkbox" checked={hostingOnly} onChange={e=>filterHosts(e.target.checked)}/> С открытым миром</label>
+            </div>}
             {!snap && <div className="skeleton friend-skeleton" />}
             {snap && snap.friends.length === 0 && (
               <div className="empty-state small">
@@ -312,7 +321,7 @@ export function Friends() {
                 <p className="muted">Пока никого. Добавьте друга по нику справа — или скажите ему свой ник.</p>
               </div>
             )}
-            {snap && snap.friends.length > 0 && online.length === 0 && <p className="muted small">Сейчас никого нет в сети.</p>}
+            {snap && snap.friends.length > 0 && online.length === 0 && <p className="muted small">{friendQuery || hostingOnly ? 'Нет друзей в сети по этим условиям.' : 'Сейчас никого нет в сети.'}</p>}
             {online.map((f, i) => (
               <FriendRow
                 key={f.id}

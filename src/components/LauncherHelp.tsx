@@ -18,6 +18,7 @@ export function LauncherHelp(){
  const [available,enable]=useState(false)
  const [provider,setProvider]=useState('внешнему ИИ')
  const [pending,wait]=useState('')
+ const visible = useStore(s => s.appearance.showHelper && !(s.prefs.quietMode && s.instances.some(i=>i.running)))
  const [mascot,showMascot]=useState(false)
  const [success,celebrate]=useState(0)
  const [turns,setTurns]=useState<Turn[]>([])
@@ -66,8 +67,8 @@ export function LauncherHelp(){
  }
  const prompts=helpFor('',screen).suggestions
  return <>
-   <HelperMascot open={open} pending={!!pending} success={success} onReady={showMascot} onOpen={()=>setOpen(true)}/>
-   {mascot?<div className="side-search lh-spacer" aria-hidden="true"/>:<button type="button" className="side-search launcher-help-trigger" onClick={()=>setOpen(true)} title="Помощник по лаунчеру" aria-label="Помощник по лаунчеру">
+   {visible && <HelperMascot open={open} pending={!!pending} success={success} onReady={showMascot} onOpen={()=>setOpen(true)}/>}
+   {visible&&mascot?<div className="side-search lh-spacer" aria-hidden="true"/>:<button type="button" className="side-search launcher-help-trigger" onClick={()=>setOpen(true)} title="Помощник по лаунчеру" aria-label="Помощник по лаунчеру">
      <IconMessage size={16}/><span>Помощник</span>
    </button>}
    {open&&createPortal(<Modal title="Помощник Hytpotchi" subtitle={'Сейчас открыт раздел «'+sections[screen]+'»'} width={610} onClose={close}>

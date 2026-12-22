@@ -42,6 +42,7 @@ export interface Appearance {
   scale: number
   /** Скругление углов: множитель к стандартному */
   roundness: number
+  showHelper: boolean
   motion: MotionLevel
   /** Фон слегка следует за мышью */
   parallax: boolean
@@ -120,6 +121,11 @@ export const PRESETS: Preset[] = [
     css: 'radial-gradient(1000px 650px at 50% 120%, #b3261e 0%, transparent 60%), radial-gradient(700px 500px at 90% 0%, #4a0f12 0%, transparent 60%), #120506',
     animated: true,
   },
+  { id:'nebula',name:'Туманность',css:'radial-gradient(ellipse at 75% 15%,#4a3176,transparent 58%),radial-gradient(ellipse at 5% 90%,#233461,transparent 65%),#0b0917',animated:true },
+  { id:'end',name:'Край',css:'radial-gradient(ellipse at 70% 105%,#504068,transparent 62%),linear-gradient(125deg,#0d0915,#241134 80%,#150e28)',animated:true },
+  { id:'frost',name:'Иней',css:'radial-gradient(ellipse at 80% 10%,#295071,transparent 55%),linear-gradient(155deg,#172332,#091322)',animated:true },
+  { id:'sakura',name:'Сакура',css:'radial-gradient(ellipse at 25% 80%,#612c4a,transparent 70%),linear-gradient(130deg,#301830,#121123)',animated:true },
+  { id:'oled',name:'OLED',css:'#000' },
   { id: 'plain', name: 'Однотонный', css: 'var(--bg)' },
 ]
 
@@ -134,6 +140,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   accent: '#3ddc84',
   scale: 100,
   roundness: 1,
+  showHelper: true,
   motion: 'full',
   parallax: false,
   pauseVideoInGame: true,
@@ -169,6 +176,7 @@ export function loadAppearance(): Appearance {
       scale: clamp(raw.scale, 80, 130, d.scale),
       roundness: clamp(raw.roundness, 0, 2, d.roundness),
       accent: /^#[0-9a-f]{6}$/i.test(raw.accent ?? '') ? raw.accent! : d.accent,
+      showHelper: raw.showHelper !== false,
       motion: raw.motion === 'reduced' || raw.motion === 'off' ? raw.motion : 'full',
       theme: cleanTheme(raw.theme),
     }

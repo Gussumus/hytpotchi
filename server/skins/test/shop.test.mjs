@@ -1,6 +1,20 @@
 // Тест магазина косметики: покупка через LAVA (подменённую), выдача предмета, защита от подделок
 import assert from 'node:assert/strict'
 
+// Цены сверяются без праздничных скидок (sales.ts → HOLIDAYS): часы идут как обычно,
+// но от 15 ноября, когда ни одна встроенная акция не действует.
+const RealDate = Date
+const shift = RealDate.UTC(2026, 10, 15, 12) - RealDate.now()
+globalThis.Date = class extends RealDate {
+  constructor(...args) {
+    if (args.length) super(...args)
+    else super(RealDate.now() + shift)
+  }
+  static now() {
+    return RealDate.now() + shift
+  }
+}
+
 const worker = (await import(new URL('../src/index.ts', import.meta.url).href)).default
 const { CATALOG } = await import(new URL('../src/cosmetics.ts', import.meta.url).href)
 const { LAVA_API, lavaSign } = await import(new URL('../src/shop.ts', import.meta.url).href)

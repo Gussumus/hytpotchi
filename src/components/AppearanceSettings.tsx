@@ -304,6 +304,16 @@ export function AppearanceSettings() {
         </div>
         <div className="setting-row">
           <div>
+            <h3>Персонаж помощника</h3>
+            <p className="muted small">Если выключить, чат останется доступен по кнопке.</p>
+          </div>
+          <label className="switch">
+            <input aria-label="Персонаж помощника" type="checkbox" checked={a.showHelper} onChange={e=>set({showHelper:e.target.checked})}/>
+            <span/>
+          </label>
+        </div>
+        <div className="setting-row">
+          <div>
             <h3>Анимации</h3>
             <p className="muted small">«Меньше» убирает декоративные эффекты, «Выкл.» — всё движение.</p>
           </div>

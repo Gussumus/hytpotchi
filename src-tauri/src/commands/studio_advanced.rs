@@ -443,7 +443,7 @@ fn restore(instance_id: &str, id: &str) -> Result<()> {
 }
 
 // Все копии подготовлены на том же томе. При ошибке отменяем замены в обратном порядке.
-fn install_staged(dir: &Path, stage: tempfile::TempDir, paths: &[PathBuf]) -> Result<()> {
+pub(super) fn install_staged(dir: &Path, stage: tempfile::TempDir, paths: &[PathBuf]) -> Result<()> {
     let next = stage.path().join("next");
     let old = stage.path().join("previous");
     let mut journal = Vec::new();

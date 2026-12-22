@@ -64,9 +64,14 @@ async fn run_case(http: &HttpClient, loader: &str, mc: &str, dir: &Path) -> Resu
         let vanilla = resolve_version(http, mc).await?;
         let java = ensure_java(http, normalize_major(vanilla.required_java()), &no_bytes).await?;
         ensure_version_files(http, &vanilla, &no_files).await?;
-        let (id, version) = match ForgeKind::parse(loader) {
-            Some(kind) => loaders::install(http, kind, mc, None, &java, &console).await?,
-            None => install_loader(http, loader, mc, None).await?,
+        let (name, pin) = loader.split_once('@').map_or((loader, None), |(name, version)| (name, Some(version)));
+        let (id, version) = if name == "vanilla" {
+            (mc.to_owned(), "vanilla".to_owned())
+        } else {
+            match ForgeKind::parse(name) {
+                Some(kind) => loaders::install(http, kind, mc, pin, &java, &console).await?,
+                None => install_loader(http, name, mc, pin).await?,
+            }
         };
 
         let manifest = resolve_version(http, &id).await?;
@@ -121,6 +126,7 @@ async fn run_case(http: &HttpClient, loader: &str, mc: &str, dir: &Path) -> Resu
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
         let _ = child.kill().await;
+        let _ = tokio::join!(out, err);
         Ok(format!("{id} (загрузчик {version}, Java {}, {} с)", java.major_version, started.elapsed().as_secs()))
     }
     .await;

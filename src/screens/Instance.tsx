@@ -36,6 +36,10 @@ function Hero({ inst }: { inst: InstanceT }) {
   const crashed = useStore((s) => s.crashes[inst.id])
   const accent = inst.accent ?? '#3ddc84'
   const java = guessJava(inst.gameVersion)
+  let times:number[] = []
+  try {
+    times = JSON.parse(localStorage.getItem('hyt.preparation.'+inst.id) ?? '[]').filter(Number.isFinite)
+  } catch { /* первое открытие */ }
   const [tool, setTool] = useState<'speed' | 'repair' | null>(null)
 
   return (
@@ -62,6 +66,9 @@ function Hero({ inst }: { inst: InstanceT }) {
             <IconClock size={14} /> {formatPlaytime(inst.playtimeSecs)}
           </span>
           <span>Последний запуск: {timeAgo(inst.lastPlayed)}</span>
+          {!!times.length && <span title="До старта процесса Java, включая загрузку файлов">
+            Подготовка {times[0]} с{times.length>1 ? ' · в среднем '+(times.reduce((a,b)=>a+b,0)/times.length).toFixed(1)+' с' : ''}
+          </span>}
         </div>
         {crashed ? (
           <CrashExplain inst={inst} onRepair={() => setTool('repair')} />
@@ -91,15 +98,19 @@ function Hero({ inst }: { inst: InstanceT }) {
   )
 }
 
+import { useDownloads } from '../components/Downloads'
+
 function ModsTab({ inst }: { inst: InstanceT }) {
   const [items, setItems] = useState<LocalContent[] | null>(null)
   const setScreen = useStore((s) => s.setScreen)
   // Растёт, когда в окно бросили мод — перечитываем список
   const dropTick = useStore((s) => s.dropTick)
+  const queueRevision = useDownloads(s=>s.revision)
   const reload = useCallback(() => {
     void dropTick
+    void queueRevision
     api.localContent(inst.id).then(setItems).catch(() => setItems([]))
-  }, [inst.id, dropTick])
+  }, [inst.id, dropTick, queueRevision])
   useEffect(() => reload(), [reload])
 
   return (
@@ -123,12 +134,19 @@ function ModsTab({ inst }: { inst: InstanceT }) {
   )
 }
 
+import { supportsWorldLaunch } from '../lib/worlds'
+
 function WorldsTab({ inst }: { inst: InstanceT }) {
   const toast = useStore((s) => s.toast)
+  const launch = useStore(s => s.launch)
+  const preparing = useStore(s => !!s.progress[inst.id])
+  const [archives, setArchives] = useState<string[]>([])
   const [worlds, setWorlds] = useState<WorldInfo[] | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<string | null>(null)
+  const locked = !!inst.running || preparing || busy !== null
   const reload = useCallback(() => {
+    api.worldArchives(inst.id).then(setArchives).catch(e => toast('error', String(e)))
     api.worlds(inst.id).then(setWorlds).catch(() => setWorlds([]))
   }, [inst.id])
   useEffect(() => reload(), [reload])
@@ -137,6 +155,7 @@ function WorldsTab({ inst }: { inst: InstanceT }) {
     setBusy(folder)
     try {
       await api.worldBackup(inst.id, folder)
+      reload()
       toast('success', `Копия мира «${folder}» сохранена`, {
         label: 'Открыть',
         run: () => api.openSubfolder(inst.id, 'backups'),
@@ -148,13 +167,14 @@ function WorldsTab({ inst }: { inst: InstanceT }) {
     }
   }
   async function remove(folder: string) {
+    setBusy('delete:'+folder)
     try {
       await api.worldDelete(inst.id, folder)
       setConfirm(null)
       reload()
     } catch (e) {
       toast('error', (e as Error).message)
-    }
+    } finally {setBusy(null)}
   }
 
   return (
@@ -170,6 +190,22 @@ function WorldsTab({ inst }: { inst: InstanceT }) {
           </button>
         </div>
       </div>
+      {archives.length > 0 && <details className="restore-list">
+        <summary>Восстановить мир из копии · {archives.length}</summary>
+        <p>Появится отдельный мир в папке Recovered. Оригинал сохранится. Название в игре может совпадать.</p>
+        {archives.map(file => <div key={file} className="world">
+          <span style={{flex:1,overflowWrap:'anywhere'}}>{file}</span>
+          <button className="btn ghost sm" disabled={locked} onClick={async () => {
+            if (!window.confirm('Восстановить ' + file + ' в отдельную папку?')) return
+            setBusy('restore:' + file)
+            try {
+              const name = await api.worldRestore(inst.id, file)
+              toast('success', 'Мир восстановлен в ' + name)
+              reload()
+            } catch (e) { toast('error', String(e)) } finally { setBusy(null) }
+          }}>{busy === 'restore:' + file ? 'Распаковка…' : 'Восстановить копию'}</button>
+        </div>)}
+      </details>}
       {worlds?.length === 0 && (
         <div className="empty-state small">
           <IconGlobe size={30} />
@@ -186,10 +222,11 @@ function WorldsTab({ inst }: { inst: InstanceT }) {
                 {timeAgo(w.lastPlayed)} · {formatSize(w.size)}
               </span>
             </div>
+            {confirm !== w.folder && supportsWorldLaunch(inst.gameVersion) && <button className="btn primary sm" disabled={inst.running || preparing || !!busy} onClick={() => launch(inst.id, undefined, w.folder)}>Играть</button>}
             {confirm === w.folder ? (
               <>
                 <span className="danger-text small">Удалить навсегда?</span>
-                <button className="btn danger sm" onClick={() => remove(w.folder)}>
+                <button className="btn danger sm" disabled={locked} onClick={() => remove(w.folder)}>
                   Удалить
                 </button>
                 <button className="btn ghost sm" onClick={() => setConfirm(null)}>
@@ -198,12 +235,12 @@ function WorldsTab({ inst }: { inst: InstanceT }) {
               </>
             ) : (
               <>
-                <button className="btn ghost sm" disabled={busy === w.folder} onClick={() => backup(w.folder)}>
+                <button className="btn ghost sm" disabled={locked} onClick={() => backup(w.folder)}>
                   {busy === w.folder ? <span className="spinner xs" /> : <IconArchive size={14} />} Копия
                 </button>
                 <button
                   className="icon-btn danger"
-                  disabled={inst.running}
+                  disabled={locked}
                   onClick={() => setConfirm(w.folder)}
                   aria-label={`Удалить ${w.folder}`}
                 >
@@ -309,8 +346,8 @@ export function InstanceScreen() {
         ))}
       </div>
       <div className="tab-body" key={`${inst.id}-${tab}`}>
-        {tab === 'mods' && <ModsTab inst={inst} />}
-        {tab === 'worlds' && <WorldsTab inst={inst} />}
+        {tab === 'mods' && <ModsTab key={inst.id} inst={inst} />}
+        {tab === 'worlds' && <WorldsTab key={inst.id} inst={inst} />}
         {tab === 'servers' && <ServersTab inst={inst} />}
         {tab === 'screenshots' && <ScreenshotsTab inst={inst} />}
         {tab === 'console' && <Console inst={inst} />}

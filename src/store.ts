@@ -195,7 +195,7 @@ interface State {
   refreshInstances: () => Promise<void>
   refreshAccounts: () => Promise<void>
   loadVersions: () => Promise<VersionsList | null>
-  launch: (id: string, server?: string) => Promise<void>
+  launch: (id: string, server?: string, world?: string) => Promise<void>
   stop: (id: string) => Promise<void>
 }
 
@@ -253,6 +253,7 @@ function restoreGameWindow() {
   windowQueue = windowQueue.then(() => showWindow(true)).catch(() => {})
 }
 
+const preparingSince = new Map<string,number>()
 export const useStore = create<State>((set, get) => ({
   screen: marketDemo?'studio':'home',
   instanceTab: savedTab('hyt.instanceTab', ['mods', 'worlds', 'servers', 'screenshots', 'console'], 'mods'),
@@ -522,6 +523,16 @@ export const useStore = create<State>((set, get) => ({
     events.progress((p) => {
       set((s) => ({ progress: { ...s.progress, [p.instanceId]: p } }))
       if (p.stage === 'running') {
+        const started = preparingSince.get(p.instanceId)
+        if (started !== undefined) {
+          preparingSince.delete(p.instanceId)
+          try {
+            const key = 'hyt.preparation.' + p.instanceId
+            const history = JSON.parse(localStorage.getItem(key) ?? '[]')
+            const seconds = Math.round((performance.now() - started)/100)/10
+            localStorage.setItem(key,JSON.stringify([seconds,...history].slice(0,10)))
+          } catch { /* статистика необязательна */ }
+        }
         set((s) => ({
           instances: s.instances.map((i) => (i.id === p.instanceId ? { ...i, running: true } : i)),
         }))
@@ -675,7 +686,7 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  launch: async (id, server) => {
+  launch: async (id, server, world) => {
     if (!get().accounts.some((a) => a.active)) {
       get().toast('info', 'Сначала добавьте аккаунт')
       set({ screen: 'accounts' })
@@ -692,7 +703,8 @@ export const useStore = create<State>((set, get) => ({
       },
     }))
     try {
-      await api.instanceLaunch(id, server)
+      preparingSince.set(id,performance.now())
+      await api.instanceLaunch(id, server, world).catch(e=>{preparingSince.delete(id);throw e})
       onGameLaunched()
       await get().refreshInstances()
       const { prefs, instances } = get()

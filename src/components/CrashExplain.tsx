@@ -65,6 +65,7 @@ export function CrashExplain({ inst, onRepair }: { inst: Instance; onRepair: () 
         </div>
       </div>
       <div className="row">
+        {!action && <button className="btn primary sm" onClick={onRepair}>Проверить сборку</button>}
         {action && (
           <button className="btn primary sm" disabled={busy} onClick={() => void runAction()}>
             {action.label}

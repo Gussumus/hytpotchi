@@ -1,6 +1,7 @@
 name = "hytpotchi-skins"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
+compatibility_flags = ["fetch_redirect_error"]
 
 # Создать хранилище:  npx wrangler kv namespace create SKINS
 # и вставить выданный id сюда
@@ -71,7 +72,7 @@ service = "hytpotchi-creator-check"
 [vars]
 CREATOR_BASE_RUB = "199"
 CREATOR_MB_RUB = "0"
-CREATOR_PAYMENTS = "disabled"
+CREATOR_PAYMENTS = "enabled"
 # Only deploy this configuration on Workers Free. Account-wide allowance is shared.
 AI_PROVIDER = "workers-free"
 AI_DAILY_NEURONS = "9000"

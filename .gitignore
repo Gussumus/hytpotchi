@@ -48,3 +48,9 @@ payment-test.html
 !.dev.vars.example
 .env*
 !.env.example
+
+# Локальные архивы в корне (тестовые сборки, квесты) не входят в репозиторий
+/*.zip
+
+# Собранный кабинет Telegram: npm run build:tg перед выкладкой сервера
+server/skins/assets/tg-team/

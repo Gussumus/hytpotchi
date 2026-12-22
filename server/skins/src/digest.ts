@@ -42,7 +42,7 @@ export function cleanDigest(raw: unknown): DigestConfig | null {
 
 async function record(env: AdminEnv): Promise<DigestRecord> {
   const v = (await hubAdmin<{ value: DigestRecord | null }>(env, 'tg/get', { key: DIGEST_KEY })).value
-  return { ...DEFAULT_DIGEST, ...(v ?? {}) }
+  return { ...DEFAULT_DIGEST, ...v }
 }
 
 /** Настройки для админки (владелец) */

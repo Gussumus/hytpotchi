@@ -203,7 +203,10 @@ export default {
       if(status)requireValue([200,404].includes(status.status),'Стенд запуска недоступен')
       if(path==='/progress'){
         requireValue(status?.status===200,'Задание не найдено. Повторите отправку.')
-        return Response.json({digest,complete:true})
+        const result=await status.json() as {digest?:string;passed?:boolean;report?:string}
+        requireValue(result.digest===digest,'Стенд вернул результат другой сборки')
+        return Response.json({digest,complete:true,passed:result.passed===true,
+          report:typeof result.report==='string'?result.report.slice(0,500):undefined})
       }
       const head=await store?.head(key)
       const length=Math.min(head?.size??0,2*MiB)
@@ -220,7 +223,9 @@ export default {
           requireValue(archive?.size===obj.size,'Архив изменился')
           const upload={...auth,method:'PUT',body:archive.body,duplex:'half' as const}
           const queued=await fetch(job,upload)
-          requireValue(queued.status===202,'Стенд не принял архив. Повторите позже.')
+          requireValue(queued.status===202,queued.status===503
+            ?'Очередь стенда заполнена или временно недоступна. Архив сохранён. Повторите позже.'
+            :'Стенд не принял архив. Повторите позже.')
           return pending()
         }
         const result=await status.json() as {passed:boolean;digest:string;report:string}

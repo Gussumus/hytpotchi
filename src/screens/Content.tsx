@@ -44,6 +44,10 @@ const SORTS = [
   ['updated', 'Недавно обновлённые'],
 ] as const
 
+import { ModUpdates } from '../components/ModUpdates'
+import { ContentHistory } from '../components/ContentHistory'
+import { toggleTask, useDownloads } from '../components/Downloads'
+
 function Browse({
   inst,
   type,
@@ -60,6 +64,8 @@ function Browse({
   const openInstance = useStore((s) => s.openInstance)
   const setPack = useStore((s) => s.setPack)
   const system = useStore((s) => s.system)
+  const pending = useDownloads(s => s.pending)
+  const queueBusy = useDownloads(s => s.running)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<string>(type === 'modpack' ? 'downloads' : 'relevance')
   const [installing, setInstalling] = useState<Record<string, boolean>>({})
@@ -141,7 +147,13 @@ function Browse({
         const res = await api.cfModpackInstall(hit.project_id, accent, system?.recommendedMemoryMb ?? 6144)
         await refresh()
         if (res.missing.length) {
-          toast('info', `Модпак «${res.instance.name}» установлен, но без ${res.missing.length} файлов: авторы запретили скачивание в лаунчерах — ${res.missing.slice(0, 5).join(', ')}${res.missing.length > 5 ? '…' : ''}. Скачайте их с сайта CurseForge в папку mods`)
+          const failed = res.missing.filter((m) => m.includes('(не скачался')).length
+          const reason = failed === res.missing.length
+            ? 'они не скачались или не прошли проверку. Переустановите модпак позже'
+            : failed
+              ? `часть запрещена авторами для лаунчеров, ${failed} не скачались или не прошли проверку`
+              : 'авторы запретили скачивание в лаунчерах'
+          toast('info', `Модпак «${res.instance.name}» установлен, но без ${res.missing.length} файлов: ${reason} — ${res.missing.slice(0, 5).join(', ')}${res.missing.length > 5 ? '…' : ''}. Недостающее можно скачать с сайта CurseForge в папку mods`)
         } else toast('success', `Модпак «${res.instance.name}» установлен — можно играть`)
         openInstance(res.instance.id, 'mods')
       } else if (isPack) {
@@ -298,10 +310,15 @@ function Browse({
                     </span>
                   ))
               }
-              action={
+              action={<>
+                {inst && type === 'mod' && !installed && !locked && !needsLoader &&
+                  <button className="btn ghost sm" disabled={busy || queueBusy || inst.running}
+                    onClick={() => toggleTask({id:hit.project_id, title:hit.title, instance:inst.id, pack:inst.name})}>
+                    {pending.some(t=>t.id===hit.project_id && t.instance===inst.id) ? 'Убрать из очереди' : 'В очередь'}
+                  </button>}
                 <button
                   className={`btn ${installed ? 'ghost' : 'primary'} install-btn`}
-                  disabled={installed || busy || needsLoader || needsWorld || locked || Object.values(installing).some(Boolean)}
+                  disabled={queueBusy || installed || busy || needsLoader || needsWorld || locked || Object.values(installing).some(Boolean)}
                   title={locked ? 'Автор разрешил скачивание только с сайта CurseForge' : undefined}
                   onClick={() => install(hit)}
                 >
@@ -321,7 +338,7 @@ function Browse({
                     </>
                   )}
                 </button>
-              }
+              </>}
             />
           )
         })}
@@ -394,6 +411,8 @@ export function InstalledList({ inst, items, reload }: { inst: Instance; items: 
   const off = items.filter((i) => !i.enabled).length
   return (
     <>
+      {inst.loader && items.some(i=>i.kind==='mod') && <ModUpdates key={'updates-'+inst.id} inst={inst} reload={reload}/>}
+      <ContentHistory key={inst.id} id={inst.id} items={items}/>
       <div className="toolbar installed-filters">
         <div className="search-input grow">
           <IconSearch size={15} />
@@ -498,10 +517,12 @@ export function Content() {
   const [items, setItems] = useState<LocalContent[]>([])
 
   const dropTick = useStore((s) => s.dropTick)
+  const revision = useDownloads(s=>s.revision)
   const reload = useCallback(() => {
     void dropTick
+    void revision
     if (inst) api.localContent(inst.id).then(setItems).catch(() => setItems([]))
-  }, [inst, dropTick])
+  }, [inst, dropTick, revision])
   useEffect(() => reload(), [reload])
 
   const installedIds = useMemo(() => new Set(items.map((i) => i.projectId).filter(Boolean) as string[]), [items])

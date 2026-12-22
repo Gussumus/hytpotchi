@@ -14,8 +14,21 @@ import { PartnerServers } from '../components/PartnerServers'
 import { Picks } from '../components/Picks'
 import { UpcomingEvents } from '../components/UpcomingEvents'
 
+import { supportsWorldLaunch } from '../lib/worlds'
+
 function Continue({ inst }: { inst: Instance }) {
   const openInstance = useStore((s) => s.openInstance)
+  const launch = useStore(s => s.launch)
+  const busy = useStore(s => !!s.progress[inst.id])
+  const [last, setLast] = useState('')
+  useEffect(() => {
+    let current = true
+    setLast('')
+    if (!inst.running && supportsWorldLaunch(inst.gameVersion)) {
+      api.recentWorld(inst.id).then(folder => { if (current) setLast(folder ?? '') }).catch(() => {})
+    }
+    return () => { current = false }
+  }, [inst.id, inst.running])
   const accent = inst.accent ?? '#3ddc84'
   return (
     <section className="hero continue" style={{ ['--accent' as string]: accent }}>
@@ -35,6 +48,8 @@ function Continue({ inst }: { inst: Instance }) {
         </div>
         <div className="hero-actions">
           <PlayButton inst={inst} />
+          {last && !inst.running && <button className="glass-btn wide world-quick" disabled={busy} title={last}
+            onClick={() => launch(inst.id, undefined, last)}><IconPlay size={15}/> <span>Войти в {last}</span></button>}
           <button className="glass-btn wide" onClick={() => openInstance(inst.id)}>
             Открыть сборку <IconArrowRight size={16} />
           </button>
@@ -137,7 +152,11 @@ function Welcome() {
   )
 }
 
+const sections = {events:'События', picks:'Подборки', servers:'Серверы', news:'Новости Minecraft'}
 export function Home() {
+  const [hidden, hide] = useState(() => (localStorage.getItem('hyt.home.hidden') ?? '').split(',').filter(Boolean))
+  const [pinned, pin] = useState(() => localStorage.getItem('hyt.home.pin') ?? '')
+  const [customize, customizeHome] = useState(false)
   const instances = useStore((s) => s.instances)
   const loaded = useStore((s) => s.loaded)
   const account = useStore(activeAccount)
@@ -156,7 +175,7 @@ export function Home() {
     )
   }
 
-  const recent = [...instances].sort((a, b) => (b.lastPlayed ?? b.createdAt).localeCompare(a.lastPlayed ?? a.createdAt))[0]
+  const recent = instances.find(i => i.id === pinned) ?? [...instances].sort((a, b) => (b.lastPlayed ?? b.createdAt).localeCompare(a.lastPlayed ?? a.createdAt))[0]
 
   const memory = system?.recommendedMemoryMb ?? 6144
 
@@ -176,14 +195,14 @@ export function Home() {
   }
 
   return (
-    <div className="screen">
+    <div className="screen home310">
       <div className="page-head">
         <div>
           <h1>
             {greeting()}
             {account ? `, ${account.username}` : ''}
           </h1>
-          <p className="muted">Во что сыграем сегодня?</p>
+          <button className="home-custom" aria-expanded={customize} onClick={()=>customizeHome(!customize)}>Настроить главную {customize?'−':'+'}</button>
         </div>
         <div className="row">
           <button className="btn ghost" onClick={() => runImport(() => api.mrpackImport('#ff7a59', memory))}>
@@ -198,14 +217,28 @@ export function Home() {
         </div>
       </div>
 
+      {customize && <div className="home-options">
+        <select aria-label="Главная сборка" value={recent?.id===pinned?pinned:''} onChange={e=>{pin(e.target.value);localStorage.setItem('hyt.home.pin',e.target.value)}}>
+          <option value="">Последняя сборка</option>
+          {instances.map(i=><option key={i.id} value={i.id}>{i.name}</option>)}
+        </select>
+        {Object.entries(sections).map(([key,title])=><label key={key}>
+          <input type="checkbox" checked={!hidden.includes(key)} onChange={()=>{
+            const next=hidden.includes(key)?hidden.filter(x=>x!==key):[...hidden,key]
+            hide(next)
+            localStorage.setItem('hyt.home.hidden',next.join(','))
+          }}/> {title}
+        </label>)}
+      </div>}
+      {recent ? <Continue key={recent.id} inst={recent} /> : <Welcome />}
       <div className="home-notes">
         <Announcement />
         <HolidayBanner />
       </div>
 
-      {recent ? <Continue inst={recent} /> : <Welcome />}
 
-      <UpcomingEvents />
+
+      {!hidden.includes('events') && <UpcomingEvents />}
 
       {instances.length > 0 && (
         <>
@@ -235,11 +268,11 @@ export function Home() {
         </>
       )}
 
-      <Picks />
+      {!hidden.includes('picks') && <Picks />}
 
-      <PartnerServers />
+      {!hidden.includes('servers') && <PartnerServers />}
 
-      <News />
+      {!hidden.includes('news') && <News />}
     </div>
   )
 }

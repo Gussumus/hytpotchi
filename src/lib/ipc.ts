@@ -96,6 +96,12 @@ export async function fileSrc(path: string): Promise<string> {
   return convertFileSrc(path)
 }
 
+export type ModUpdateReport = {
+  checked:number
+  skipped:string[]
+  updates:{project:string; title:string; version:string; current:string; next:string}[]
+}
+export type GalleryShot = { instanceId: string; instanceName: string; name: string; path: string; takenAt: number; size: number }
 export const api = {
   // Игра
   versionList: () => call<VersionsList>('version_list'),
@@ -123,7 +129,7 @@ export const api = {
   studioIcons: (instanceId:string,items:string[]) => call<Record<string,string>>('studio_icons',{instanceId,items}),
   packPause: (job:string,paused:boolean)=>call<void>('pack_pause',{job,paused}),
   creator: <T>(body:Record<string,unknown>)=>call<T>('creator_request',{body}),
-  creatorPack: (action:'prepare'|'resume'|'cached'|'install'|'finish',id:string,size?:number,digest?:string,excluded?:string[])=>call<{review?:PackReview;digest?:string;size?:number;name?:string;paused?:boolean;cached?:boolean;metadata?:{name:string;version:string;description:string;digest?:string;review?:PackReview}}>('creator_pack',{action,id,size,digest,excluded}),
+  creatorPack: (action:'prepare'|'resume'|'cached'|'install'|'finish',id:string,size?:number,digest?:string,excluded?:string[])=>call<{review?:PackReview;digest?:string;size?:number;name?:string;paused?:boolean;cached?:boolean;stale?:boolean;changedMods?:string[];metadata?:{name:string;version:string;description:string;digest?:string;review?:PackReview;excluded?:string[]}}>('creator_pack',{action,id,size,digest,excluded}),
   studioFiles: (instanceId: string) => call<{path:string; size:number; editable:boolean}[]>('studio_files',{instanceId}),
   studioRead: (instanceId:string,path:string) => call<string>('studio_read_file',{instanceId,path}),
   studioWrite: (instanceId:string,path:string,text:string,expected:string|null) =>
@@ -149,7 +155,7 @@ export const api = {
   studioAddPreset: (instanceId: string, preset: 'ftb-quests') =>
     call<{ added: string[]; already: boolean }>('studio_add_preset', { instanceId, preset }),
   instanceOpenFolder: (id: string) => call<void>('instance_open_folder', { id }),
-  instanceLaunch: (id: string, server?: string) => call<number>('instance_launch', { id, server: server ?? null }),
+  instanceLaunch: (id: string, server?: string, world?: string) => call<number>('instance_launch', { id, server: server ?? null, world: world ?? null }),
   instanceStop: (id: string) => call<boolean>('instance_stop', { id }),
   gameLogs: (id: string) => call<string[]>('game_logs', { id }),
   openDataFolder: () => call<void>('open_data_folder'),
@@ -237,13 +243,24 @@ export const api = {
     call<SpeedupResult>('speedup_apply', { instanceId, projectIds, memoryMb, mode, graphics }),
   speedupUndo: (instanceId: string) => call<number>('speedup_undo', { instanceId }),
   repairCheck: (instanceId: string) => call<RepairReport>('repair_check', { instanceId }),
+  modUpdates: (instanceId:string) => call<ModUpdateReport>('mod_updates',{instanceId}),
+  modUpdatesApply: (instanceId:string,selected:Record<string,string>) => call<void>('mod_updates_apply',{instanceId,selected}),
+  repairCheckpoint: (instanceId:string) => call<[boolean,boolean]|null>('repair_checkpoint',{instanceId}),
+  repairUndo: (instanceId:string) => call<void>('repair_undo',{instanceId}),
   repairApply: (instanceId: string, ids: string[]) => call<RepairResult>('repair_apply', { instanceId, ids }),
 
   // Миры, скриншоты, новости, модпаки
   worlds: (id: string) => call<WorldInfo[]>('world_list', { id }),
+  recentWorld: (id: string) => call<string | null>('recent_world', { id }),
+  worldArchives: (id: string) => call<string[]>('world_archives', { id }),
+  worldRestore: (id: string, archive: string) => call<string>('world_restore', { id, archive }),
   worldBackup: (id: string, folder: string) => call<string>('world_backup', { id, folder }),
   worldDelete: (id: string, folder: string) => call<void>('world_delete', { id, folder }),
   openSubfolder: (id: string, sub: string) => call<void>('instance_open_subfolder', { id, sub }),
+  gallery: () => call<GalleryShot[]>('gallery_list'),
+  galleryReveal: ({ instanceId, name }: GalleryShot) => call<void>('gallery_reveal', { instanceId, name }),
+  galleryDelete: ({ instanceId, name }: GalleryShot) => call<void>('gallery_delete', { instanceId, name }),
+  galleryBackground: ({ instanceId, name }: GalleryShot) => call<CustomBackground>('gallery_set_background', { instanceId, name }),
   screenshots: (id: string) => call<Screenshot[]>('screenshot_list', { id }),
   screenshotDelete: (id: string, name: string) => call<void>('screenshot_delete', { id, name }),
   openFile: (path: string) => call<void>('open_file', { path }),
@@ -426,7 +443,7 @@ export async function windowAction(action: 'minimize' | 'maximize' | 'close') {
 
 /** Карточка партнёрского сервера, как её отдаёт сервер Hytpotchi (servers.ts → publicView) */
 /** Модпак в «Рекомендуем» */
-export type PackReview={size:number;local:number;external:number;files:{path:string;bytes:number;source:string;warning?:boolean}[]}
+export type PackReview={size:number;local:number;external:number;dependencies?:Record<string,string>;files:{path:string;bytes:number;source:string;warning?:boolean}[]}
 export interface PackPick {
   projectId: string
   title: string

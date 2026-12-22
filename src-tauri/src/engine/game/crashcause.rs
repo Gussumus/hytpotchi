@@ -174,6 +174,24 @@ pub fn analyze_for(text: &str, memory_mb: Option<u32>) -> Option<CrashHint> {
             Some(ACTION_MODS),
         );
     }
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("noclassdeffounderror") || lower.contains("classnotfoundexception") {
+        let path = lower.replace('.', "/");
+        if path.contains("me/shedaniel/autoconfig/") || path.contains("me/shedaniel/clothconfig") {
+            return hint("Не найден класс Cloth Config",
+                "Проверьте, установлен ли Cloth Config API для вашей версии Minecraft и загрузчика. Если он уже есть, проверьте его версию.", Some(ACTION_REPAIR));
+        }
+    }
+    for (marker, title) in [
+        ("ticking block entity", "Сбой при обновлении блока"),
+        ("ticking entity", "Сбой при обновлении сущности"),
+        ("exception generating new chunk", "Ошибка генерации чанка"),
+        ("error loading saved data", "Ошибка чтения данных мира"),
+    ] {
+        if lower.lines().any(|line| line.trim().strip_prefix("description:").is_some_and(|s| s.trim() == marker)) {
+            return hint(title, "Сохраните копию мира. Во вкладке «Миры» можно восстановить отдельную копию из архива. Проверьте последние изменения модов перед входом.", None);
+        }
+    }
     if has("net.fabricmc") && has("NoClassDefFoundError") {
         return hint(
             "Не хватает Fabric API или библиотеки",
@@ -260,6 +278,13 @@ mod tests {
         assert!(s.contains("--version 1.20"), "{s}");
         assert_eq!(tail_chars("абвгд", 2), "гд");
         assert_eq!(tail_chars("аб", 5), "аб");
+    }
+
+    #[test]
+    fn cloth_and_world_crashes() {
+        let cause = analyze("java.lang.noclassdeffounderror: me/shedaniel/autoconfig/configdata").unwrap();
+        assert_eq!(cause.action.unwrap().kind, "repair");
+        assert!(analyze("Description: Ticking block entity").unwrap().title.contains("блока"));
     }
 
     #[test]

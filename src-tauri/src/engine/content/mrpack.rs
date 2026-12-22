@@ -66,6 +66,20 @@ pub async fn install_mrpack(
     memory_mb: u32,
     progress: PackProgress<'_>,
 ) -> Result<Instance> {
+    Ok(install_mrpack_with(http, file, accent, memory_mb, progress, false).await?.0)
+}
+
+/// Как [`install_mrpack`], но с `skip_failed` файл, который не скачался или не прошёл
+/// проверку хеша, не срывает установку: он попадает во второй элемент ответа.
+/// Нужно для модпаков CurseForge, где отдельные файлы бывают недоступны на CDN.
+pub async fn install_mrpack_with(
+    http: &HttpClient,
+    file: &Path,
+    accent: Option<String>,
+    memory_mb: u32,
+    progress: PackProgress<'_>,
+    skip_failed: bool,
+) -> Result<(Instance, Vec<String>)> {
     let pause=crate::commands::studio_tools::Pause::start("mrpack")?;
     progress("Читаем модпак", 0, 1);
     let path = file.to_path_buf();
@@ -107,6 +121,7 @@ pub async fn install_mrpack(
     store::save(&instance)?;
     let game_dir = instance_game_dir(&instance.id)?;
 
+    let mut failed: Vec<String> = Vec::new();
     let result: Result<()> = async {
         // Файлы модпака
         let mut jobs: Vec<(Vec<String>, PathBuf, VerifiedDownload)> = Vec::new();
@@ -135,11 +150,23 @@ pub async fn install_mrpack(
         let mut stream = futures::stream::iter(jobs.into_iter().map(|(urls, dest, expected)| {
             let http = http.clone();
             let gate=&pause;
-            async move { gate.ready().await; http.download_any(&urls, &dest, expected).await }
+            async move {
+                gate.ready().await;
+                let result = http.download_any(&urls, &dest, expected).await;
+                (dest, result)
+            }
         }))
         .buffer_unordered(PACK_CONCURRENCY);
-        while let Some(r) = stream.next().await {
-            r?;
+        while let Some((dest, r)) = stream.next().await {
+            if let Err(e) = r {
+                if !skip_failed {
+                    return Err(e);
+                }
+                let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                log::warn!("Модпак: файл {name} пропущен: {e:#}");
+                let _ = std::fs::remove_file(&dest);
+                failed.push(format!("{name} (не скачался: {e})"));
+            }
             done += 1;
             progress("Скачиваем моды", done, total);
         }
@@ -180,7 +207,7 @@ pub async fn install_mrpack(
     }
     instance = store::get(&instance.id)?;
     progress("Готово", 1, 1);
-    Ok(instance)
+    Ok((instance, failed))
 }
 
 /// Скачать последнюю версию модпака с Modrinth

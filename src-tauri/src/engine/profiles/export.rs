@@ -80,19 +80,25 @@ pub async fn export_selected(
 
     // 1. Локальные файлы контента (только включённые)
     let gd = game_dir.clone();
+    let skipped = excluded.clone();
     let files: Vec<LocalFile> = tokio::task::spawn_blocking(move || -> Result<Vec<LocalFile>> {
         let mut out = Vec::new();
         for dir in CONTENT_DIRS {
             super::studio_history::reject_link(&gd.join(dir))?;
-            let Ok(entries) = std::fs::read_dir(gd.join(dir)) else { continue };
-            for e in entries.flatten() {
+            if !gd.join(dir).try_exists()? { continue; }
+            for entry in std::fs::read_dir(gd.join(dir))? {
+                let e = entry?;
                 let name = e.file_name().to_string_lossy().to_string();
-                if !(name.ends_with(".jar") || name.ends_with(".zip")) || !e.path().is_file() {
+                // The launcher provides its own cosmetics mod for the target game version.
+                // Never publish that runtime file or look up a file the author excluded.
+                let rel = format!("{dir}/{name}");
+                if skipped.contains(&rel) || (dir == &"mods" && name.eq_ignore_ascii_case(crate::engine::skins::cosmetics::MOD_FILE))
+                    || !(name.ends_with(".jar") || name.ends_with(".zip")) || !e.path().is_file() {
                     continue;
                 }
                 super::studio_history::reject_link(&e.path())?;
                 let (sha1, sha512, size) = hash_file(&e.path())?;
-                out.push(LocalFile { rel: format!("{dir}/{name}"), path: e.path(), sha1, sha512, size });
+                out.push(LocalFile { rel, path: e.path(), sha1, sha512, size });
             }
         }
         Ok(out)
@@ -128,7 +134,6 @@ pub async fn export_selected(
     let mut index_files = Vec::new();
     let mut overrides: Vec<(String, PathBuf)> = Vec::new();
     for f in &files {
-        if excluded.contains(&f.rel) {continue;}
         let url = found.get(&f.sha1).and_then(|v| {
             v.files
                 .iter()

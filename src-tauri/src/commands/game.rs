@@ -179,8 +179,8 @@ pub async fn open_data_folder(app: AppHandle) -> CmdResult<()> {
 
 /// Запуск сборки. Прогресс — событие `launch-progress`, логи — `game-log`, выход — `game-exit`.
 #[command]
-pub async fn instance_launch(app: AppHandle, id: String, server: Option<String>) -> CmdResult<u32> {
-    launch_instance(&app, &id, server.as_deref()).await.map_err(|e| {
+pub async fn instance_launch(app: AppHandle, id: String, server: Option<String>, world: Option<String>) -> CmdResult<u32> {
+    launch_instance(&app, &id, server.as_deref(), world.as_deref()).await.map_err(|e| {
         log::error!("Запуск {id} не удался: {e:#}");
         if crate::engine::core::http::is_network_error(&e) {
             format!(

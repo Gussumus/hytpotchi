@@ -62,7 +62,7 @@ fn loader_title(loader: Option<&str>) -> &'static str {
     }
 }
 
-pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<&str>) -> Result<u32> {
+pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<&str>, world: Option<&str>) -> Result<u32> {
     let watcher = app.state::<GameWatcher>().inner().clone();
     let _guard = watcher
         .begin_prepare(instance_id)
@@ -371,7 +371,7 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
     if own_splash.is_some() {
         extra_jvm.push("-Dhytpotchi.splash=false".into());
     }
-    let plan = plan_launch(LaunchContext {
+    let mut plan = plan_launch(LaunchContext {
         manifest: &manifest,
         java: &java,
         game_dir: &game_dir,
@@ -383,6 +383,16 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
         server,
         client_jar,
     })?;
+    if let Some(folder) = world {
+        anyhow::ensure!(server.is_none(), "Выберите сервер или мир");
+        anyhow::ensure!(super::plan::supports_quick_play(&manifest, "quickPlaySingleplayer"),
+            "Версия не поддерживает прямой вход. Откройте мир через меню игры.");
+        anyhow::ensure!(!folder.is_empty() && !folder.starts_with('-') && !folder.contains(['/', '\\', ':'])
+            && folder != "." && folder != "..", "Недопустимое имя мира");
+        let dir = game_dir.join("saves").join(folder);
+        anyhow::ensure!(dir.symlink_metadata().is_ok_and(|m| m.is_dir()) && dir.join("level.dat").is_file(), "Мир не найден");
+        plan.args.extend(["--quickPlaySingleplayer".into(), folder.into()]);
+    }
     let child = start_game(&plan)?;
 
     instance.last_played = Some(chrono::Utc::now().to_rfc3339());

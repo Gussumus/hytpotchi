@@ -60,13 +60,13 @@ pub struct LaunchContext<'a> {
 }
 
 /// Поддерживает ли версия Quick Play (1.20+): в манифесте есть аргумент quickPlayMultiplayer
-fn supports_quick_play(m: &VersionManifest) -> bool {
+pub(super) fn supports_quick_play(m: &VersionManifest, argument: &str) -> bool {
     m.arguments.as_ref().is_some_and(|a| {
         a.game.iter().any(|arg| match arg {
-            Argument::Plain(s) => s.contains("quickPlayMultiplayer"),
+            Argument::Plain(s) => s.contains(argument),
             Argument::Ruled { value, .. } => match value {
-                ArgValue::One(s) => s.contains("quickPlayMultiplayer"),
-                ArgValue::Many(v) => v.iter().any(|s| s.contains("quickPlayMultiplayer")),
+                ArgValue::One(s) => s.contains(argument),
+                ArgValue::Many(v) => v.iter().any(|s| s.contains(argument)),
             },
         })
     })
@@ -215,7 +215,7 @@ pub fn plan_launch(ctx: LaunchContext<'_>) -> Result<LaunchPlan> {
     }
 
     if let Some(server) = ctx.server.filter(|s| !s.trim().is_empty()) {
-        if supports_quick_play(m) {
+        if supports_quick_play(m, "quickPlayMultiplayer") {
             args.push("--quickPlayMultiplayer".into());
             args.push(server.trim().to_string());
         } else {

@@ -141,7 +141,7 @@ export function StudioAdvanced({inst,project,onClose}:Props) {
     </div>
     {!isTauri && tab!=='Creator Market' && <small>Демо в браузере · данные хранятся до перезагрузки страницы</small>}
     <fieldset disabled={busy}>
-      {tab==='Creator Market' && <StudioOnline inst={inst} project={{...project,description}}/>}
+      {tab==='Creator Market' && <StudioOnline key={inst.id} inst={inst} project={{...project,description}}/>}
       {tab==='Помощник'&&<StudioAssistant key={id} inst={inst}
         onDescription={text=>void run(async()=>{
           await api.studioSave(id,{description:text})

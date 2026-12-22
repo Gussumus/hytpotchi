@@ -88,6 +88,41 @@ export function PlusBanner({ plus, price, onOpen }: { plus: PlusView | null; pri
   )
 }
 
+function PlusLooks({accountId}:{accountId:string}) {
+  const appearance = useStore(s => s.appearance)
+  const apply = useStore(s => s.setAppearance)
+  const toast = useStore(s => s.toast)
+  const key = 'hyt.plus.looks.' + accountId
+  type Look = Pick<typeof appearance,'accent'|'dim'|'blur'|'panel'>
+  const [looks,setLooks] = useState<(Look|null)[]>(()=>{
+    try {
+      const data = JSON.parse(localStorage.getItem(key) || '[]')
+      if (Array.isArray(data)) return data.slice(0,4).map(l => l && /^#[0-9a-f]{6}$/i.test(l.accent) &&
+        [l.dim,l.blur,l.panel].every(Number.isFinite) ? {accent:l.accent,dim:l.dim,blur:l.blur,panel:l.panel} : null)
+    } catch { /* пустая коллекция */ }
+    return []
+  })
+  function save(i:number) {
+    if (looks[i] && !window.confirm('Заменить сохранённое оформление?')) return
+    const next = [...looks]
+    const {accent,dim,blur,panel} = appearance
+    next[i] = {accent,dim,blur,panel}
+    try {
+      localStorage.setItem(key,JSON.stringify(next))
+      setLooks(next)
+    } catch { toast('error','Не удалось сохранить оформление') }
+  }
+  return <details className="restore-list">
+    <summary>Мои настройки оформления · Plus</summary>
+    <p>Четыре набора на этом компьютере. Сохраняются акцент, затемнение, размытие и прозрачность панелей.</p>
+    {[0,1,2,3].map(i=><div key={i} className="task310">
+      <span>Набор {i+1} {looks[i] && <b style={{color:looks[i]?.accent}}>● {looks[i]?.accent}</b>}</span>
+      <button className="btn ghost sm" onClick={()=>save(i)}>Запомнить текущие</button>
+      <button className="btn ghost sm" disabled={!looks[i]} onClick={()=>{const look=looks[i];if(look)apply(look)}}>Применить</button>
+    </div>)}
+  </details>
+}
+
 export function PlusBody({
   account,
   plus,
@@ -146,6 +181,7 @@ export function PlusBody({
   return (
     <>
       <div className="plus-modal">
+        {active && <PlusLooks key={accountId} accountId={accountId}/>}
         <section className={`plus-status ${active ? 'on' : ''}`}>
           <div>
             <strong>

@@ -32,6 +32,15 @@ impl Source {
     }
 }
 
+/// Два хоста CDN CurseForge с одинаковыми путями файлов
+pub const CF_EDGE: &str = "https://edge.forgecdn.net/files/";
+pub const CF_MEDIA: &str = "https://mediafilez.forgecdn.net/files/";
+
+/// Ссылка CurseForge на рабочем хосте (edge.forgecdn.net отвечает 404)
+pub fn curseforge_url(url: &str) -> String {
+    url.strip_prefix(CF_EDGE).map_or_else(|| url.to_string(), |rest| format!("{CF_MEDIA}{rest}"))
+}
+
 /// Правила «префикс оригинала → префикс на BMCLAPI»
 const BMCL_RULES: &[(&str, &str)] = &[
     ("https://piston-meta.mojang.com/", "/"),
@@ -54,6 +63,20 @@ pub fn mirrors_disabled() -> bool {
 
 /// Все известные адреса файла: сначала оригинал, потом зеркала
 pub fn candidates(url: &str) -> Vec<Source> {
+    // CurseForge отдаёт ссылки на edge.forgecdn.net, но этот хост отвечает 404,
+    // а те же файлы лежат на mediafilez.forgecdn.net. Сначала рабочий хост, edge — запасной.
+    if let Some(rest) = url.strip_prefix(CF_EDGE) {
+        return vec![
+            Source { url: format!("{CF_MEDIA}{rest}"), name: "CurseForge", mirror: false },
+            Source { url: url.to_string(), name: "CurseForge edge", mirror: false },
+        ];
+    }
+    if let Some(rest) = url.strip_prefix(CF_MEDIA) {
+        return vec![
+            Source::origin(url),
+            Source { url: format!("{CF_EDGE}{rest}"), name: "CurseForge edge", mirror: false },
+        ];
+    }
     let mut out = vec![Source::origin(url)];
     if let Some(m) = bmclapi_url(url) {
         out.push(Source { url: m, name: "BMCLAPI", mirror: true });
@@ -151,6 +174,18 @@ mod tests {
         // Похожий, но чужой домен не должен совпасть
         assert!(bmclapi_url("https://libraries.minecraft.net.evil.com/x").is_none());
         assert!(bmclapi_url("http://libraries.minecraft.net/x").is_none());
+    }
+
+    #[test]
+    fn curseforge_edge_falls_back_to_working_host_first() {
+        let c = candidates("https://edge.forgecdn.net/files/7243/862/Pack%20-%202.0.zip");
+        assert_eq!(c[0].url, "https://mediafilez.forgecdn.net/files/7243/862/Pack%20-%202.0.zip");
+        assert_eq!(c[1].url, "https://edge.forgecdn.net/files/7243/862/Pack%20-%202.0.zip");
+        let m = candidates("https://mediafilez.forgecdn.net/files/1/2/a.jar");
+        assert_eq!(m[0].url, "https://mediafilez.forgecdn.net/files/1/2/a.jar");
+        assert_eq!(m.len(), 2);
+        assert_eq!(curseforge_url("https://edge.forgecdn.net/files/1/2/a.jar"), "https://mediafilez.forgecdn.net/files/1/2/a.jar");
+        assert_eq!(curseforge_url("https://cdn.modrinth.com/x.jar"), "https://cdn.modrinth.com/x.jar");
     }
 
     #[test]

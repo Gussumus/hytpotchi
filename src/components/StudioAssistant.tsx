@@ -162,6 +162,12 @@ function Session({inst,onChapter,onDescription}:Props){
      {task==='Квесты'&&<button className="btn primary sm" onClick={()=>onChapter?.(chapters)}>Открыть черновик в редакторе</button>}
    </>}
    {plan&&<>
+     <div className="sa-line">
+       <strong>Выбрано модов · {plan.mods.filter(m=>!m.dependency&&!skip.includes(m.projectId)).length}</strong>
+       <button className="btn ghost sm" onClick={()=>omit([])}>Выбрать все</button>
+       <button className="btn ghost sm" onClick={()=>omit(plan.mods.filter(m=>!m.dependency).map(m=>m.projectId))}>Снять выбор</button>
+     </div>
+     <small>Зависимости пересчитаются при проверке выбранных модов.</small>
      {plan.mods.map(m=><label key={m.projectId}><input type="checkbox" disabled={m.dependency} checked={!skip.includes(m.projectId)} onChange={()=>omit(skip.includes(m.projectId)?skip.filter(id=>id!==m.projectId):[...skip,m.projectId])}/> {m.title} · {m.versionNumber}{m.dependency?' · нужен для '+m.requiredBy.join(', '):(()=>{const why=reasons.find(p=>p.key===m.projectId||p.title===m.title)?.reason;return why?' · '+why:''})()}</label>)}
      {plan.rejected.map(r=><small key={r.key}>Пропущен {r.title} · {r.reason}</small>)}
      <input aria-label="Название сборки" value={!inst&&wizard.name?wizard.name:name} disabled={!inst&&!!wizard.name} maxLength={48} onChange={e=>title(e.target.value)}/>

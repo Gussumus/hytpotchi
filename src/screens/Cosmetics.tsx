@@ -391,7 +391,7 @@ export function Cosmetics() {
       <div className="shop-layout">
         <section className="skin-stage shop-stage">
           <div className="skin-stage-preview">
-            <SkinViewer3D
+            <SkinViewer3D wardrobe
               src={profile?.skin ?? null}
               slim={profile?.variant === 'slim'}
               cosmetics={onModel}

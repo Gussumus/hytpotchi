@@ -183,6 +183,16 @@ fn forge_build(mc: &str, full: &str) -> Option<String> {
     (!build.is_empty()).then(|| build.to_string())
 }
 
+/// Модпаки CurseForge и Modrinth пишут NeoForge для 1.20.1 как «47.1.106»,
+/// а на maven он лежит под старым именем «1.20.1-47.1.106».
+fn pinned_version(kind: ForgeKind, mc: &str, version: &str) -> String {
+    if kind == ForgeKind::NeoForge && mc == "1.20.1" && !version.starts_with("1.20.1-") {
+        format!("1.20.1-{version}")
+    } else {
+        version.to_string()
+    }
+}
+
 fn installer_urls(kind: ForgeKind, mc: &str, version: &str) -> Vec<String> {
     match kind {
         ForgeKind::Forge => vec![
@@ -337,7 +347,7 @@ pub async fn install(
     log: &(dyn Fn(String) + Send + Sync),
 ) -> Result<(String, String)> {
     let version = match loader_version {
-        Some(v) => v.to_string(),
+        Some(v) => pinned_version(kind, mc, v),
         None => latest_version(http, kind, mc).await?,
     };
     log(format!("Устанавливаю {} {version} для Minecraft {mc}", kind.title()));
@@ -502,6 +512,17 @@ mod tests {
         assert_eq!(paths, ["org/ow2/asm/asm/9.7/asm-9.7.jar", "cpw/mods/securejarhandler/2.1.10/securejarhandler-2.1.10.jar"]);
         assert_eq!(libs[0].sha1, "b".repeat(40));
         assert_eq!(libs[0].size, Some(10));
+    }
+
+    #[test]
+    fn neoforge_1_20_1_pin_from_modpack_uses_legacy_artifact() {
+        let v = pinned_version(ForgeKind::NeoForge, "1.20.1", "47.1.106");
+        assert_eq!(v, "1.20.1-47.1.106");
+        assert_eq!(installer_urls(ForgeKind::NeoForge, "1.20.1", &v),
+            [format!("{NEO_MAVEN}/forge/1.20.1-47.1.106/forge-1.20.1-47.1.106-installer.jar")]);
+        assert_eq!(pinned_version(ForgeKind::NeoForge, "1.20.1", "1.20.1-47.1.106"), "1.20.1-47.1.106");
+        assert_eq!(pinned_version(ForgeKind::NeoForge, "1.21.1", "21.1.77"), "21.1.77");
+        assert_eq!(pinned_version(ForgeKind::Forge, "1.20.1", "47.2.0"), "47.2.0");
     }
 
     #[test]

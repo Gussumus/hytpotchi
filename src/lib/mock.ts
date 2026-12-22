@@ -1,5 +1,6 @@
 // Демо-бэкенд для предпросмотра интерфейса в обычном браузере (без Tauri).
 import { ALL_ACHIEVEMENTS } from './achievements'
+import { APP_VERSION } from './whatsnew'
 import type { CustomOrder } from './orders'
 import type { Friend, FriendInvite, FriendPerson, FriendsState, FriendStatus } from './types'
 import type { Account, CrashHint, Instance, LaunchStage, LocalContent, SearchHit, StudioProject } from './types'
@@ -40,7 +41,9 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 const transfers=new Map<string,{paused:boolean}>()
-const demoMine:Record<string,unknown>[]=[{id:'example',name:'Выживание с друзьями',version:'1.2.0',nick:'Demo',owner:'demo',description:'Пример заявки для проверки модерации',digest:'example',state:'review',price:292,report:'Демо · 32 части приняты',size:96*1048576,time:Date.now(),rating:0,count:0}]
+const demoMedia=new Map<string,unknown[]>()
+let demoPaused=false
+const demoMine:Record<string,unknown>[]=[{id:'example',pack:'example',name:'Выживание с друзьями',version:'1.2.0',nick:'Demo',owner:'demo',description:'Пример заявки для проверки модерации',digest:'example',state:'review',price:199,report:'Демо · 32 части приняты',size:96*1048576,time:Date.now(),rating:0,count:0}]
 let demoBio=''
 const now = Date.now()
 let studio: StudioProject[] = [
@@ -457,21 +460,29 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'creator_request': {
       const body=args.body as Record<string,unknown>
       const owner=demoRole()==='owner'
-      if(body.action==='list')return r({admin:owner,me:'demo',profile:{nick:'Demo',bio:demoBio,score:0,pro:false},
-        profiles:{},catalog:[...demoMine.filter(p=>p.state==='live'),{id:'sample',digest:'sample',name:'Острова',owner:'sample',nick:'Studio',description:'Демо скачивания по частям',size:96*1048576,version:'1.0',time:now,count:3,rating:5}],
-        mine:demoMine,review:owner?demoMine.filter(p=>['review','live','blocked'].includes(String(p.state))):[],base:100,rate:2})
+      if(body.action==='list')return r({admin:owner,me:'demo',profile:{nick:'Demo',bio:demoBio,score:0,pro:false},compatibilityCheck:true,
+        profiles:{},catalog:[...demoMine.filter(p=>p.state==='live'),{id:'sample',pack:'sample',digest:'sample',name:'Острова',owner:'sample',nick:'Studio',description:'Демо скачивания по частям',size:96*1048576,version:'1.0',time:now,count:3,rating:5}],
+        mine:demoMine,review:owner?demoMine.filter(p=>['review','live','blocked'].includes(String(p.state))):[],base:199,rate:0})
+      if(body.action==='compatibility'||body.action==='runner'&&owner){
+        if(body.action==='runner'&&body.command!=='status')demoPaused=body.command==='pause'
+        return r({ready:true,paused:demoPaused,full:false,profiles:['1.20.1','1.20.1-forge-47.4.28'],jobs:[],capacity:4,load:null,free:32*1024**3})
+      }
+      if(body.action==='media')return r({images:demoMedia.get(String(body.id))??[]})
+      if(body.action==='installed')return r({ok:true})
       if(body.action==='submit'){
         const id=crypto.randomUUID()
-        demoMine.unshift({...body,id,digest:id,owner:'demo',nick:'Demo',rating:0,count:0,time:Date.now(),state:'review',price:body.previous?0:292,report:'Демо · 32 части приняты',size:96*1048576})
-        return r({})
+        const images=Array.isArray(body.images)?body.images:[]
+        demoMedia.set(id,images)
+        demoMine.unshift({...body,images:images.length,id,pack:demoMine.find(p=>p.id===body.previous)?.pack??id,digest:id,owner:'demo',nick:'Demo',rating:0,count:0,time:Date.now(),state:'review',price:body.previous?0:199,report:'Демо · 32 части приняты',size:96*1048576})
+        return r({state:'review'})
       }
       const item=demoMine.find(p=>p.id===body.id)
       if(item){
         if(body.action==='review'&&owner&&item.state==='review'&&String(body.reason??'').trim()){
-          if(body.approve&&!item.previous&&(!Number.isSafeInteger(body.price)||Number(body.price)<1))throw Error('Укажите цену в рублях')
+          if(body.approve&&!body.free&&!item.previous&&body.price!==199)throw Error('Цена публикации фиксирована')
           item.reason=body.reason
-          item.price=body.price
-          item.state=!body.approve?'rejected':item.previous?'live':'quote'
+          item.price=body.free?0:body.price
+          item.state=!body.approve?'rejected':item.previous||body.free?'live':'quote'
           if(item.state==='live'){
             const old=demoMine.find(p=>p.id===item.previous)
             if(old)old.state='previous'
@@ -501,8 +512,8 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
           {path:'mods/example.jar',bytes:10485760,source:'Modrinth'},
         ].filter(f=>!(args.excluded as string[]|undefined)?.includes(f.path))
         const local=files.filter(f=>f.source==='Архив').reduce((n,f)=>n+f.bytes,0)
-        const review={local,external:files.reduce((n,f)=>n+f.bytes,0)-local,size:local+512,files}
-        localStorage.setItem(metaKey,JSON.stringify({name:'Острова',version:'1.0',review,digest:'demo'}))
+        const review={dependencies:{minecraft:'1.20.1',forge:'47.4.28'},local,external:files.reduce((n,f)=>n+f.bytes,0)-local,size:local+512,files}
+        localStorage.setItem(metaKey,JSON.stringify({name:'Острова',version:'1.0',review,digest:'demo',excluded:args.excluded}))
         localStorage.setItem(key,'0')
         return r({cached:true,review,digest:'demo'})
       }
@@ -518,7 +529,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
         while(done<total){
           emit('creator-progress',{job,done,total,stage:install?'Скачивание':'Отправка'})
           await sleep(550)
-          done+=3*1048576
+          done=Math.min(total,done+3*1048576)
           localStorage.setItem(key,String(done))
           if(transfer.paused)return r({paused:true})
         }
@@ -752,6 +763,15 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'repair_check':
       await sleep(1200)
       return r(demoRepaired.has(String(args.instanceId)) ? { problems: [], checked: demoChecked } : { problems: demoProblems, checked: demoChecked })
+    case 'mod_updates':
+      return r({checked:2,skipped:[],updates:[{project:'demo',version:'demo-new',current:'1.0',next:'1.1',title:'Пример обновления'}]})
+    case 'mod_updates_apply':
+      return r(null)
+    case 'repair_checkpoint':
+      return r(demoRepaired.has(String(args.instanceId)) ? [true,true] : null)
+    case 'repair_undo':
+      demoRepaired.delete(String(args.instanceId))
+      return r(null)
     case 'repair_apply': {
       await sleep(1800)
       demoRepaired.add(String(args.instanceId))
@@ -764,11 +784,16 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     }
     case 'local_mods_scan':
       return r(local)
+    case 'recent_world':
+      return r('Новый мир')
+    case 'world_archives':
+      return r([])
     case 'world_list':
       return r([
         { folder: 'Новый мир', size: 48_000_000, lastPlayed: new Date(now - 36e5 * 3).toISOString(), icon: null },
         { folder: 'Креатив — замок', size: 12_500_000, lastPlayed: new Date(now - 864e5 * 6).toISOString(), icon: null },
       ])
+    case 'gallery_list':
     case 'screenshot_list':
       return r([])
     case 'mc_news':
@@ -1111,9 +1136,9 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       return r({ username: acc?.username ?? 'Игрок', uuid: acc?.uuid ?? '', skin: acc?.offlineSkin ?? null, variant: 'classic', capes: [] })
     }
     case 'features_status':
-      return r({ version: '0.1.0', microsoft: false, skinServer: sharedServer !== null, discord: false, updater: true })
+      return r({ version: APP_VERSION, microsoft: false, skinServer: sharedServer !== null, discord: false, updater: true })
     case 'update_check':
-      return r({ supported: true, currentVersion: '1.6.0', version: '1.7.0', notes: null })
+      return r({ supported: false, currentVersion: APP_VERSION, version: null, notes: null })
     case 'shared_skins_get':
       return r({ enabled: sharedEnabled, customServer: sharedServer, server: sharedServer })
     case 'shared_skins_set': {

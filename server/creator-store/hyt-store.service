@@ -1,0 +1,19 @@
+[Unit]
+Description=Hytpotchi Creator private archive store
+After=network.target
+[Service]
+DynamicUser=yes
+StateDirectory=hyt-store
+StateDirectoryMode=0700
+LoadCredential=key:/etc/hyt-store.key
+ExecStart=/usr/bin/python3 -I /opt/hyt-store/store.py
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=96M
+CPUQuota=35%
+TasksMax=24
+[Install]
+WantedBy=multi-user.target

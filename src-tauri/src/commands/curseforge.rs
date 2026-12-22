@@ -32,7 +32,7 @@ pub(crate) struct CfFile {
     sha1: Option<String>,
     url: Option<String>,
     #[serde(rename = "type")]
-    kind: String,
+    pub(super) kind: String,
 }
 
 /// Ссылки только на CDN CurseForge: архивы модов, паков и модпаков
@@ -42,6 +42,15 @@ pub(crate) fn trusted_cf_file(url: &str) -> bool {
         && (lower.ends_with(".jar") || lower.ends_with(".zip"))
         && !url.contains(['?', '#', ' ', '\\'])
         && !url.contains("/../")
+}
+
+/// Оба адреса CDN CurseForge для файла модпака: сначала рабочий mediafilez,
+/// edge.forgecdn.net (сейчас отвечает 404) — запасной. Хеш проверяется в любом случае.
+fn cdn_urls(url: &str) -> Vec<String> {
+    use crate::engine::core::mirror::{CF_EDGE, CF_MEDIA};
+    let main = crate::engine::core::mirror::curseforge_url(url);
+    let spare = main.strip_prefix(CF_MEDIA).map(|rest| format!("{CF_EDGE}{rest}"));
+    std::iter::once(main).chain(spare).collect()
 }
 
 /// «cf:123» → 123
@@ -88,14 +97,15 @@ pub(crate) async fn resolve(http: &HttpClient, mod_id: u64, game: Option<&str>, 
 }
 
 /// Проверенная загрузка файла CurseForge в папку
-async fn fetch(http: &HttpClient, file: &CfFile, dir: &Path) -> Result<String> {
+pub(super) async fn fetch(http: &HttpClient, file: &CfFile, dir: &Path) -> Result<String> {
     let url = file.url.as_deref().with_context(|| format!("{}: автор запретил скачивание в сторонних лаунчерах", file.title))?;
     let sha1 = file.sha1.as_deref().context("Нет хеша файла")?;
     ensure!(trusted_cf_file(url), "Недоверенная ссылка CurseForge");
     ensure!(file.size > 0 && file.size <= 1 << 30, "{}: неверный размер файла", file.title);
     let name = safe_file_name(&file.file_name)?;
     std::fs::create_dir_all(dir)?;
-    http.download_verified(url, &dir.join(&name), VerifiedDownload::new().with_size(file.size).with_sha1(sha1)).await?;
+    // Запасной хост CDN подставляет mirror::candidates
+    http.download_any(&cdn_urls(url), &dir.join(&name), VerifiedDownload::new().with_size(file.size).with_sha1(sha1)).await?;
     Ok(name)
 }
 
@@ -290,6 +300,7 @@ fn convert_pack(src: &Path, dest: &Path, files: &[CfFile]) -> Result<Vec<String>
     }
     let mut index_files = Vec::new();
     let mut missing = Vec::new();
+    let mut paths = std::collections::HashSet::new();
     for f in manifest.files.iter().filter(|f| f.required) {
         let Some(info) = files.iter().find(|i| i.file_id == f.file) else {
             missing.push(format!("файл {}", f.file));
@@ -303,9 +314,17 @@ fn convert_pack(src: &Path, dest: &Path, files: &[CfFile]) -> Result<Vec<String>
             missing.push(info.title.clone());
             continue;
         }
-        let name = safe_file_name(&info.file_name)?;
+        // Неудобное имя одного файла не должно срывать установку всего модпака
+        let Ok(name) = safe_file_name(&info.file_name) else {
+            missing.push(info.title.clone());
+            continue;
+        };
+        let path = format!("{folder}/{name}");
+        if !paths.insert(path.to_lowercase()) {
+            continue;
+        }
         index_files.push(json!({
-            "path": format!("{folder}/{name}"), "hashes": { "sha1": sha1 }, "downloads": [url], "fileSize": info.size,
+            "path": path, "hashes": { "sha1": sha1 }, "downloads": cdn_urls(url), "fileSize": info.size,
         }));
     }
     let name = if manifest.name.trim().is_empty() { "Модпак CurseForge".to_string() } else { manifest.name.chars().take(80).collect() };
@@ -317,15 +336,24 @@ fn convert_pack(src: &Path, dest: &Path, files: &[CfFile]) -> Result<Vec<String>
     let opts = zip::write::FileOptions::default();
     out.start_file("modrinth.index.json", opts)?;
     out.write_all(&serde_json::to_vec(&index)?)?;
-    let prefix = format!("{}/", manifest.overrides.trim_end_matches('/'));
+    let prefix = format!("{}/", manifest.overrides.trim_end_matches(['/', '\\']));
+    let mut written = std::collections::HashSet::new();
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
-        let Some(rel) = entry.name().strip_prefix(&prefix).map(str::to_owned) else { continue };
-        if rel.is_empty() || entry.is_dir() {
+        // Архивы, собранные на Windows, иногда хранят пути с «\»
+        let name = entry.name().replace('\\', "/");
+        let Some(rel) = name.strip_prefix(&prefix).map(str::to_owned) else { continue };
+        if rel.is_empty() || entry.is_dir() || name.ends_with('/') {
             continue;
         }
-        // Путь проверит установщик .mrpack; здесь только не выходим за overrides/
-        mrpack::safe_relative(&rel)?;
+        // Не выходим за overrides/. Файл с опасным путём пропускаем, а не срываем установку.
+        if mrpack::safe_relative(&rel).is_err() || rel.contains(':') {
+            log::warn!("Модпак CurseForge: пропущен файл с недопустимым путём {rel}");
+            continue;
+        }
+        if !written.insert(rel.to_lowercase()) {
+            continue;
+        }
         out.start_file(format!("overrides/{rel}"), opts)?;
         std::io::copy(&mut entry, &mut out)?;
     }
@@ -386,11 +414,12 @@ async fn modpack(http: &HttpClient, project_id: &str, accent: Option<String>, me
         infos.extend(serde_json::from_value::<Vec<CfFile>>(reply["files"].clone()).context("Сервер прислал неверный список файлов")?);
     }
     let dest = tmp.path().join("pack.mrpack");
-    let missing = {
+    let mut missing = {
         let (src, dest) = (src.clone(), dest.clone());
         tokio::task::spawn_blocking(move || convert_pack(&src, &dest, &infos)).await??
     };
-    let instance = mrpack::install_mrpack(http, &dest, accent, memory_mb, progress).await?;
+    let (instance, failed) = mrpack::install_mrpack_with(http, &dest, accent, memory_mb, progress, true).await?;
+    missing.extend(failed);
     Ok(CfPackResult { instance, missing })
 }
 
@@ -482,6 +511,48 @@ mod tests {
         assert_eq!(index["files"].as_array().unwrap().len(), 2);
         assert!(out.by_name("overrides/config/a.toml").is_ok());
         assert!(out.by_name("overrides/other/ignored.txt").is_err());
+        assert_eq!(index["files"][0]["downloads"], json!([
+            "https://mediafilez.forgecdn.net/files/1/2/m1.jar", "https://edge.forgecdn.net/files/1/2/m1.jar"
+        ]));
+        Ok(())
+    }
+
+    #[test]
+    fn one_bad_file_does_not_abort_curseforge_pack() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let src = dir.path().join("cf.zip");
+        {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&src)?);
+            let opts = zip::write::FileOptions::default();
+            zip.start_file("manifest.json", opts)?;
+            zip.write_all(serde_json::to_string(&json!({
+                "minecraft": { "version": "1.20.1", "modLoaders": [{ "id": "neoforge-47.1.106", "primary": true }] },
+                "name": "Тест", "version": "1.0",
+                "files": [
+                    { "projectID": 1, "fileID": 10 }, { "projectID": 2, "fileID": 20 }, { "projectID": 3, "fileID": 30 }
+                ]
+            }))?.as_bytes())?;
+            zip.start_file("overrides\\config\\win.toml", opts)?;
+            zip.write_all(b"w = 1")?;
+            zip.start_file("overrides/config/a:b.toml", opts)?;
+            zip.write_all(b"x")?;
+            zip.finish()?;
+        }
+        let file = |id: u64, name: &str| CfFile {
+            mod_id: id, file_id: id * 10, title: format!("Mod {id}"), file_name: name.into(), size: 5,
+            sha1: Some("a".repeat(40)), url: Some(format!("https://mediafilez.forgecdn.net/files/1/{id}/m.jar")), kind: "mod".into(),
+        };
+        let infos = vec![file(1, "same.jar"), file(2, "SAME.jar"), file(3, "bad\u{7}.jar")];
+        let dest = dir.path().join("out.mrpack");
+        let missing = convert_pack(&src, &dest, &infos)?;
+        assert_eq!(missing, vec!["Mod 3"]);
+        let mut out = zip::ZipArchive::new(std::fs::File::open(&dest)?)?;
+        let index: Value = serde_json::from_reader(out.by_name("modrinth.index.json")?)?;
+        assert_eq!(index["files"].as_array().unwrap().len(), 1);
+        assert_eq!(index["dependencies"]["neoforge"], "47.1.106");
+        assert_eq!(index["files"][0]["downloads"][1], "https://edge.forgecdn.net/files/1/1/m.jar");
+        assert!(out.by_name("overrides/config/win.toml").is_ok());
+        assert_eq!(out.len(), 2);
         Ok(())
     }
 }

@@ -235,6 +235,15 @@ const GROUP_ICON: Record<RepairProblem['group'], typeof IconWrench> = {
  */
 export function RepairModal({ inst, onClose }: { inst: Instance; onClose: () => void }) {
   const toast = useStore((s) => s.toast)
+  const [checkpoint, setCheckpoint] = useState<[boolean,boolean]|null>(null)
+  const historyKey = 'hyt.repairs.' + inst.id
+  type RecordEntry = {date:string; done:string[]; failed:string[]}
+  const [history, record] = useState<RecordEntry[]>(() => {
+    try {
+      const entries = JSON.parse(localStorage.getItem(historyKey) || '[]')
+      return Array.isArray(entries) ? entries.filter(e => typeof e?.date === 'string' && Array.isArray(e.done) && Array.isArray(e.failed)) : []
+    } catch { return [] }
+  })
   const [report, setReport] = useState<RepairReport | null>(null)
   const [result, setResult] = useState<RepairResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -246,6 +255,7 @@ export function RepairModal({ inst, onClose }: { inst: Instance; onClose: () => 
     setResult(null)
     setError(null)
     try {
+      setCheckpoint(await api.repairCheckpoint(inst.id))
       const r = await api.repairCheck(inst.id)
       setReport(r)
       setPicked(new Set(r.problems.filter((p) => p.recommended).map((p) => p.id)))
@@ -262,11 +272,16 @@ export function RepairModal({ inst, onClose }: { inst: Instance; onClose: () => 
     setBusy(true)
     try {
       const res = await api.repairApply(inst.id, [...picked])
+      setCheckpoint(await api.repairCheckpoint(inst.id))
+      const next = [{date:new Date().toLocaleString('ru-RU'),done:res.done,failed:res.failed}, ...history].slice(0,10)
+      record(next)
+      try { localStorage.setItem(historyKey,JSON.stringify(next)) } catch { /* История доступна до закрытия окна. */ }
       setResult(res)
       setReport(res.after)
       setPicked(new Set(res.after.problems.filter((p) => p.recommended).map((p) => p.id)))
       if (res.failed.length) toast('error', 'Не всё получилось исправить — подробности в окне')
-      else toast('success', 'Сборка починена')
+      else if (res.after.problems.length) toast('info', 'Остались проблемы · ' + res.after.problems.length)
+      else toast('success', 'Повторная проверка не нашла проблем')
     } catch (e) {
       toast('error', (e as Error).message)
     } finally {
@@ -287,19 +302,23 @@ export function RepairModal({ inst, onClose }: { inst: Instance; onClose: () => 
 
   return (
     <Modal
-      title="Починить сборку"
+      title="Доктор сборки"
       subtitle={`Проверяем ${inst.name}: файлы игры, Java, моды и настройки`}
       onClose={onClose}
       width={620}
       footer={
         <>
-          <button className="btn ghost" disabled={busy || !report} onClick={() => void check()}>
+          <button className="btn ghost" disabled={busy || (!report && !error)} onClick={() => void check()}>
             <IconRefresh size={15} /> Проверить ещё раз
           </button>
           <span className="spacer" />
           <button className="btn ghost" onClick={onClose}>
             Закрыть
           </button>
+          {!!result?.done.length && !result.failed.length && !problems.length && <button className="btn primary" disabled={busy || inst.running} onClick={()=>{
+            onClose()
+            void useStore.getState().launch(inst.id)
+          }}>Запустить игру</button>}
           {problems.length > 0 && (
             <button className="btn primary" disabled={busy || picked.size === 0} onClick={() => void fix()}>
               <IconWrench size={15} /> {busy ? 'Чиним…' : `Исправить отмеченное (${picked.size})`}
@@ -308,6 +327,29 @@ export function RepairModal({ inst, onClose }: { inst: Instance; onClose: () => 
         </>
       }
     >
+      {checkpoint && <details className="restore-list">
+        <summary>Откат ремонта</summary>
+        <p>Одна точка возврата. Будут заменены {[
+          checkpoint[0] && 'папка модов и список установленного контента',
+          checkpoint[1] && 'папка config и options.txt'
+        ].filter(Boolean).join(', ')}. Текущие файлы станут новой точкой возврата. Миры, Java и файлы игры останутся без изменений.</p>
+        <button className="btn ghost sm" disabled={busy || (!report && !error) || inst.running} onClick={async()=>{
+          if (!window.confirm('Восстановить указанные файлы, включая изменения после ремонта?')) return
+          setBusy(true)
+          try {
+            await api.repairUndo(inst.id)
+            toast('success','Файлы восстановлены')
+            await check()
+          } catch(e) { toast('error', String(e)) } finally { setBusy(false) }
+        }}>Восстановить предыдущие файлы</button>
+      </details>}
+      {history.length > 0 && <details className="restore-list">
+        <summary>История ремонта · {history.length}</summary>
+        {history.map((entry,i)=><div key={i}><strong>{entry.date}</strong>
+          {entry.done.map((d,j)=><p key={j}>✓ {d}</p>)}
+          {entry.failed.map((d,j)=><p key={j}>Не удалось · {d}</p>)}
+        </div>)}
+      </details>}
       {result && (
         <div className="tool-result">
           {result.done.map((d) => (

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NameTagObject, SkinViewer } from 'skinview3d'
 import { emoteById, type EmoteId } from '../lib/emotes'
 import { motionReduced } from '../lib/appearance'
@@ -18,9 +18,16 @@ function mannequinSkin(): string {
   c.width = c.height = 64
   const g = c.getContext('2d')!
   g.fillStyle = '#7d838c'
-  g.fillRect(0, 0, 64, 32)
-  g.fillRect(16, 32, 32, 32)
-  g.fillRect(0, 48, 16, 16)
+  // Оставляем второй слой прозрачным, иначе он перекроет лицо и одежду.
+  g.fillRect(0, 0, 32, 16)
+  g.fillRect(0, 16, 56, 16)
+  g.fillRect(16, 48, 32, 16)
+  g.fillStyle = '#45899a'
+  g.fillRect(16, 16, 40, 16)
+  g.fillRect(32, 48, 16, 16)
+  g.fillStyle = '#9aa0a8'
+  g.fillRect(40, 29, 16, 3)
+  g.fillRect(32, 61, 16, 3)
   g.fillStyle = '#5f656e'
   for (const [x, y, w, h] of [
     [0, 20, 16, 12], // правая нога
@@ -36,7 +43,15 @@ function mannequinSkin(): string {
   return mannequin
 }
 
+const scenes = [
+  {name:'Студия',bg:'',light:3,key:0.6},
+  {name:'Закат',bg:'radial-gradient(ellipse at 50% 76%, #ec9464, #623659 52%, #201e39)',light:2.2,key:1.2},
+  {name:'Ночь',bg:'radial-gradient(ellipse at 50% 20%, #446390, #162440 52%, #090e20)',light:1.5,key:1.1},
+  {name:'Снег',bg:'linear-gradient(#7298bb, #ecf4ff)',light:3.3,key:0.85},
+]
+
 interface Props {
+  wardrobe?: boolean
   src: string | null
   slim: boolean
   cape?: string | null
@@ -54,7 +69,7 @@ interface Props {
 }
 
 /** 3D-предпросмотр скина: вращение мышью, позы и эмоции */
-export function SkinViewer3D({ src, slim, cape, cosmetics, emote = 'idle', onEmoteEnd, onPoke, nameTag, height = 360, meshLoader }: Props) {
+export function SkinViewer3D({ wardrobe, src, slim, cape, cosmetics, emote = 'idle', onEmoteEnd, onPoke, nameTag, height = 360, meshLoader }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const viewerRef = useRef<SkinViewer | null>(null)
   const endRef = useRef(onEmoteEnd)
@@ -191,5 +206,30 @@ export function SkinViewer3D({ src, slim, cape, cosmetics, emote = 'idle', onEmo
     }
   }, [onPoke])
 
-  return <div ref={host} className="skin3d" style={{ height }} aria-label="3D-предпросмотр скина" role="img" />
+  const [scene, setScene] = useState(0)
+  const [light, setLight] = useState(100)
+  useEffect(()=>{
+    const viewer = viewerRef.current
+    if (!viewer || !wardrobe) return
+    viewer.globalLight.intensity = scenes[scene].light * light / 100
+    viewer.cameraLight.intensity = scenes[scene].key * light / 100
+  },[scene, light, wardrobe, height])
+  return <>
+    <div ref={host} className="skin3d" style={{height,background:scenes[scene].bg || undefined}} aria-label="3D-предпросмотр скина" role="img"/>
+    {wardrobe && <div className="wardrobe-light">
+      <select aria-label="Сцена" value={scene} onChange={e=>setScene(Number(e.target.value))}>
+        {scenes.map((s,i)=><option key={i} value={i}>{s.name}</option>)}
+      </select>
+      <button type="button" className="btn ghost sm" title="Сохранить PNG без фона" onClick={()=>{
+        const viewer=viewerRef.current
+        if(!viewer) return
+        viewer.render()
+        const link=document.createElement('a')
+        link.href=viewer.canvas.toDataURL('image/png')
+        link.download='Hytpotchi.png'
+        link.click()
+      }}>Фото PNG</button>
+      <input type="range" aria-label="Освещение" title={'Освещение '+ light + '%'} min="45" max="150" value={light} onChange={e=>setLight(Number(e.target.value))}/>
+    </div>}
+  </>
 }

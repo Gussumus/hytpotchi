@@ -121,11 +121,11 @@ impl MrVersion {
 #[derive(Deserialize, Clone)]
 pub(crate) struct MrFile {
     url: String,
-    filename: String,
+    pub(super) filename: String,
     #[serde(default)]
     primary: bool,
     pub(crate) size: u64,
-    hashes: HashMap<String, String>,
+    pub(super) hashes: HashMap<String, String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -303,9 +303,12 @@ pub(crate) async fn download_version(
     kind: &str,
     version: &MrVersion,
 ) -> Result<String> {
+    download_to(http, &content_dir(instance_id, kind)?, version).await
+}
+
+pub(super) async fn download_to(http: &HttpClient, dir: &Path, version: &MrVersion) -> Result<String> {
     let file = version.file().context("У версии нет файлов")?;
     let filename = safe_file_name(&file.filename)?;
-    let dir = content_dir(instance_id, kind)?;
     let mut expected = VerifiedDownload::new().with_size(file.size);
     if let Some(sha1) = file.hashes.get("sha1") {
         expected = expected.with_sha1(sha1);

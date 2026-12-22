@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {link,newChapter,newQuest,readBook} from '../src/lib/studioQuests.ts'
+import {arrangeQuests,link,newChapter,newQuest,readBook} from '../src/lib/studioQuests.ts'
 import {importChapter,exportChapter,parseSnbt,chapterPath} from '../src/lib/ftbQuests.ts'
 import {mergeEdits} from '../src/lib/liveMerge.ts'
 
@@ -57,4 +57,15 @@ test('invalid data is rejected before editing',()=>{
   for(const quests of [[a,a],[graph[1]],[{...a,tasks:[{item:'xp',count:-1}]}],[{...a,x:null}]])
     assert.throws(()=>readBook(encode(quests)))
   assert.throws(()=>readBook('{"format":2,"chapters":[]}'))
+})
+
+test('quest layout handles joins, keeps order and rejects cycles',()=>{
+  const a=newQuest(1,1), b=newQuest(2,2), c=newQuest(3,3)
+  c.requires=[a.id,b.id]
+  const [end,left,right]=arrangeQuests([c,a,b])
+  assert.ok(end.x>left.x && end.x>right.x)
+  assert.notEqual(left.y,right.y)
+  assert.equal(c.x,3)
+  a.requires=[c.id]
+  assert.throws(()=>arrangeQuests([a,b,c]),/Циклическая/)
 })

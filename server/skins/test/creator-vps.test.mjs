@@ -1,6 +1,14 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {vpsFiles} from '../src/creatorVps.ts'
+import {readFileSync} from 'node:fs'
+
+test('both Workers support redirect:error for authenticated storage and runner requests',()=>{
+  for(const path of ['../wrangler.toml','../../creator-check/wrangler.toml']){
+    const config=readFileSync(new URL(path,import.meta.url),'utf8')
+    assert.match(config,/^compatibility_flags\s*=\s*\[[^\]]*"fetch_redirect_error"/m,path)
+  }
+})
 
 test('VPS storage keeps authorization private and validates ranges',async t=>{
   const files=vpsFiles('test-key')

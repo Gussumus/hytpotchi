@@ -196,7 +196,7 @@ export class Orders {
         if (o.status === 'agreed') {
           o.status = 'work'
           o.paidAt = this.now()
-          o.deadline = this.now() + DEADLINE_DAYS * DAY
+          o.deadline = o.paidAt + DEADLINE_DAYS * DAY
         }
         o.paid = o.price
         break

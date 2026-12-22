@@ -48,7 +48,7 @@ interface CfMod {
 }
 interface CfFile {
   id?: unknown; modId?: unknown; fileName?: unknown; fileLength?: unknown; downloadUrl?: unknown
-  releaseType?: unknown; isAvailable?: unknown; hashes?: { value?: unknown; algo?: unknown }[]
+  releaseType?: unknown; isAvailable?: unknown; isServerPack?: unknown; hashes?: { value?: unknown; algo?: unknown }[]
   dependencies?: { modId?: unknown; relationType?: unknown }[]
 }
 
@@ -133,7 +133,8 @@ export async function cfResolve(call: Call, root: number, opts: { game?: string;
     if (opts.game) q.set('gameVersion', opts.game)
     if (type === 'mod' && opts.loader && CF_LOADER[opts.loader]) q.set('modLoaderType', String(CF_LOADER[opts.loader]))
     const files = (await call<{ data: CfFile[] }>(`/mods/${modId}/files?` + q)).data ?? []
-    const ok = files.filter(usable)
+    // Серверный пакет модпака не содержит manifest.json: лаунчер ставит только клиентский архив
+    const ok = files.filter((f) => usable(f) && !(type === 'modpack' && f.isServerPack === true))
     // Стабильная версия, если есть; иначе самая новая. Ответ CurseForge отсортирован по дате.
     const file = ok.find((f) => f.releaseType === 1) ?? ok[0]
     if (!file) {

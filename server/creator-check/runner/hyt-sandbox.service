@@ -1,0 +1,19 @@
+[Unit]
+Description=Hytpotchi Creator Market gVisor smoke test (one job)
+ConditionPathExists=/etc/hyt-runner-gvisor
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 /opt/hyt-runner/sandbox.py
+RuntimeMaxSec=1500
+KillMode=control-group
+TimeoutStopSec=30
+MemoryMax=8G
+# On OOM kill only the offending process; the helper then reports HYT_GAME_EXIT.
+OOMPolicy=continue
+MemorySwapMax=0
+CPUQuota=400%
+TasksMax=2048
+PrivateTmp=true
+ProtectHome=true
+UMask=0077

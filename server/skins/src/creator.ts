@@ -1,4 +1,4 @@
-import {vpsFiles} from './creatorVps.ts'
+import {CreatorStorageError,vpsFiles} from './creatorVps.ts'
 import {ask,configured,reserve,settleAI,type AssistantEnv} from './assistant.ts'
 import type {Ticket} from './workersAssistant.ts'
 import {advance,type Assembly,multipart,partSize,type Files} from './creatorParts.ts'
@@ -48,6 +48,14 @@ const publicRelease=(r:Release)=>{
 }
 
 export async function creatorRoute(req:Request,env:CreatorEnv,actor:Actor){
+  try{return await route(req,env,actor)}
+  catch(e){
+    if(e instanceof CreatorStorageError)return fail(e.message,[413,422,507].includes(e.status)?e.status:503)
+    return fail('Связь с сервисом Creator прервалась. Проверьте состояние и повторите действие.',503)
+  }
+}
+
+async function route(req:Request,env:CreatorEnv,actor:Actor){
   if(env.CREATOR_VPS_TOKEN)env={...env,CREATOR_FILES:vpsFiles(env.CREATOR_VPS_TOKEN)}
   if(!env.CREATOR||!actor.id)return fail('Сервис недоступен',503)
   const path=new URL(req.url).pathname
@@ -104,15 +112,26 @@ export async function creatorRoute(req:Request,env:CreatorEnv,actor:Actor){
   if(data.action==='assistant')return ask(env,data,
     ticket=>send({action:'reserveAI',ticket},'assistant-budget'),
     async(ticket,actual)=>{await send({action:'settleAI',ticket,actual},'assistant-budget')})
+  if(data.action==='compatibility'){
+    if(!env.CREATOR_CHECK)return fail('Стенд ещё не подключён',503)
+    const res=await env.CREATOR_CHECK.fetch(new Request('https://check/queue',{method:'POST'}))
+    if(!res.ok)return fail('Стенд временно недоступен. Повторите проверку позже.',503)
+    const status=await res.json() as {profiles?:unknown;ready?:boolean;paused?:boolean;capacity?:number;jobs?:unknown[]}
+    // Expose only available versions and aggregate readiness to players.
+    const profiles=Array.isArray(status.profiles)?status.profiles.filter((s:unknown)=>
+      typeof s==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,210}$/.test(s)):undefined
+    return reply({profiles,ready:status.ready===true,paused:status.paused===true,
+      full:Array.isArray(status.jobs)&&!!status.capacity&&status.jobs.length>=status.capacity})
+  }
   if(data.action==='testProgress'){
     const digest=String(data.digest)
     if(!hash.test(digest)||!env.CREATOR_FILES||!env.CREATOR_CHECK)return fail('Проверка недоступна',503)
     const key=keyOf(actor.id,digest)
     if(!await env.CREATOR_FILES.head(key))return fail('Архив не найден',404)
     const res=await env.CREATOR_CHECK.fetch(new Request('https://check/progress',{method:'POST',body:JSON.stringify({digest,key})}))
-    const status=await res.json() as {digest?:string;report?:string;complete?:boolean}
+    const status=await res.json() as {digest?:string;report?:string;complete?:boolean;passed?:boolean}
     if(!res.ok||status.digest!==digest)return fail(status.report||'Ошибка проверки',503)
-    return reply({complete:status.complete===true,stage:status.report})
+    return reply({complete:status.complete===true,passed:status.passed,stage:status.report})
   }
   if(data.action==='runner'){
     if(!actor.admin)return fail('Нет доступа',403)
@@ -301,7 +320,7 @@ export class CreatorHub{
       await db.delete(d.key)
       return reply({ok:true})
     }
-    if(d.action==='list')return reply({admin:a.admin,me:a.id,profile,base,rate,
+    if(d.action==='list')return reply({admin:a.admin,me:a.id,profile,base,rate,compatibilityCheck:true,
       prefs,
       dashboard:a.admin?{
         authors:new Set(releases.filter(r=>r.state==='live').map(r=>r.owner)).size,
@@ -310,7 +329,8 @@ export class CreatorHub{
         payments:releases.filter(r=>r.order).map(r=>({name:r.name,nick:r.nick,price:r.price,state:r.state,paidAt:r.paidAt,order:r.order})),
         reports:Array.from((await db.list<{text:string}>({prefix:'report:'})).entries()).map(([key,v])=>({key,...v}))
       }:undefined,
-      uploadsEnabled:!!(env.CREATOR_FILES && env.CREATOR_CHECK && base>0 && env.CREATOR_PAYMENTS==='enabled' && shopEnabled(env)),
+      uploadsEnabled:!!(env.CREATOR_FILES && env.CREATOR_CHECK && Number.isSafeInteger(base) && base>0 &&
+        Number.isFinite(rate) && rate>=0 && env.CREATOR_PAYMENTS==='enabled' && shopEnabled(env)),
       profiles:Object.fromEntries([...profiles].map(([key,v])=>[key.slice(8),v])),
       catalog:releases.filter(r=>r.state==='live').map(publicRelease),
       mine:releases.filter(r=>r.owner===a.id).map(publicView),
