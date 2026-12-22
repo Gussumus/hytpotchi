@@ -8,7 +8,7 @@ import type { Instance, NewsItem } from '../lib/types'
 import { Cover } from '../components/Cover'
 import { InstanceArt } from '../components/InstanceArt'
 import { PlayButton } from '../components/PlayButton'
-import { IconArrowRight, IconClock, IconFolder, IconPackage, IconPlay, IconPlus, IconUpload } from '../components/Icons'
+import { IconArrowRight, IconClock, IconDownload, IconFolder, IconPackage, IconPlay, IconPlus, IconUpload } from '../components/Icons'
 import { groupInstances } from '../components/Sidebar'
 import { PartnerServers } from '../components/PartnerServers'
 import { Picks } from '../components/Picks'
@@ -212,6 +212,9 @@ export function Home() {
           <button className="btn ghost" onClick={() => runImport(() => api.importInstance('#4f8cff', memory))}>
             <IconFolder size={16} /> Из другого лаунчера
           </button>
+          <button className="btn ghost" onClick={() => setModal({ type: 'code' })} title="Поставить сборку, которой поделился друг">
+            <IconDownload size={16} /> По коду
+          </button>
           <button className="btn primary" onClick={() => setModal({ type: 'create' })}>
             <IconPlus size={16} /> Новая сборка
           </button>
@@ -247,7 +250,7 @@ export function Home() {
             <span className="muted">{instances.length}</span>
           </div>
           {groupInstances(instances).map(([group, list], gi, all) => (
-            <div key={group || '_'} className="group-block">
+            <div key={gi} className="group-block">
               {group && <h3 className="group-title">{group}</h3>}
               <div className="grid">
                 {list.map((i) => (

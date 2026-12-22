@@ -9,6 +9,8 @@ pub mod commands;
 pub mod engine;
 pub mod secrets;
 
+use engine::profiles::shortcuts;
+
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
@@ -67,8 +69,13 @@ pub fn run() {
     let builder = tauri::Builder::default()
         // Лаунчер открывается один раз: повторный запуск не открывает вторую копию,
         // а показывает уже открытое окно (даже если оно свёрнуто в трей). Плагин должен быть первым.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             show_main_window(app);
+            // Ярлык сборки на рабочем столе
+            if let Some(id) = shortcuts::from_args(&args) {
+                *app.state::<shortcuts::PendingLaunch>().0.lock() = Some(id);
+                let _ = tauri::Emitter::emit(app, "launch-request", ());
+            }
         }))
         .plugin(tauri_plugin_log::Builder::new().level(log::LevelFilter::Info).build())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -115,6 +122,20 @@ pub fn run() {
             commands::game::instance_remove,
             commands::game::instance_open_folder,
             commands::game::instance_launch,
+            commands::share::instance_shortcut,
+            commands::share::launch_request,
+            // Сборка по коду и сборки в аккаунте (ROADMAP 14, 17)
+            commands::share::share_prepare,
+            commands::share::share_create,
+            commands::share::share_mine,
+            commands::share::share_revoke,
+            commands::share::share_open,
+            commands::share::share_install,
+            commands::share::library_list,
+            commands::share::library_set,
+            commands::share::library_sync,
+            commands::share::library_restore,
+            commands::share::library_remove,
             commands::game::instance_stop,
             commands::game::game_logs,
             commands::game::saved_servers,
@@ -313,6 +334,8 @@ pub fn run() {
             app.manage(secrets::SecretsVault::open(&root)?);
             app.manage(engine::accounts::AccountStore::load(&root)?);
             app.manage(engine::game::GameWatcher::new());
+            let asked = shortcuts::from_args(&std::env::args().collect::<Vec<_>>());
+            app.manage(shortcuts::PendingLaunch(parking_lot::Mutex::new(asked)));
             app.manage(engine::core::http::HttpClient::new()?);
             app.manage(commands::drop::DroppedFiles::default());
 

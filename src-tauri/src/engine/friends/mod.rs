@@ -147,7 +147,7 @@ pub fn poke(app: &AppHandle) {
 
 /// Аккаунт Hytpotchi для друзей: активный (Hytpotchi или лицензия с привязкой), иначе первый такой.
 /// Ник — с сервера Hytpotchi (у лицензии — ник привязанного аккаунта).
-fn friends_account(app: &AppHandle) -> Option<Account> {
+pub(crate) fn friends_account(app: &AppHandle) -> Option<Account> {
     let store = app.state::<AccountStore>();
     let mut account = store
         .active()

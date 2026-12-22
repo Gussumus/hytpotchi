@@ -5,6 +5,7 @@ import { Sidebar } from './components/Sidebar'
 import { Toasts } from './components/Toasts'
 import { CreateInstance } from './components/CreateInstance'
 import { EditInstance } from './components/EditInstance'
+import { CodeModal, ShareModal } from './components/SharePack'
 import { LoginModal } from './components/LoginModal'
 import { PackProgress } from './components/PackProgress'
 import { AppBackground } from './components/AppBackground'
@@ -59,6 +60,8 @@ export default function App() {
       </div>
       {modal?.type === 'create' && <CreateInstance />}
       {modal?.type === 'edit' && <EditInstance id={modal.id} />}
+      {modal?.type === 'share' && <ShareModal key={modal.id} id={modal.id} />}
+      {modal?.type === 'code' && <CodeModal />}
       {modal?.type === 'login' && <LoginModal />}
       <PackProgress />
       <WhatsNew />

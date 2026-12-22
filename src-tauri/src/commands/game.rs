@@ -109,6 +109,10 @@ pub async fn instance_list(watcher: State<'_, GameWatcher>) -> CmdResult<Vec<Ins
     Ok(store::list()
         .map_err(err)?
         .into_iter()
+        .map(|mut i| {
+            i.memory_mb = crate::engine::profiles::memory::effective(&i);
+            i
+        })
         .map(|i| InstanceView { running: watcher.is_running(&i.id), cover_path: store::cover_path(&i), instance: i })
         .collect())
 }
@@ -120,6 +124,7 @@ pub async fn instance_create(
     loader: Option<String>,
     loader_version: Option<String>,
     memory_mb: Option<u32>,
+    memory_auto: Option<bool>,
     accent: Option<String>,
 ) -> CmdResult<Instance> {
     if let Some(v) = loader_version.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
@@ -128,6 +133,10 @@ pub async fn instance_create(
         }
     }
     let mut inst = store::create(&name, &game_version, loader, memory_mb.unwrap_or(4096), accent).map_err(err)?;
+    if memory_auto == Some(false) {
+        inst.memory_auto = false;
+        store::save(&inst).map_err(err)?;
+    }
     if let Some(v) = loader_version.filter(|_| inst.loader.is_some()) {
         store::choose_loader_version(&mut inst, &v).map_err(err)?;
         store::save(&inst).map_err(err)?;

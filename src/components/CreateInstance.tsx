@@ -3,7 +3,7 @@ import { useStore } from '../store'
 import { api } from '../lib/ipc'
 import { ACCENTS, guessJava, loaderName } from '../lib/format'
 import { Modal } from './Modal'
-import { MemorySlider } from './MemorySlider'
+import { MemoryField } from './MemorySlider'
 import { IconCoffee } from './Icons'
 import { Cover } from './Cover'
 import { LoaderPicker, VersionSelect, type LoaderChoice } from './GamePicker'
@@ -23,6 +23,7 @@ export function CreateInstance() {
   const [loaderVersion, setLoaderVersion] = useState('')
   const [loaderOk, setLoaderOk] = useState(true)
   const [memory, setMemory] = useState(system?.recommendedMemoryMb ?? 4096)
+  const [auto, setAuto] = useState(true)
   const [accent, setAccent] = useState(() => ACCENTS[Math.floor(Math.random() * ACCENTS.length)])
   const [busy, setBusy] = useState(false)
   const [seed] = useState(() => Math.random().toString(36).slice(2))
@@ -46,6 +47,7 @@ export function CreateInstance() {
         loader: loader === 'vanilla' ? null : loader,
         loaderVersion: loader === 'vanilla' || !loaderVersion ? null : loaderVersion,
         memoryMb: memory,
+        memoryAuto: auto,
         accent,
       })
       await refresh()
@@ -128,7 +130,7 @@ export function CreateInstance() {
 
           <div className="field">
             <span>Оперативная память</span>
-            <MemorySlider value={memory} onChange={setMemory} />
+            <MemoryField value={memory} onChange={setMemory} auto={auto} onAuto={setAuto} />
           </div>
         </div>
 

@@ -19,6 +19,35 @@ export interface Instance {
   group?: string | null
   cover?: string | null
   coverPath?: string | null
+  /** Память подбирает лаунчер; memoryMb — сколько получится сейчас */
+  memoryAuto?: boolean
+  /** Закреплена наверху списка */
+  pinned?: boolean
+}
+
+/** Опись сборки: по коду или из аккаунта (engine/profiles/share.rs) */
+export interface SharedPack {
+  name: string
+  mc: string
+  loader: Loader | null
+  loaderVersion: string | null
+  accent: string | null
+  files: { kind: 'mod' | 'resourcepack' | 'shader'; name: string; sha1: string; size: number; url: string }[]
+  /** Файлы, которых нет ни на Modrinth, ни на CurseForge */
+  missing: string[]
+}
+export interface ShareCode {
+  code: string
+  name: string
+  mc: string
+  loader: Loader | null
+  files: number
+  at: number
+  expires: number
+}
+export interface LibraryView {
+  enabled: boolean
+  packs: { id: string; name: string; mc: string; loader: Loader | null; accent: string | null; files: number; missing: number; at: number; local: boolean }[]
 }
 
 /** Проект Modpack Studio (ROADMAP 48): описание поверх обычной сборки */
@@ -67,6 +96,8 @@ export interface InstancePatch {
   group?: string
   /** Версия загрузчика; пустая строка — рекомендуемая */
   loaderVersion?: string
+  memoryAuto?: boolean
+  pinned?: boolean
 }
 
 /** Версия загрузчика (Forge, NeoForge, Fabric, Quilt) в списке для выбора */

@@ -27,9 +27,13 @@ import { referralHello, referralPlayed } from './lib/referral'
 
 export type Screen = 'home' | 'instance' | 'content' | 'studio' | 'friends' | 'skins' | 'cosmetics' | 'accounts' | 'settings' | 'plus' | 'admin'
 
+let libraryTimer: ReturnType<typeof setTimeout> | undefined
+
 export type Modal =
   | { type: 'create' }
   | { type: 'edit'; id: string }
+  | { type: 'share'; id: string }
+  | { type: 'code' }
   | { type: 'login'; mode?: 'hytpotchi' | 'microsoft'; replace?: { id: string; nick: string } }
   | null
 
@@ -606,6 +610,19 @@ export const useStore = create<State>((set, get) => ({
     const selectedId = instances.find((i) => i.id === saved)?.id ?? instances[0]?.id ?? null
     set({ selectedId, loaded: true })
     void get().checkAdmin()
+    // Ярлык сборки: просьба могла прийти до загрузки интерфейса или прийти позже — забираем в обоих случаях
+    const fromShortcut = async () => {
+      const id = await api.launchRequest().catch(() => null)
+      if (!id) return
+      await get().refreshInstances()
+      const inst = get().instances.find((i) => i.id === id)
+      if (!inst) return get().toast('error', 'Этой сборки больше нет. Ярлык на рабочем столе можно удалить')
+      get().openInstance(id)
+      if (inst.running || get().progress[id]) return
+      await get().launch(id)
+    }
+    events.launchRequest(() => void fromShortcut())
+    void fromShortcut()
     const announcements = () => whenAwake('announcement', () => void get().loadAnnouncement())
     const holiday = () => whenAwake('holiday', () => void get().loadHoliday())
     announcements()
@@ -651,6 +668,9 @@ export const useStore = create<State>((set, get) => ({
   },
 
   refreshInstances: async () => {
+    // «Мои сборки» в аккаунте: через минуту после последней перемены. Без изменений запроса к серверу нет
+    clearTimeout(libraryTimer)
+    libraryTimer = setTimeout(() => void api.librarySync().catch(() => {}), 60_000)
     try {
       const instances = await api.instanceList()
       set((s) => ({

@@ -1,6 +1,31 @@
 import { useStore } from '../store'
 import { formatMemory } from '../lib/format'
 
+/** Память сборки: лаунчер подбирает сам или игрок выбирает ползунком */
+export function MemoryField({ value, onChange, auto, onAuto, current }: {
+  value: number
+  onChange: (mb: number) => void
+  auto: boolean
+  onAuto: (on: boolean) => void
+  /** Сколько подобрано сейчас; у новой сборки ещё неизвестно */
+  current?: number
+}) {
+  return (
+    <>
+      <div className="memory-auto">
+        <span className="muted small">
+          {auto ? `Подбирается сама: зависит от модов, версии игры и памяти компьютера${current ? `. Сейчас ${formatMemory(current)}` : ''}` : 'Выбираете вы'}
+        </span>
+        <label className="switch">
+          <input type="checkbox" checked={auto} onChange={(e) => onAuto(e.target.checked)} aria-label="Подбирать память автоматически" />
+          <span />
+        </label>
+      </div>
+      {!auto && <MemorySlider value={value} onChange={onChange} />}
+    </>
+  )
+}
+
 export function MemorySlider({ value, onChange }: { value: number; onChange: (mb: number) => void }) {
   const system = useStore((s) => s.system)
   const max = Math.max(4096, Math.min(32768, Math.floor(((system?.totalMemoryMb ?? 16384) * 0.85) / 512) * 512))

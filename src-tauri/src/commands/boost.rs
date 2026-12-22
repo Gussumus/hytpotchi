@@ -368,8 +368,9 @@ pub async fn speedup_plan(http: State<'_, HttpClient>, instance_id: String) -> C
         mods,
         mod_count,
         memory: SpeedupMemory {
-            current_mb: instance.memory_mb,
-            suggested_mb: suggest_memory(mod_count, instance.memory_mb, total),
+            // Память подбирается сама — менять её ускорению незачем
+            current_mb: if instance.memory_auto { suggest_memory(mod_count, 0, total) } else { instance.memory_mb },
+            suggested_mb: suggest_memory(mod_count, if instance.memory_auto { 0 } else { instance.memory_mb }, total),
             total_mb: total,
         },
         can_undo,
@@ -547,7 +548,7 @@ pub async fn speedup_apply(
         }
     }
 
-    if let Some(mb) = memory_mb.filter(|mb| (512..=65536).contains(mb) && *mb != instance.memory_mb) {
+    if let Some(mb) = memory_mb.filter(|_| !instance.memory_auto).filter(|mb| (512..=65536).contains(mb) && *mb != instance.memory_mb) {
         if backup.memory_mb.is_none() {
             backup.memory_mb = Some(instance.memory_mb);
         }

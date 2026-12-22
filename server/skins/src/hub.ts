@@ -62,6 +62,7 @@ import { MakerError, Makers, type MakerShare } from './makers.ts'
 import { MODELER_PERCENT, OrderError, Orders } from './orders.ts'
 import { PayClaims } from './payclaim.ts'
 import { Chat, CHAT_PREFIX, ChatError } from './chat.ts'
+import { MAX_PACK as MAX_SHARE, Packs, PacksError } from './packs.ts'
 import { PollError, Polls } from './polls.ts'
 import { PlusIndex } from './plusindex.ts'
 
@@ -419,6 +420,8 @@ export class Hub {
   orders: Orders
   /** Чат с друзьями (ROADMAP 8) */
   chat: Chat
+  /** Описи сборок (packs.ts): работает только в экземпляре «packs» */
+  packs: Packs
   /** Опросы (ROADMAP 49) */
   polls: Polls
   /** Счёт начисляют один раз (payclaim.ts, аудит 1.1) */
@@ -449,6 +452,7 @@ export class Hub {
     this.makers = new Makers(storage, now)
     this.orders = new Orders(storage, now)
     this.payClaims = new PayClaims(storage, now)
+    this.packs = new Packs(storage, now)
     this.chat = new Chat({ storage, now, isFriend: (a, b) => this.isFriend(a, b) })
     this.polls = new Polls(storage, now)
     this.plusIndex = new PlusIndex(storage)
@@ -1842,7 +1846,7 @@ export class Hub {
       if (request.method !== 'POST') throw new HttpError(405, 'Только POST')
       const text = await request.text()
       // Опись сборки бывает большой; остальные запросы — маленькие
-      const limit = path === '/api/friends/pack' ? MAX_PACK : path === '/internal/admin/crash/add' ? 128 * 1024 : path === '/api/friends/cf/fingerprints' ? 64 * 1024 : path === '/api/friends/shots/part' ? 16 * 1024 : MAX_BODY
+      const limit = path === '/api/friends/pack' ? MAX_PACK : path.startsWith('/internal/packs/') ? MAX_SHARE + 1024 : path === '/internal/admin/crash/add' ? 128 * 1024 : path === '/api/friends/cf/fingerprints' ? 64 * 1024 : path === '/api/friends/shots/part' ? 16 * 1024 : MAX_BODY
       if (text.length > limit) throw new HttpError(413, 'Слишком большой запрос')
       let body: Record<string, unknown> = {}
       if (text) {
@@ -1857,6 +1861,12 @@ export class Hub {
       const ip = request.headers.get('cf-connecting-ip') ?? 'local'
 
       if (path.startsWith('/internal/admin/')) return json(await this.adminOp(path.slice('/internal/admin/'.length), body, ip, token))
+
+      // Кто просит, проверил воркер (index.ts, packsRoute): снаружи /internal/ недоступно
+      if (path.startsWith('/internal/packs/')) {
+        const args = (body.body ?? {}) as Record<string, unknown>
+        return json(await this.packs.handle(path.slice('/internal/packs/'.length), args, (body.me ?? null) as { id: string; nick: string } | null, String(body.ip ?? 'local')))
+      }
 
       switch (path) {
         case '/api/account/register':
@@ -2004,7 +2014,7 @@ export class Hub {
           throw new HttpError(404, 'Нет такого действия')
       }
     } catch (e) {
-      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError || e instanceof ServerError || e instanceof EventError || e instanceof ThemeError || e instanceof MakerError || e instanceof OrderError || e instanceof ChatError || e instanceof PollError) return json({ error: e.message }, e.status)
+      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError || e instanceof ServerError || e instanceof EventError || e instanceof ThemeError || e instanceof MakerError || e instanceof OrderError || e instanceof ChatError || e instanceof PacksError || e instanceof PollError) return json({ error: e.message }, e.status)
       return json({ error: 'Внутренняя ошибка сервера' }, 500)
     }
   }

@@ -8,6 +8,7 @@ import { PageHead } from '../components/PageHead'
 import { MicrosoftHytpotchi } from '../components/MicrosoftHytpotchi'
 import { Achievements } from '../components/Achievements'
 import { MyBadgesBlock } from '../components/Badges'
+import { MyPacks } from '../components/MyPacks'
 import { PlayStats } from '../components/PlayStats'
 import { PromoCode, Referral } from '../components/Referral'
 
@@ -113,6 +114,8 @@ export function Accounts() {
           </span>
         </div>
       )}
+
+      <MyPacks />
 
       <Referral />
       <PromoCode />

@@ -17,6 +17,7 @@ pub mod telemetry;
 pub mod update;
 pub mod appearance;
 pub mod drop;
+pub mod share;
 pub mod shots;
 pub mod gallery;
 pub mod system;

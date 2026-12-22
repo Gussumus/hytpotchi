@@ -6,7 +6,7 @@ import { activeAccount, useStore, type Screen } from '../store'
 import { loaderName } from '../lib/format'
 import { Avatar } from './Avatar'
 import { InstanceArt } from './InstanceArt'
-import { IconCompass, IconCrown, IconHome, IconPlus, IconSearch, IconSettings, IconShield, IconShirt, IconStar, IconStudio, IconUser, IconUsers, Logo } from './Icons'
+import { IconCompass, IconCrown, IconHome, IconPin, IconPlus, IconSearch, IconSettings, IconShield, IconShirt, IconStar, IconStudio, IconUser, IconUsers, Logo } from './Icons'
 import { openQuickSearch } from './QuickSearch'
 import { LauncherHelp } from './LauncherHelp'
 import type { Instance } from '../lib/types'
@@ -103,8 +103,8 @@ export function Sidebar() {
             </button>
           </div>
           <div className="side-list">
-            {groupInstances(instances).map(([group, list]) => (
-              <div key={group || '_'} className="side-group">
+            {groupInstances(instances).map(([group, list], i) => (
+              <div key={i} className="side-group">
                 {group && <div className="side-group-title">{group}</div>}
                 {list.map((inst) => {
                   const busy = !!progress[inst.id]
@@ -120,7 +120,7 @@ export function Sidebar() {
                         {inst.running && <span className="side-live" />}
                       </span>
                       <span className="side-instance-text">
-                        <span className="side-instance-name">{inst.name}</span>
+                        <span className="side-instance-name">{inst.pinned && <IconPin size={11} />}{inst.name}</span>
                         <span className="side-instance-sub">{inst.running ? 'в игре' : `${loaderName(inst.loader)} ${inst.gameVersion}`}</span>
                       </span>
                       {busy && !inst.running && <span className="spinner xs" />}
@@ -144,12 +144,16 @@ export function Sidebar() {
   )
 }
 
-/** Сборки по группам: сначала без группы, затем группы по алфавиту */
+/** Сборки по группам: сначала закреплённые, затем без группы, затем группы по алфавиту */
 export function groupInstances(instances: Instance[]): [string, Instance[]][] {
   const map = new Map<string, Instance[]>()
+  const pinned = instances.filter((i) => i.pinned)
   for (const inst of instances) {
+    if (inst.pinned) continue
     const key = inst.group ?? ''
     map.set(key, [...(map.get(key) ?? []), inst])
   }
-  return [...map.entries()].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b, 'ru')))
+  const groups = [...map.entries()].sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b, 'ru')))
+  if (!pinned.length) return groups
+  return [['Закреплённые', pinned], ...groups.map(([name, list]): [string, Instance[]] => [name || 'Остальные', list])]
 }

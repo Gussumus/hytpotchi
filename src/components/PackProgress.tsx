@@ -20,6 +20,7 @@ function Pause({job}:{job:string}) {
 
 function heading(label: string, job?: string) {
   if (job?.startsWith('studio-')) return 'Ставим моды проекта'
+  if (job?.startsWith('share-')) return 'Ставим сборку'
   return label.startsWith('Готовим сборку') || label.includes('друга') ? 'Ставим сборку друга' : 'Устанавливаем модпак'
 }
 

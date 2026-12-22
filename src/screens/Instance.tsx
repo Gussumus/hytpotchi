@@ -19,9 +19,11 @@ import {
   IconFolder,
   IconGlobe,
   IconImage,
+  IconPin,
   IconPuzzle,
   IconSearch,
   IconServer,
+  IconShare,
   IconSliders,
   IconTerminal,
   IconToProfile,
@@ -40,6 +42,8 @@ function Hero({ inst }: { inst: InstanceT }) {
   try {
     times = JSON.parse(localStorage.getItem('hyt.preparation.'+inst.id) ?? '[]').filter(Number.isFinite)
   } catch { /* первое открытие */ }
+  const toast = useStore((s) => s.toast)
+  const refresh = useStore((s) => s.refreshInstances)
   const [tool, setTool] = useState<'speed' | 'repair' | null>(null)
 
   return (
@@ -83,6 +87,18 @@ function Hero({ inst }: { inst: InstanceT }) {
           </button>
           <button className="glass-btn" onClick={() => api.instanceOpenFolder(inst.id)} title="Открыть папку игры">
             <IconFolder size={18} />
+          </button>
+          <button
+            className={`glass-btn ${inst.pinned ? 'on' : ''}`}
+            aria-pressed={!!inst.pinned}
+            title={inst.pinned ? 'Открепить' : 'Закрепить наверху списка'}
+            aria-label={inst.pinned ? 'Открепить сборку' : 'Закрепить сборку наверху списка'}
+            onClick={() => api.instanceUpdate(inst.id, { pinned: !inst.pinned }).then(refresh).catch((e) => toast('error', (e as Error).message))}
+          >
+            <IconPin size={18} />
+          </button>
+          <button className="glass-btn wide" onClick={() => setModal({ type: 'share', id: inst.id })} title="Дать другу код этой сборки">
+            <IconShare size={17} /> Поделиться
           </button>
           <button className="glass-btn wide" onClick={() => setTool('speed')} title="Поставить моды оптимизации и подобрать память">
             <IconZap size={17} /> Ускорить

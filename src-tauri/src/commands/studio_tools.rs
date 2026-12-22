@@ -578,6 +578,9 @@ pub async fn studio_trial(
         inst.id = uuid::Uuid::new_v4().to_string();
         inst.name = format!("Тест · {}", inst.name.chars().take(41).collect::<String>());
         inst.cover = None;
+        inst.pinned = false;
+        // Копия — своя сборка: чужую запись в аккаунте не трогает
+        inst.cloud_id = None;
         inst.group = None;
         inst.last_played = None;
         inst.playtime_secs = 0;

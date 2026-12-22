@@ -2,6 +2,9 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import type { HolidayInfo } from './holiday'
 import { listen } from '@tauri-apps/api/event'
 import type {
+  LibraryView,
+  ShareCode,
+  SharedPack,
   CosmeticSet,
   DiskUsage,
   PcReport,
@@ -89,6 +92,8 @@ export const events = {
   notice: (h: (text: string) => void) => on<string>('launch-notice', h),
   pack: (h: (p: PackProgress) => void) => on<PackProgress>('modpack-progress', h),
   friends: (h: (p: FriendsState) => void) => on<FriendsState>('friends-update', h),
+  /** Нажали ярлык сборки, а лаунчер уже открыт */
+  launchRequest: (h: () => void) => on<null>('launch-request', h),
   friendInvite: (h: (p: FriendInvite) => void) => on<FriendInvite>('friends-invite', h),
 }
 
@@ -119,11 +124,28 @@ export const api = {
     /** null — рекомендуемая */
     loaderVersion?: string | null
     memoryMb: number
+    memoryAuto?: boolean
     accent: string
   }) => call<Instance>('instance_create', p),
   loaderVersions: (loader: string, gameVersion: string) =>
     call<LoaderVersion[]>('loader_versions', { loader, gameVersion }),
   instanceUpdate: (id: string, patch: InstancePatch) => call<Instance>('instance_update', { id, patch }),
+  /** Ярлык на рабочем столе; возвращает его имя */
+  instanceShortcut: (id: string) => call<string>('instance_shortcut', { id }),
+  /** Сборка, которую просят запустить с ярлыка (один раз) */
+  launchRequest: () => call<string | null>('launch_request'),
+  // Сборка по коду и «Мои сборки» (ROADMAP 14, 17); прогресс — modpack-progress
+  sharePrepare: (instanceId: string) => call<SharedPack>('share_prepare', { instanceId }),
+  shareCreate: (pack: SharedPack) => call<{ code: string; expires: number }>('share_create', { pack }),
+  shareMine: () => call<{ codes: ShareCode[] }>('share_mine'),
+  shareRevoke: (code: string) => call<{ codes: ShareCode[] }>('share_revoke', { code }),
+  shareOpen: (code: string) => call<{ from: string; pack: SharedPack }>('share_open', { code }),
+  shareInstall: (pack: SharedPack, job: string) => call<{ instance: Instance; failed: string[] }>('share_install', { pack, job }),
+  libraryList: () => call<LibraryView>('library_list'),
+  librarySet: (enabled: boolean) => call<void>('library_set', { enabled }),
+  librarySync: () => call<number>('library_sync'),
+  libraryRestore: (id: string, job: string) => call<{ instance: Instance; failed: string[] }>('library_restore', { id, job }),
+  libraryRemove: (id: string) => call<void>('library_remove', { id }),
   instanceRemove: (id: string) => call<void>('instance_remove', { id }),
   // Modpack Studio (ROADMAP 48)
   studioList: () => call<StudioProject[]>('studio_list'),

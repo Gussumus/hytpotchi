@@ -2,7 +2,10 @@
 import { ALL_ACHIEVEMENTS } from './achievements'
 import { APP_VERSION } from './whatsnew'
 import type { CustomOrder } from './orders'
-import type { Friend, FriendInvite, FriendPerson, FriendsState, FriendStatus } from './types'
+import type {
+  LibraryView,
+  ShareCode,
+  SharedPack, Friend, FriendInvite, FriendPerson, FriendsState, FriendStatus } from './types'
 import type { Account, CrashHint, Instance, LaunchStage, LocalContent, SearchHit, StudioProject } from './types'
 import cosmeticsDemo from './cosmetics-demo.json'
 
@@ -405,6 +408,20 @@ type DemoVersion = {id:string;createdAt:string;auto:boolean;project:StudioProjec
 const demoFiles = new Map<string,Map<string,string>>()
 const demoHistory = new Map<string,DemoVersion[]>()
 
+const demoPack: SharedPack = {
+  name: 'Выживание с Лизой', mc: '1.21.4', loader: 'fabric', loaderVersion: '0.16.9', accent: '#3ddc84',
+  files: ['sodium-fabric-0.6.5.jar', 'lithium-fabric-0.14.3.jar', 'iris-1.8.5.jar', 'jei-1.21.4.jar'].map((name) => ({ kind: 'mod' as const, name, sha1: 'a'.repeat(40), size: 900_000, url: 'https://cdn.modrinth.com/' })),
+  missing: ['my-own-mod.jar'],
+}
+let demoCodes: ShareCode[] = []
+const demoLibrary: LibraryView = {
+  enabled: false,
+  packs: [
+    { id: 'lib-1', name: 'Выживание с Лизой', mc: '1.21.4', loader: 'fabric', accent: null, files: 42, missing: 1, at: Date.now() - 86_400_000, local: false },
+    { id: 'lib-2', name: 'Create', mc: '1.20.1', loader: 'forge', accent: null, files: 118, missing: 0, at: Date.now() - 3 * 86_400_000, local: true },
+  ],
+}
+
 export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
   await sleep(120)
   const r = (v: unknown) => v as T
@@ -442,6 +459,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
         loaderPinned: Boolean(args.loaderVersion),
         versionId: null,
         memoryMb: Number(args.memoryMb),
+        memoryAuto: args.memoryAuto !== false,
         jvmArgs: '',
         accent: String(args.accent),
         createdAt: new Date().toISOString(),
@@ -452,6 +470,49 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       instances = [inst, ...instances]
       return r(inst)
     }
+    case 'instance_shortcut':
+      return r(instances.find((i) => i.id === args.id)?.name ?? 'Сборка')
+    case 'launch_request':
+      return r(null)
+    case 'share_prepare': {
+      await sleep(500)
+      const inst = instances.find((i) => i.id === args.instanceId) ?? instances[0]
+      return r({ ...demoPack, name: inst.name, mc: inst.gameVersion, loader: inst.loader })
+    }
+    case 'share_create':
+      demoCodes = [{ code: 'K7QXW2MRTA', name: demoPack.name, mc: demoPack.mc, loader: demoPack.loader, files: demoPack.files.length, at: Date.now(), expires: Date.now() + 90 * 86_400_000 }, ...demoCodes]
+      return r({ code: 'K7QXW2MRTA', expires: Date.now() + 90 * 86_400_000 })
+    case 'share_mine':
+      return r({ codes: demoCodes })
+    case 'share_revoke':
+      demoCodes = demoCodes.filter((c) => c.code !== args.code)
+      return r({ codes: demoCodes })
+    case 'share_open':
+      await sleep(400)
+      if (args.code === 'AAAAAAAAAA') throw new Error('Такого кода нет. Проверьте буквы или попросите новый: код живёт 90 дней')
+      return r({ from: 'Liza', pack: demoPack })
+    case 'share_install':
+    case 'library_restore': {
+      for (let i = 0; i <= 8; i++) {
+        emit('modpack-progress', { label: 'Скачиваем файлы сборки', done: i, total: 8, job: args.job })
+        await sleep(100)
+      }
+      const saved = demoLibrary.packs.find((p) => p.id === args.id)
+      if (saved) saved.local = true
+      const inst = { ...instances[0], id: `demo-${Date.now()}`, name: saved?.name ?? demoPack.name, gameVersion: demoPack.mc, loader: demoPack.loader, running: false, pinned: false, lastPlayed: null, playtimeSecs: 0 }
+      instances = [...instances, inst]
+      return r({ instance: inst, failed: [] })
+    }
+    case 'library_list':
+      return r({ ...demoLibrary, packs: [...demoLibrary.packs] })
+    case 'library_set':
+      demoLibrary.enabled = Boolean(args.enabled)
+      return r(undefined)
+    case 'library_sync':
+      return r(0)
+    case 'library_remove':
+      demoLibrary.packs = demoLibrary.packs.filter((p) => p.id !== args.id)
+      return r(undefined)
     case 'loader_versions': {
       await sleep(400)
       const builds: Record<string, string[]> = {

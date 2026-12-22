@@ -3,7 +3,7 @@ import { useStore } from '../store'
 import { api } from '../lib/ipc'
 import { ACCENTS, guessJava, loaderName } from '../lib/format'
 import { Modal } from './Modal'
-import { MemorySlider } from './MemorySlider'
+import { MemoryField } from './MemorySlider'
 import { LoaderVersionPicker } from './LoaderVersionPicker'
 import { IconImage, IconPackage, IconTrash } from './Icons'
 
@@ -15,6 +15,7 @@ export function EditInstance({ id }: { id: string }) {
 
   const [name, setName] = useState(inst?.name ?? '')
   const [memory, setMemory] = useState(inst?.memoryMb ?? 4096)
+  const [auto, setAuto] = useState(inst?.memoryAuto ?? false)
   const [jvmArgs, setJvmArgs] = useState(inst?.jvmArgs ?? '')
   const [accent, setAccent] = useState(inst?.accent ?? ACCENTS[0])
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -45,6 +46,13 @@ export function EditInstance({ id }: { id: string }) {
       toast('error', (e as Error).message)
     }
   }
+  async function makeShortcut() {
+    try {
+      toast('success', `Ярлык «${await api.instanceShortcut(id)}» — на рабочем столе`)
+    } catch (e) {
+      toast('error', (e as Error).message)
+    }
+  }
   async function exportPack() {
     try {
       const path = await api.exportInstance(id)
@@ -62,7 +70,8 @@ export function EditInstance({ id }: { id: string }) {
       const loaderChanged = !!inst?.loader && loaderVersion !== initialLoaderVersion
       await api.instanceUpdate(id, {
         name,
-        memoryMb: memory,
+        ...(auto ? {} : { memoryMb: memory }),
+        memoryAuto: auto,
         jvmArgs,
         accent,
         group,
@@ -113,7 +122,7 @@ export function EditInstance({ id }: { id: string }) {
               <button className="btn ghost danger-text" onClick={() => setConfirmDelete(true)} disabled={inst.running}>
                 <IconTrash size={15} /> Удалить
               </button>
-              <button className="btn ghost" onClick={exportPack} title="Поделиться сборкой с друзьями">
+              <button className="btn ghost" onClick={exportPack} title="Файл для других лаунчеров">
                 <IconPackage size={15} /> Экспорт .mrpack
               </button>
               <div className="spacer" />
@@ -168,6 +177,14 @@ export function EditInstance({ id }: { id: string }) {
           )}
         </div>
       </div>
+      <div className="field">
+        <span>Ярлык</span>
+        <div className="row">
+          <button className="btn ghost sm" onClick={makeShortcut} title="Двойной клик по ярлыку сразу запустит эту сборку">
+            Создать на рабочем столе
+          </button>
+        </div>
+      </div>
       {inst.loader && (
         <LoaderVersionPicker
           loader={inst.loader}
@@ -179,7 +196,7 @@ export function EditInstance({ id }: { id: string }) {
       )}
       <div className="field">
         <span>Оперативная память</span>
-        <MemorySlider value={memory} onChange={setMemory} />
+        <MemoryField value={memory} onChange={setMemory} auto={auto} onAuto={setAuto} current={inst.memoryAuto ? inst.memoryMb : undefined} />
       </div>
       <div className="info-box">
         <strong>Java {java ?? 'авто'}</strong>

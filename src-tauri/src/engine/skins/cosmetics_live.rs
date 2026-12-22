@@ -98,6 +98,9 @@ fn temp_instance(loader: &str, mc: &str, version_id: &str, who: &str) -> Instanc
         playtime_secs: 0,
         group: None,
         cover: None,
+        memory_auto: false,
+        pinned: false,
+        cloud_id: None,
     }
 }
 

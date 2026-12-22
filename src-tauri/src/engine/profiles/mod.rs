@@ -2,6 +2,9 @@
 
 pub mod export;
 pub mod imports;
+pub mod memory;
+pub mod share;
+pub mod shortcuts;
 pub mod store;
 pub mod studio;
 pub mod studio_history;

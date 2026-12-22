@@ -226,6 +226,33 @@ fn match_curseforge(prints: &[(u32, String, u64)], reply: &serde_json::Value) ->
     out
 }
 
+/// Найти файлы на Modrinth по SHA-1. Возвращает SHA-1 → ссылка.
+pub(crate) async fn modrinth_urls(http: &HttpClient, hashes: &[&str]) -> Result<HashMap<String, String>> {
+    if hashes.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let found: HashMap<String, Version> = http
+        .client
+        .post(format!("{API}/version_files"))
+        .json(&serde_json::json!({ "hashes": hashes, "algorithm": "sha1" }))
+        .send()
+        .await
+        .context("Modrinth недоступен")?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(found
+        .iter()
+        .filter_map(|(sha1, v)| {
+            v.files
+                .iter()
+                .find(|f| f.hashes.get("sha1").is_some_and(|h| h.eq_ignore_ascii_case(sha1)))
+                .filter(|f| trusted_url(&f.url))
+                .map(|f| (sha1.to_lowercase(), f.url.clone()))
+        })
+        .collect())
+}
+
 /// Собрать опись сборки хозяина (только включённые моды) и список файлов для передачи гостям.
 /// `token` — аккаунт Hytpotchi: с ним моды ищутся ещё и на CurseForge.
 pub async fn build(http: &HttpClient, inst: &Instance, token: Option<&str>) -> Result<(SharedPack, HashMap<String, Served>)> {
@@ -245,30 +272,7 @@ pub async fn build(http: &HttpClient, inst: &Instance, token: Option<&str>) -> R
     })
     .await??;
 
-    let found: HashMap<String, Version> = if local.is_empty() {
-        HashMap::new()
-    } else {
-        let hashes: Vec<&str> = local.iter().map(|m| m.sha1.as_str()).collect();
-        http.client
-            .post(format!("{API}/version_files"))
-            .json(&serde_json::json!({ "hashes": hashes, "algorithm": "sha1" }))
-            .send()
-            .await
-            .context("Modrinth недоступен")?
-            .error_for_status()?
-            .json()
-            .await?
-    };
-    let urls: HashMap<String, String> = found
-        .iter()
-        .filter_map(|(sha1, v)| {
-            v.files
-                .iter()
-                .find(|f| f.hashes.get("sha1").is_some_and(|h| h.eq_ignore_ascii_case(sha1)))
-                .filter(|f| trusted_url(&f.url))
-                .map(|f| (sha1.to_lowercase(), f.url.clone()))
-        })
-        .collect();
+    let urls = modrinth_urls(http, &local.iter().map(|m| m.sha1.as_str()).collect::<Vec<_>>()).await?;
 
     // Не нашлось на Modrinth — ищем на CurseForge (не вышло — не беда, передадим от хозяина)
     let mut cf_urls = HashMap::new();
@@ -352,7 +356,7 @@ fn file_sha1(path: &Path) -> Option<String> {
 }
 
 /// Ссылки только на CDN Modrinth — опись приходит от другого игрока
-fn trusted_url(url: &str) -> bool {
+pub(crate) fn trusted_url(url: &str) -> bool {
     url.starts_with("https://cdn.modrinth.com/")
 }
 

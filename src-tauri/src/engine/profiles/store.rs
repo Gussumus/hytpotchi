@@ -40,6 +40,15 @@ pub struct Instance {
     /// Имя файла своей обложки в каталоге сборки (cover.png / cover.jpg)
     #[serde(default)]
     pub cover: Option<String>,
+    /// Память подбирает лаунчер (memory.rs). У сборок до 3.2.0 поля нет — там остаётся выбор игрока
+    #[serde(default)]
+    pub memory_auto: bool,
+    /// Закреплена наверху списка
+    #[serde(default)]
+    pub pinned: bool,
+    /// Запись в «Моих сборках» аккаунта, из которой сборка восстановлена (library.rs); нет — запись под своим id
+    #[serde(default)]
+    pub cloud_id: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -53,6 +62,8 @@ pub struct InstancePatch {
     pub group: Option<String>,
     /// Версия загрузчика; пустая строка — подбирать самому (рекомендуемую)
     pub loader_version: Option<String>,
+    pub memory_auto: Option<bool>,
+    pub pinned: Option<bool>,
 }
 
 fn config_path(id: &str) -> Result<std::path::PathBuf> {
@@ -130,6 +141,9 @@ pub fn create(
         playtime_secs: 0,
         group: None,
         cover: None,
+        memory_auto: true,
+        pinned: false,
+        cloud_id: None,
     };
     std::fs::create_dir_all(instance_game_dir(&instance.id)?)?;
     save(&instance)?;
@@ -141,8 +155,11 @@ pub fn update(id: &str, patch: InstancePatch) -> Result<Instance> {
     if let Some(name) = patch.name {
         inst.name = clean_name(&name)?;
     }
-    if let Some(mem) = patch.memory_mb {
-        inst.memory_mb = mem.clamp(1024, 65536);
+    // Игрок видел подобранную память, а не записанную — его выбор сравниваем с ней
+    inst.memory_mb = super::memory::effective(&inst);
+    apply_memory(&mut inst, patch.memory_mb, patch.memory_auto);
+    if let Some(pinned) = patch.pinned {
+        inst.pinned = pinned;
     }
     if let Some(args) = patch.jvm_args {
         inst.jvm_args = args;
@@ -159,6 +176,18 @@ pub fn update(id: &str, patch: InstancePatch) -> Result<Instance> {
     }
     save(&inst)?;
     Ok(inst)
+}
+
+/// Игрок поменял память сам — больше её не подбираем. То же значение (окно настроек шлёт его всегда) — не выбор
+fn apply_memory(inst: &mut Instance, memory_mb: Option<u32>, auto: Option<bool>) {
+    let memory = memory_mb.map(|m| m.clamp(1024, 65536)).filter(|m| *m != inst.memory_mb);
+    if let Some(memory) = memory {
+        inst.memory_mb = memory;
+        inst.memory_auto = false;
+    }
+    if let Some(auto) = auto {
+        inst.memory_auto = auto;
+    }
 }
 
 /// Выбрать версию загрузчика ("" — рекомендуемую). Загрузчик переустановится при запуске.
@@ -229,4 +258,28 @@ pub fn remove(id: &str) -> Result<()> {
         std::fs::remove_dir_all(dir).context("Не удалось удалить папку сборки (файлы заняты?)")?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_instances_keep_their_memory_and_patches_respect_auto() {
+        let mut inst: Instance = serde_json::from_value(serde_json::json!({
+            "id": "x", "name": "Старая", "gameVersion": "1.20.1", "memoryMb": 5120, "createdAt": ""
+        }))
+        .unwrap();
+        assert!(!inst.memory_auto && !inst.pinned);
+        apply_memory(&mut inst, None, Some(true));
+        // Переименование: окно прислало ту же память
+        apply_memory(&mut inst, Some(5120), None);
+        assert!(inst.memory_auto);
+        // Совет после вылета поднял память — подбор больше не вмешивается
+        apply_memory(&mut inst, Some(6144), None);
+        assert!(!inst.memory_auto);
+        assert_eq!(inst.memory_mb, 6144);
+        apply_memory(&mut inst, Some(4096), Some(true));
+        assert!(inst.memory_auto);
+    }
 }

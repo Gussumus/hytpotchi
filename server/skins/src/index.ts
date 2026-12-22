@@ -68,6 +68,7 @@ import {
   animatedCapeFor, capeFor, claimTrial, exclusiveItems, giveTrial, plusConfig, plusOf, PlusError, plusReminders, plusView, publicPlus, setCapeMode, setProfile, votePlus,
 } from './plus.ts'
 import { autoCron } from './smm-auto.ts'
+import { MAX_PACK } from './packs.ts'
 import {
   ShopError,
   clearNewGifts,
@@ -193,6 +194,34 @@ function validCape(bytes: Uint8Array): boolean {
 }
 
 const hubOf = (env: Env) => env.FRIENDS!.get(env.FRIENDS!.idFromName('hub'))
+
+/** Описи сборок (packs.ts) — в своём экземпляре: ежедневная копия читает основной хаб целиком */
+const packsOf = (env: Env) => env.FRIENDS!.get(env.FRIENDS!.idFromName('packs'))
+
+async function packsRoute(request: Request, env: Env, op: string): Promise<Response> {
+  if (!env.FRIENDS) return error('Аккаунты на этом сервере не включены — обновите его (wrangler deploy)', 501)
+  if (request.method !== 'POST') return error('Только POST', 405)
+  if (op === 'purge') return error('Нет такого действия', 404)
+  let me: { id: string; nick: string } | null = null
+  // Код открывают и без аккаунта; остальное — только вошедшие
+  if (op !== 'get') {
+    const who = await hubOf(env).fetch(
+      new Request('https://hub/internal/whoami', { method: 'POST', headers: { authorization: request.headers.get('authorization') ?? '' } }),
+    )
+    if (!who.ok) return who
+    me = ((await who.json()) as { user: { id: string; nick: string } }).user
+  }
+  const text = await request.text()
+  if (text.length > MAX_PACK) return error('Сборка слишком большая для описи', 413)
+  let body: unknown = {}
+  try {
+    if (text) body = JSON.parse(text)
+  } catch {
+    return error('Некорректный JSON', 400)
+  }
+  const ip = request.headers.get('cf-connecting-ip') ?? 'local'
+  return packsOf(env).fetch(new Request(`https://hub/internal/packs/${op}`, { method: 'POST', body: JSON.stringify({ me, ip, body }) }))
+}
 
 /** Хаб для API Yggdrasil */
 function yggHub(env: Env): YggHub {
@@ -364,6 +393,10 @@ const worker = {
       await hubOf(env)
         .fetch(new Request('https://hub/internal/admin/chat/purge', { method: 'POST', body: '{}' }))
         .catch((e) => console.error('Чат: старые сообщения', e))
+      // Коды сборок старше 90 дней (packs.ts)
+      await packsOf(env)
+        .fetch(new Request('https://hub/internal/packs/purge', { method: 'POST', body: '{}' }))
+        .catch((e) => console.error('Сборки: старые коды', e))
     }
     // Партнёрские серверы: опросить, упавшие больше суток — скрыть (ROADMAP 34)
     try {
@@ -480,6 +513,8 @@ async function route(request: Request, env: Env): Promise<Response> {
 
     const adminRes = await handleAdmin(request, env, path)
     if (adminRes) return adminRes
+
+    if (path.startsWith('/api/packs/')) return packsRoute(request, env, path.slice('/api/packs/'.length))
 
     if (path.startsWith('/api/friends/') || path.startsWith('/api/account/') || path.startsWith('/api/promo/') || path.startsWith('/api/rate/') || path.startsWith('/api/orders/') || path.startsWith('/api/polls/') || path === '/api/events/going' || path === '/api/servers/report') {
       if (!env.FRIENDS) return error('Аккаунты на этом сервере не включены — обновите его (wrangler deploy)', 501)

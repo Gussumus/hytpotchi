@@ -91,6 +91,7 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
     };
 
     let mut instance = store::get(instance_id)?;
+    instance.memory_mb = crate::engine::profiles::memory::effective(&instance);
     // Есть ли сеть — узнаём, пока готовимся: запуск из-за этого не ждёт
     let offline_check = tokio::spawn({
         let http = http.clone();
@@ -408,8 +409,13 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
     }
     let child = start_game(&plan)?;
 
-    instance.last_played = Some(chrono::Utc::now().to_rfc3339());
-    store::save(&instance)?;
+    // Пока шла подготовка, игрок мог закрепить или переименовать сборку — берём свежую запись
+    let mut played = store::get(instance_id).unwrap_or_else(|_| instance.clone());
+    played.last_played = Some(chrono::Utc::now().to_rfc3339());
+    if played.memory_auto {
+        played.memory_mb = instance.memory_mb;
+    }
+    store::save(&played)?;
 
     let state = match server {
         Some(s) => format!("Сервер {s}"),

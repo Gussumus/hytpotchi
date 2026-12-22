@@ -1,5 +1,7 @@
 import type { ComponentType } from 'react'
 import {
+  Pin,
+  Share2,
   Archive,
   ArrowRight,
   BadgePercent,
@@ -77,6 +79,8 @@ function icon(C: ComponentType<LucideProps>, filled = false) {
   }
 }
 
+export const IconPin = icon(Pin)
+export const IconShare = icon(Share2)
 export const IconHome = icon(House)
 export const IconPuzzle = icon(Puzzle)
 export const IconUser = icon(CircleUserRound)
