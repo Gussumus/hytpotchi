@@ -1251,7 +1251,7 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         const target = String(body.nick ?? '').trim()
         if (!NAME_RE.test(target)) return json({ error: 'Ник: 3–16 латинских букв, цифр или _' }, 400)
         const rec = await plusAdminGrant(env, target, body.days, role.nick)
-        await hubAdmin(env, 'notify', { nick: target, kind: 'gift', text: `⭐ Вам выдан Hytpotchi Plus на ${Number(body.days)} дн.` }).catch(() => {})
+        await hubAdmin(env, 'notify', { nick: target, kind: 'gift', text: `Вам выдан Hytpotchi Plus на ${Number(body.days)} дн.` }).catch(() => {})
         return json({ nick: target, until: rec.until })
       }
       case 'plus/config': {

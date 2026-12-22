@@ -320,7 +320,7 @@ export function Cosmetics() {
         const theme = themes.find((t) => t.id === p.item)
         const itemName = p.item === PLUS_ITEM ? 'Hytpotchi Plus' : catalog.find((c) => c.id === p.item)?.name ?? (theme ? `Тема «${theme.name}»` : 'Предмет')
         if (p.item === PLUS_ITEM) {
-          toast('success', p.to ? `Подарок отправлен: ${p.to} получил Plus на 30 дней` : 'Hytpotchi Plus продлён на 30 дней — спасибо! ⭐')
+          toast('success', p.to ? `Подарок отправлен: ${p.to} получил Plus на 30 дней` : 'Hytpotchi Plus продлён на 30 дней — спасибо!')
           void reloadPlus().catch(() => {})
         } else if (p.to) {
           if (r.gift === 'payer') toast('success', `У ${p.to} «${itemName}» уже был — предмет достался вам`)

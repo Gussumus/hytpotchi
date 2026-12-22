@@ -311,7 +311,7 @@ export function Settings() {
                   onChange={(e) => setPrefs({ notify: { ...prefs.notify, [kind]: e.target.checked } })}
                 />
                 <span>
-                  {NOTICE_META[kind].icon} {NOTICE_META[kind].setting}
+                  {NOTICE_META[kind].setting}
                 </span>
               </label>
             ))}

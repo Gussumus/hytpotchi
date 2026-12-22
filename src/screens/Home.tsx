@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { activeAccount, useStore } from '../store'
+import { useStore } from '../store'
 import { Announcement } from '../components/CrashReport'
 import { HolidayBanner } from '../components/HolidayBanner'
 import { api, openExternal } from '../lib/ipc'
-import { formatDate, formatPlaytime, greeting, loaderName, timeAgo } from '../lib/format'
+import { formatDate, formatPlaytime, loaderName, timeAgo } from '../lib/format'
 import type { Instance, NewsItem } from '../lib/types'
 import { Cover } from '../components/Cover'
 import { InstanceArt } from '../components/InstanceArt'
@@ -135,9 +135,9 @@ function Welcome() {
         <Cover seed="hytpotchi-welcome" accent="#3ddc84" cols={60} rows={26} />
       </div>
       <div className="welcome-text">
-        <h1>Добро пожаловать в Hytpotchi</h1>
+        <h1>Создайте первую сборку</h1>
         <p>
-          Создайте сборку на Vanilla, Fabric, Forge, NeoForge или Quilt, либо поставьте готовый модпак. Игра, моды и
+          Vanilla, Fabric, Forge, NeoForge или Quilt — либо готовый модпак. Игра, моды и
           нужная Java скачаются сами.
         </p>
         <div className="row">
@@ -160,7 +160,6 @@ export function Home() {
   const [customize, customizeHome] = useState(false)
   const instances = useStore((s) => s.instances)
   const loaded = useStore((s) => s.loaded)
-  const account = useStore(activeAccount)
   const setModal = useStore((s) => s.setModal)
   const toast = useStore((s) => s.toast)
   const refresh = useStore((s) => s.refreshInstances)
@@ -199,10 +198,7 @@ export function Home() {
     <div className="screen home310">
       <div className="page-head">
         <div>
-          <h1>
-            {greeting()}
-            {account ? `, ${account.username}` : ''}
-          </h1>
+          <h1>Главная</h1>
           <button className="home-custom" aria-expanded={customize} onClick={()=>customizeHome(!customize)}>Настроить главную {customize?'−':'+'}</button>
         </div>
         <div className="row">

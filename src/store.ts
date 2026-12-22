@@ -374,7 +374,7 @@ export const useStore = create<State>((set, get) => ({
         /* ignore */
       }
       if (r.granted && r.gift) {
-        get().toast('success', `🎁 Подарок к празднику: «${r.gift.name}» — уже в «Косметике»`, { label: 'Надеть', run: () => get().setScreen('cosmetics') })
+        get().toast('success', `Подарок к празднику: «${r.gift.name}» — уже в «Косметике»`, { label: 'Надеть', run: () => get().setScreen('cosmetics') })
       }
     } catch {
       /* попробуем при следующей проверке */
@@ -715,7 +715,7 @@ export const useStore = create<State>((set, get) => ({
       }
       // «Пригласи друга»: первый запуск игры — награда за приглашение
       void referralPlayed(get().accounts.find((a) => a.active)).then(
-        (got) => got && get().toast('success', '🎁 Награда за приглашение — уже в «Косметике»', { label: 'Надеть', run: () => get().setScreen('cosmetics') }),
+        (got) => got && get().toast('success', 'Награда за приглашение — уже в «Косметике»', { label: 'Надеть', run: () => get().setScreen('cosmetics') }),
       )
     } catch (e) {
       const message = (e as Error).message

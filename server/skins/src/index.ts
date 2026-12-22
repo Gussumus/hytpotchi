@@ -793,7 +793,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         if (path === '/api/plus/vote') return json(await votePlus(env, nick, body.item))
         if (path === '/api/plus/claim') {
           const r = await claimTrial(env, nick, body.device)
-          await hubOf(env).fetch(new Request('https://hub/internal/admin/notify', { method: 'POST', body: JSON.stringify({ nick: r.from, kind: 'gift', text: `${nick} принял(а) ваш пробник Plus — спасибо, что зовёте друзей ⭐` }) })).catch(() => {})
+          await hubOf(env).fetch(new Request('https://hub/internal/admin/notify', { method: 'POST', body: JSON.stringify({ nick: r.from, kind: 'gift', text: `${nick} принял(а) ваш пробник Plus — спасибо, что зовёте друзей!` }) })).catch(() => {})
           return json(await plusView(env, nick))
         }
         if (path === '/api/plus/trial') {
@@ -803,7 +803,7 @@ async function route(request: Request, env: Env): Promise<Response> {
           if ((await nickAccess(new Request(url), env, to)) === 'free') return error(`Игрока ${raw} нет в Hytpotchi — проверьте ник`, 404)
           if (await nickBanned(env, to)) return error(`Аккаунт ${raw} заблокирован`, 403)
           await giveTrial(env, nick, to)
-          await hubOf(env).fetch(new Request('https://hub/internal/admin/notify', { method: 'POST', body: JSON.stringify({ nick: to, kind: 'gift', text: `${nick} дарит вам пробник Hytpotchi Plus на 3 дня ⭐ Принять — «Косметика» → «Plus»`, from: nick }) })).catch(() => {})
+          await hubOf(env).fetch(new Request('https://hub/internal/admin/notify', { method: 'POST', body: JSON.stringify({ nick: to, kind: 'gift', text: `${nick} дарит вам пробник Hytpotchi Plus на 3 дня. Принять: «Косметика» → «Plus»`, from: nick }) })).catch(() => {})
           return json(await plusView(env, nick))
         }
       } catch (e) {

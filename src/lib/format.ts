@@ -50,12 +50,13 @@ export function formatCount(n: number): string {
 }
 
 export function formatSize(bytes: number): string {
-  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} МБ`
+  if (bytes >= 1e9) return `${(bytes / 1e9).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} ГБ`
+  if (bytes >= 1e6) return `${(bytes / 1e6).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} МБ`
   return `${Math.max(1, Math.round(bytes / 1e3))} КБ`
 }
 
 export function formatMemory(mb: number): string {
-  return `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} ГБ`
+  return `${(mb / 1024).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} ГБ`
 }
 
 /** Примерная Java для подсказки в интерфейсе (точную берёт бэкенд из манифеста) */
@@ -87,12 +88,4 @@ export function loaderName(loader: string | null): string {
 export function formatDate(iso: string | null): string {
   if (!iso) return ''
   return new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })
-}
-
-export function greeting(): string {
-  const h = new Date().getHours()
-  if (h < 5) return 'Доброй ночи'
-  if (h < 12) return 'Доброе утро'
-  if (h < 18) return 'Добрый день'
-  return 'Добрый вечер'
 }

@@ -24,16 +24,15 @@
 .side-group-title {
   padding: 8px 12px 4px;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--faint);
-  letter-spacing: 0.04em;
 }
 .group-block + .group-block {
   margin-top: 18px;
 }
 .group-title {
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--muted);
   margin: 0 0 10px 2px;
 }
@@ -143,9 +142,7 @@
   place-items: center;
   padding: 18px 0;
   border-radius: calc(14px * var(--round));
-  background:
-    radial-gradient(circle at 50% 70%, rgba(var(--mint-rgb), 0.16), transparent 60%),
-    rgba(0, 0, 0, 0.25);
+  background: rgba(0, 0, 0, 0.25);
 }
 .skin-stage-info {
   display: flex;
@@ -388,8 +385,7 @@
 }
 .referral-code code {
   font-size: 26px;
-  font-weight: 800;
-  letter-spacing: 0.18em;
+  font-weight: 600;
   padding: 8px 18px;
   border-radius: calc(12px * var(--round));
   background: rgba(var(--mint-rgb), 0.1);

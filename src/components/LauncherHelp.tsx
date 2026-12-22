@@ -74,7 +74,7 @@ export function LauncherHelp(){
  const prompts=helpFor('',screen).suggestions
  return <>
    {visible && <HelperMascot open={open} pending={!!pending} success={success} onReady={showMascot} onOpen={()=>setOpen(true)}/>}
-   {visible&&mascot?<div className="side-search lh-spacer" aria-hidden="true"/>:<button type="button" className="side-search launcher-help-trigger" onClick={()=>setOpen(true)} title="Помощник по лаунчеру" aria-label="Помощник по лаунчеру">
+   {visible&&mascot?null:<button type="button" className="side-search launcher-help-trigger" onClick={()=>setOpen(true)} title="Помощник по лаунчеру" aria-label="Помощник по лаунчеру">
      <IconMessage size={16}/><span>Помощник</span>
    </button>}
    {open&&createPortal(<Modal title="Помощник Hytpotchi" subtitle={'Сейчас открыт раздел «'+sections[screen]+'»'} width={610} onClose={close}>

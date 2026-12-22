@@ -132,8 +132,6 @@ p {
   inset: 0;
   z-index: -1;
   background:
-    radial-gradient(900px 500px at 85% -10%, rgba(var(--mint-rgb), 0.09), transparent 60%),
-    radial-gradient(700px 500px at -10% 110%, rgba(79, 140, 255, 0.07), transparent 60%),
     var(--bg);
 }
 
@@ -150,7 +148,7 @@ p {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-weight: 650;
+  font-weight: 600;
   font-size: 13px;
   letter-spacing: 0.02em;
   color: var(--muted);
@@ -274,9 +272,7 @@ p {
   padding: 0 6px 0 12px;
   margin-bottom: 6px;
   font-size: 11.5px;
-  font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  font-weight: 600;
   color: var(--faint);
 }
 
@@ -327,7 +323,7 @@ p {
 
 .badge-live {
   font-size: 10.5px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--mint);
   background: rgba(var(--mint-rgb), 0.12);
   padding: 1px 6px;
@@ -376,7 +372,7 @@ p {
 .avatar-empty {
   display: grid;
   place-items: center;
-  font-weight: 800;
+  font-weight: 600;
   color: rgba(0, 0, 0, 0.75);
 }
 .avatar-empty {
@@ -410,13 +406,12 @@ p {
   opacity: 0.5;
 }
 .btn.primary {
-  background: linear-gradient(180deg, #4ce893, var(--mint));
+  background: var(--mint);
   border-color: transparent;
   color: var(--mint-ink);
-  box-shadow: 0 6px 20px -8px rgba(var(--mint-rgb), 0.6);
 }
 .btn.primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #62f0a3, #45e48c);
+  background: color-mix(in srgb, var(--mint), #fff 14%);
 }
 .btn.ghost {
   background: transparent;
@@ -499,23 +494,15 @@ p {
   min-width: 200px;
   padding: 0 28px;
   border-radius: calc(14px * var(--round));
-  background: linear-gradient(180deg, color-mix(in srgb, var(--mint), white 22%), var(--mint));
+  background: var(--mint);
   color: var(--mint-ink);
   font-size: 16px;
-  font-weight: 750;
+  font-weight: 600;
   letter-spacing: 0.01em;
-  box-shadow:
-    0 10px 30px -10px rgba(var(--mint-rgb), 0.75),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45),
-    inset 0 -3px 0 rgba(0, 0, 0, 0.14);
   transition: transform 0.12s, box-shadow 0.2s, filter 0.2s;
 }
 .play-btn:hover {
   filter: brightness(1.06);
-  box-shadow:
-    0 14px 36px -10px rgba(var(--mint-rgb), 0.9),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45),
-    inset 0 -3px 0 rgba(0, 0, 0, 0.14);
 }
 .play-btn:active {
   transform: translateY(1px);
@@ -540,15 +527,8 @@ p {
 .play-fill {
   position: absolute;
   inset: 0 auto 0 0;
-  background: linear-gradient(90deg, rgba(var(--mint-rgb), 0.35), rgba(var(--mint-rgb), 0.6));
+  background: rgba(var(--mint-rgb), 0.45);
   transition: width 0.35s ease;
-}
-.play-fill::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.25), transparent);
-  animation: shimmer 1.4s infinite;
 }
 @keyframes shimmer {
   from {
@@ -597,16 +577,6 @@ p {
 }
 .hero-art .cover-svg {
   shape-rendering: crispEdges;
-  animation: hero-drift 30s ease-in-out infinite alternate;
-  transform-origin: 50% 100%;
-}
-@keyframes hero-drift {
-  from {
-    transform: scale(1.02);
-  }
-  to {
-    transform: scale(1.08) translateX(-1.5%);
-  }
 }
 .hero-shade {
   position: absolute;
@@ -625,9 +595,8 @@ p {
 }
 .hero h1 {
   font-size: 40px;
-  font-weight: 750;
+  font-weight: 600;
   line-height: 1.08;
-  text-shadow: 0 2px 20px rgba(0, 0, 0, 0.4);
 }
 .hero-tags {
   display: flex;
@@ -738,7 +707,7 @@ p {
   top: 10px;
   left: 10px;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--mint-ink);
   background: var(--mint);
   padding: 2px 8px;
@@ -774,7 +743,6 @@ p {
   opacity: 0;
   transform: scale(0.85);
   transition: opacity 0.18s, transform 0.18s;
-  box-shadow: 0 6px 16px -6px rgba(var(--mint-rgb), 0.8);
 }
 .card:hover .card-play,
 .card-play:disabled,
@@ -967,7 +935,7 @@ input::placeholder {
 }
 .field > span {
   font-size: 12.5px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--muted);
 }
 
@@ -1045,9 +1013,6 @@ input::placeholder {
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
   transition: transform 0.12s, box-shadow 0.12s;
 }
-.swatch:hover {
-  transform: scale(1.08);
-}
 .swatch.on {
   box-shadow:
     0 0 0 2px var(--bg-2),
@@ -1064,7 +1029,7 @@ input::placeholder {
 .memory-value {
   min-width: 64px;
   text-align: right;
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .memory-hint {
@@ -1330,7 +1295,7 @@ input[type='range']::-webkit-slider-thumb {
 .version-item em {
   font-style: normal;
   font-size: 10.5px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--mint-ink);
   background: var(--mint);
   border-radius: calc(5px * var(--round));
@@ -1417,7 +1382,6 @@ input[type='range']::-webkit-slider-thumb {
   background: rgba(0, 0, 0, 0.3);
   border: 1px dashed var(--border-strong);
   font: 700 28px var(--mono);
-  letter-spacing: 0.14em;
   color: var(--text);
 }
 .user-code svg {
@@ -1469,7 +1433,7 @@ input[type='range']::-webkit-slider-thumb {
 .project-icon.placeholder {
   display: grid;
   place-items: center;
-  font-weight: 800;
+  font-weight: 600;
   font-size: 20px;
   color: var(--mint);
   background: rgba(var(--mint-rgb), 0.1);
@@ -1646,7 +1610,7 @@ input[type='range']::-webkit-slider-thumb {
   border-color: rgba(var(--mint-rgb), 0.3);
 }
 .java-major {
-  font-weight: 750;
+  font-weight: 600;
   font-size: 17px;
 }
 .java-status.ok {
@@ -1786,7 +1750,7 @@ input[type='range']::-webkit-slider-thumb {
   user-select: text;
 }
 .toast-action {
-  font-weight: 700;
+  font-weight: 600;
   color: var(--mint);
   padding: 4px 8px;
   border-radius: calc(7px * var(--round));

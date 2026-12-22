@@ -478,9 +478,9 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
         await env.SKINS.put(`gotgift:${record.to}`, '1')
         const pays = await paymentsOf(env, record.to)
         if (!pays.includes(id)) await env.SKINS.put(`pays:${record.to}`, JSON.stringify([id, ...pays].slice(0, 50)))
-        await notifyHub(env, record.to, 'gift', `${record.fromName ?? record.nick} подарил(а) вам Hytpotchi Plus на 30 дней ⭐`, record.fromName ?? record.nick)
+        await notifyHub(env, record.to, 'gift', `${record.fromName ?? record.nick} подарил(а) вам Hytpotchi Plus на 30 дней`, record.fromName ?? record.nick)
       } else {
-        await notifyHub(env, record.nick, 'gift', '⭐ Hytpotchi Plus продлён на 30 дней — спасибо!')
+        await notifyHub(env, record.nick, 'gift', 'Hytpotchi Plus продлён на 30 дней — спасибо!')
       }
     } else if (record.to) {
       await settleGift(env, id, record, items, notify)

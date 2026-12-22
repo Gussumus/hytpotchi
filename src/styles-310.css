@@ -6,9 +6,8 @@
 .gallery-grid small,.restore-list p{opacity:.76}
 .gallery-full{width:100%;max-height:52vh;object-fit:contain;display:block;margin:0 auto 16px;border-radius:12px}
 .restore-list{padding:14px 18px;margin:12px 0}
-.restore-list summary{cursor:pointer;font-weight:650}
+.restore-list summary{cursor:pointer;font-weight: 600}
 .restore-list p{margin:10px 0;font-size:13px}
-.rail .nav-item.on{box-shadow:inset 3px 0 var(--mint)}
 .rail>.icon-btn{flex-shrink:0;align-self:center}
 .gallery-grid button:hover,.restore-list[open]{border-color:var(--mint)}
 .hero.continue .hero-content{isolation:isolate}
@@ -39,7 +38,7 @@
 .market-steps{display:flex;flex-wrap:wrap;list-style:none;padding:0;gap:6px;margin:6px 0}
 .market-steps li{flex:auto;font-size:12px;padding:8px 3px;border-top:3px solid currentColor;opacity:.62}
 .market-steps .complete,.market-steps [aria-current]{color:var(--mint);opacity:1}
-.market-steps [aria-current]{background:color-mix(in srgb,var(--mint) 10%,transparent);font-weight:700}
+.market-steps [aria-current]{background:color-mix(in srgb,var(--mint) 10%,transparent);font-weight: 600}
 
 /* Опрос на «Главной» и его итоги в админке (ROADMAP 49) */
 .poll-card { padding: 18px 20px; margin-bottom: 24px; border: 1px solid var(--border-strong); border-radius: 16px; background: var(--surface); }

@@ -66,8 +66,9 @@
   overflow-wrap: anywhere;
 }
 .order-note {
-  border-left: 3px solid var(--accent);
-  padding-left: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
 }
 .order-card {
   border: 1px solid var(--border, rgba(128, 128, 128, 0.3));

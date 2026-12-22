@@ -50,7 +50,7 @@ export function GiftNotices() {
   }
   return (
     <Modal
-      title={gifts.length === 1 ? 'Вам подарок!' : `Вам ${gifts.length} подарка!`}
+      title={gifts.length === 1 ? 'Вам подарок' : `Вам ${gifts.length} подарка`}
       subtitle="Подарки уже ваши навсегда — наденьте их в «Косметике»"
       onClose={() => close(false)}
       width={460}
@@ -68,7 +68,7 @@ export function GiftNotices() {
       <ul className="whatsnew">
         {gifts.map((g) => (
           <li key={g.id}>
-            🎁 <strong>{g.from}</strong> подарил(а) вам «{names[g.item] ?? g.item}»
+            <strong>{g.from}</strong> подарил(а) вам «{names[g.item] ?? g.item}»
           </li>
         ))}
       </ul>

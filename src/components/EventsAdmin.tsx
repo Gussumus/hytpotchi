@@ -4,7 +4,7 @@ import { api, type PartnerServerCard } from '../lib/ipc'
 import type { CosmeticDef } from '../lib/types'
 import { ConfirmButton, Empty, Failed, Loading, NickSearch, PanelHead, RefreshButton } from './AdminUi'
 import { pickImage } from './ServersAdmin'
-import { IconCheck, IconClock, IconGift, IconImage, IconMegaphone, IconPlus, IconTrash, IconX } from './Icons'
+import { IconCheck, IconClock, IconGift, IconImage, IconMegaphone, IconPlus, IconTrash, IconX, IconTrophy } from './Icons'
 
 /** Событие, как его видит организатор (events.ts → GameEvent) */
 interface Ev {
@@ -197,7 +197,7 @@ function Winners({ e, catalog, busy, onSave }: { e: Ev; catalog: CosmeticDef[]; 
       <div className="small">Отметьте победителей — призы появятся у них в «Косметике» сразу, им придёт уведомление. Это делается один раз.</div>
       {e.prizes.map((p) => (
         <label key={p} className="field">
-          <span>🏆 {name(p)}</span>
+          <span>{name(p)}</span>
           <input value={nicks[p] ?? ''} maxLength={16} placeholder="Ник победителя" onChange={(x) => setNicks({ ...nicks, [p]: x.target.value })} />
         </label>
       ))}
@@ -236,7 +236,7 @@ function EventRow({ e, staff, me, catalog, prizes, servers, busy, run }: {
           {e.prizes.length > 0 && <> · призы: {e.prizes.map(name).join(', ')}</>}
         </div>
         {e.note && <div className="small warn">Админ: {e.note}</div>}
-        {e.winners.length > 0 && <div className="small">🏆 {e.winners.map((w) => `${w.nick} — ${name(w.item)}`).join(', ')}</div>}
+        {e.winners.length > 0 && <div className="small"><IconTrophy size={13} /> {e.winners.map((w) => `${w.nick} — ${name(w.item)}`).join(', ')}</div>}
       </div>
       <span className={`admin-status ${cls}`}>{label}</span>
       <div className="srv-details">
@@ -596,7 +596,7 @@ export function GiftAll({ accountId }: { accountId: string }) {
       )}
       <label className="field">
         <span>Текст уведомления (необязательно)</span>
-        <input value={text} maxLength={200} placeholder={chosen ? `🎁 Подарок от Hytpotchi: «${chosen.name}» — уже в «Косметике»` : ''} onChange={(e) => setText(e.target.value)} />
+        <input value={text} maxLength={200} placeholder={chosen ? `Подарок от Hytpotchi: «${chosen.name}» — уже в «Косметике»` : ''} onChange={(e) => setText(e.target.value)} />
       </label>
       <div className="row">
         {progress && (

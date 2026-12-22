@@ -5,18 +5,18 @@
 @keyframes rise-in {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
+    transform: translateY(8px);
   }
 }
 
 .screen {
-  animation: rise-in 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: rise-in 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Карточки сборок появляются «лесенкой» */
 .grid > .card,
 .grid > .card-new {
-  animation: rise-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation: rise-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 .grid > :nth-child(2) { animation-delay: 30ms; }
 .grid > :nth-child(3) { animation-delay: 60ms; }
@@ -28,19 +28,10 @@
 
 .card {
   transition:
-    transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
     border-color 0.18s,
     background 0.18s,
     box-shadow 0.25s;
-}
-.card:hover {
-  transform: translateY(-4px);
-}
-.card-art {
-  transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.card:hover .card-art {
-  transform: scale(1.04);
 }
 
 /* ---------- Сайдбар ---------- */
@@ -57,56 +48,21 @@
   border-radius: calc(3px * var(--round));
   background: var(--mint);
   transform: translateY(-50%) scaleY(0);
-  transition: transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.3);
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .nav-item.on::before {
   transform: translateY(-50%) scaleY(1);
 }
 .nav-item svg {
-  transition: transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.4), color 0.15s;
-}
-.nav-item:hover svg {
-  transform: scale(1.12) rotate(-6deg);
+  transition: color 0.15s;
 }
 
 /* ---------- Кнопки ---------- */
 .btn:active:not(:disabled),
 .icon-btn:active:not(:disabled) {
-  transform: scale(0.96);
+  transform: scale(0.98);
 }
 
-@keyframes play-glow {
-  0%,
-  100% {
-    box-shadow:
-      0 10px 30px -10px rgba(var(--mint-rgb), 0.75),
-      inset 0 1px 0 rgba(255, 255, 255, 0.45),
-      inset 0 -3px 0 rgba(0, 0, 0, 0.14);
-  }
-  50% {
-    box-shadow:
-      0 12px 42px -8px rgba(var(--mint-rgb), 0.95),
-      inset 0 1px 0 rgba(255, 255, 255, 0.45),
-      inset 0 -3px 0 rgba(0, 0, 0, 0.14);
-  }
-}
-.play-btn:not(.running):not(.loading) {
-  animation: play-glow 2.8s ease-in-out infinite;
-  overflow: hidden;
-}
-/* Блик, пробегающий по кнопке «Играть» при наведении */
-.play-btn:not(.running):not(.loading)::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.45) 50%, transparent 70%);
-  transform: translateX(-120%);
-  pointer-events: none;
-}
-.play-btn:not(.running):not(.loading):hover::after {
-  transform: translateX(120%);
-  transition: transform 0.7s ease;
-}
 .play-btn:active {
   transform: scale(0.97);
 }
@@ -176,7 +132,6 @@
   white-space: nowrap;
   color: var(--mint-ink);
   background: var(--mint);
-  box-shadow: 0 6px 18px -6px rgba(var(--mint-rgb), 0.8);
   animation: badge-in 0.2s ease;
 }
 
@@ -209,7 +164,6 @@
   background: rgba(0, 0, 0, 0.25);
   border: 1px solid var(--border);
   transition:
-    transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.4),
     background 0.15s,
     color 0.15s,
     border-color 0.15s;
@@ -217,7 +171,6 @@
 .emote-chip:hover {
   color: var(--text);
   border-color: var(--border-strong);
-  transform: translateY(-2px);
 }
 .emote-chip:active {
   transform: scale(0.94);
@@ -227,33 +180,16 @@
   background: var(--mint);
   border-color: var(--mint);
 }
-.emote-emoji {
-  font-size: 14px;
-  line-height: 1;
-  transition: transform 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.6);
-}
-.emote-chip:hover .emote-emoji,
-.emote-chip.on .emote-emoji {
-  transform: scale(1.25) rotate(-8deg);
-}
-
 /* Библиотека скинов */
 .skin-card {
   cursor: default;
-  animation: rise-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation: rise-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   transition:
-    transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
     border-color 0.18s,
     box-shadow 0.25s;
 }
 .skin-card:hover {
-  transform: translateY(-4px);
   border-color: color-mix(in srgb, var(--mint) 55%, transparent);
-  box-shadow: 0 16px 30px -18px rgba(var(--mint-rgb), 0.6);
 }
-.skin-card .skin-canvas {
-  transition: transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.3);
-}
-.skin-card:hover .skin-canvas {
-  transform: scale(1.06) translateY(-2px);
-}
+

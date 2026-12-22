@@ -6,7 +6,6 @@ import type { Screen } from '../store'
 import type { NoticeKind } from './types'
 
 export interface NoticeMeta {
-  icon: string
   /** Заголовок уведомления Windows */
   title: string
   /** Подпись галочки в «Настройках» */
@@ -16,15 +15,15 @@ export interface NoticeMeta {
 }
 
 export const NOTICE_META: Record<NoticeKind, NoticeMeta> = {
-  invite: { icon: '🎮', title: 'Приглашение в мир', setting: 'Друг зовёт в свой мир', go: 'friends' },
-  chat: { icon: '💬', title: 'Сообщение от друга', setting: 'Сообщения от друзей', go: 'friends' },
-  playing: { icon: '🟢', title: 'Друг в игре', setting: 'Друг зашёл в игру', go: 'friends' },
-  friend_request: { icon: '👋', title: 'Заявка в друзья', setting: 'Заявки в друзья и принятые заявки', go: 'friends' },
-  friend_accept: { icon: '🤝', title: 'Новый друг', setting: '', go: 'friends' },
-  support: { icon: '💬', title: 'Ответ поддержки', setting: 'Ответ поддержки', go: 'support' },
-  gift: { icon: '🎁', title: 'Вам подарок', setting: 'Подарки', go: 'cosmetics' },
-  announce: { icon: '📢', title: 'Объявление Hytpotchi', setting: 'Объявления', go: 'home' },
-  smm: { icon: '📣', title: 'SMM и продвижение', setting: 'SMM: посты и выплаты блогерам', go: 'admin' },
+  invite: { title: 'Приглашение в мир', setting: 'Друг зовёт в свой мир', go: 'friends' },
+  chat: { title: 'Сообщение от друга', setting: 'Сообщения от друзей', go: 'friends' },
+  playing: { title: 'Друг в игре', setting: 'Друг зашёл в игру', go: 'friends' },
+  friend_request: { title: 'Заявка в друзья', setting: 'Заявки в друзья и принятые заявки', go: 'friends' },
+  friend_accept: { title: 'Новый друг', setting: '', go: 'friends' },
+  support: { title: 'Ответ поддержки', setting: 'Ответ поддержки', go: 'support' },
+  gift: { title: 'Вам подарок', setting: 'Подарки', go: 'cosmetics' },
+  announce: { title: 'Объявление Hytpotchi', setting: 'Объявления', go: 'home' },
+  smm: { title: 'SMM и продвижение', setting: 'SMM: посты и выплаты блогерам', go: 'admin' },
 }
 
 /** Галочки в «Настройках»: принятая заявка идёт вместе с заявками */

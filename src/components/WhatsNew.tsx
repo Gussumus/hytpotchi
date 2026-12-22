@@ -1,3 +1,4 @@
+import { IconThumbsUp, IconThumbsDown } from './Icons'
 import { useEffect, useRef, useState } from 'react'
 import { activeAccount, useStore } from '../store'
 import { api } from '../lib/ipc'
@@ -121,8 +122,8 @@ function RateUpdate({ version }: { version: string }) {
         <div className="whatsnew-rate-votes">
           {(
             [
-              ['up', '👍', 'Нравится'],
-              ['down', '👎', 'Не нравится'],
+              ['up', <IconThumbsUp key="i" size={15} />, 'Нравится'],
+              ['down', <IconThumbsDown key="i" size={15} />, 'Не нравится'],
             ] as const
           ).map(([v, icon, label]) => (
             <button

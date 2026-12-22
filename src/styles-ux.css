@@ -149,7 +149,7 @@ kbd {
   background: rgba(255, 255, 255, 0.06);
   color: var(--muted);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
 }
 .qs-icon.instance,
 .qs-icon.action {
@@ -203,9 +203,7 @@ kbd {
   place-items: center;
   border-radius: calc(14px * var(--round));
   color: var(--mint);
-  background:
-    radial-gradient(circle at 30% 20%, rgba(var(--mint-rgb), 0.28), transparent 70%),
-    rgba(var(--mint-rgb), 0.1);
+  background: rgba(var(--mint-rgb), 0.1);
   border: 1px solid rgba(var(--mint-rgb), 0.25);
 }
 .page-head-actions {
@@ -356,7 +354,7 @@ kbd {
   padding: 0 6px;
   border-radius: 999px;
   font-size: 11.5px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
   color: var(--text);
   background: color-mix(in srgb, var(--b) 18%, transparent);
@@ -365,7 +363,7 @@ kbd {
   flex: none;
 }
 .badge-mark b {
-  font-weight: 700;
+  font-weight: 600;
 }
 .b-plus {
   --b: #f5c542;
@@ -492,13 +490,12 @@ kbd {
 /* ================= Hytpotchi Plus (ROADMAP 26) ================= */
 .plus-nick {
   color: #f5c24a;
-  text-shadow: 0 0 10px rgba(245, 194, 74, 0.35);
   font-weight: 600;
 }
 /* Золотая рамка аватара подписчика: друзья, поддержка, админка */
 .friend-avatar.plus-frame,
 .admin-avatar.plus-frame {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 0 2px #f5c24a, 0 0 10px rgba(245, 194, 74, 0.4);
+  box-shadow: 0 0 0 2px #f5c24a;
 }
 .plus-banner {
   display: flex;
@@ -507,7 +504,7 @@ kbd {
   margin: 10px 0;
   padding: 12px 14px;
   border-radius: calc(12px * var(--round));
-  background: linear-gradient(135deg, rgba(245, 194, 74, 0.2), rgba(160, 110, 255, 0.12));
+  background: rgba(245, 194, 74, 0.08);
   border: 1px solid rgba(245, 194, 74, 0.35);
 }
 .plus-banner > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -519,7 +516,7 @@ kbd {
   height: 34px;
   border-radius: 50%;
   color: #2a1d00;
-  background: linear-gradient(135deg, #ffd978, #f0a92e);
+  background: #f5c24a;
 }
 .plus-screen .plus-modal { max-width: 760px; }
 .plus-modal { display: flex; flex-direction: column; gap: 12px; }
@@ -534,7 +531,7 @@ kbd {
   border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
 }
 .plus-status.on {
-  background: linear-gradient(135deg, rgba(245, 194, 74, 0.18), rgba(245, 194, 74, 0.04));
+  background: rgba(245, 194, 74, 0.08);
   border-color: rgba(245, 194, 74, 0.4);
 }
 .plus-status > div, .plus-box { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

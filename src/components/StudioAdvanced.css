@@ -47,5 +47,5 @@
 .q-shape.diamond {transform:rotate(45deg)}
 .q-shape.diamond b {display:block;transform:rotate(-45deg)}
 .q-pin {position:absolute;top:-12px;right:-15px;width:23px;height:23px;cursor:crosshair;padding:0}
-.q-node span {position:absolute;top:calc(100% + 13px);width:140px;left:50%;transform:translateX(-50%);font-size:12px;color:var(--text);font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
+.q-node span {position:absolute;top:calc(100% + 13px);width:140px;left:50%;transform:translateX(-50%);font-size:12px;color:var(--text);font-weight: 600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
 @media(max-width:900px){.sa-grid,.sa-grid.files{grid-template-columns:1fr;height:auto;grid-template-rows:330px auto}.sa-grid.files{grid-template-rows:150px 340px}.sa-panel{max-height:380px}}

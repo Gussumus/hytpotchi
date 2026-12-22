@@ -94,7 +94,7 @@ function ServerCard({ s }: { s: PartnerServerCard }) {
           Minecraft {s.version} · {loader ? loaderName(loader) : 'без модов'}
         </div>
         <p className="srv-desc small">{s.description}</p>
-        {s.news && <p className="srv-news small">📢 {s.news}</p>}
+        {s.news && <p className="srv-news small">{s.news}</p>}
         <div className="row srv-actions">
           <button
             className="btn primary sm"

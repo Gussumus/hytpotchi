@@ -4,14 +4,14 @@ import { api } from '../lib/ipc'
 import { formatMemory } from '../lib/format'
 import type { Instance, RepairProblem, RepairReport, RepairResult, SpeedupMode, SpeedupPlan } from '../lib/types'
 import { Modal } from './Modal'
-import { IconAlert, IconCheck, IconCoffee, IconFolder, IconPuzzle, IconRefresh, IconSliders, IconWrench, IconZap } from './Icons'
+import { IconAlert, IconCheck, IconCoffee, IconFolder, IconPuzzle, IconRefresh, IconSliders, IconWrench, IconZap, IconRocket, IconImage } from './Icons'
 import '../styles-tools.css'
 
 /** Режимы ускорения — сверху окна */
-const MODES: { id: SpeedupMode; icon: string; title: string; text: string }[] = [
-  { id: 'super', icon: '🚀', title: 'Супер', text: 'Максимум FPS: все моды и графика на минимум' },
-  { id: 'medium', icon: '⚡', title: 'Среднее', text: 'Все моды и разумная графика — для большинства' },
-  { id: 'pretty', icon: '✨', title: 'Красиво', text: 'Графику не трогаем, только незаметные моды' },
+const MODES: { id: SpeedupMode; icon: typeof IconZap; title: string; text: string }[] = [
+  { id: 'super', icon: IconRocket, title: 'Супер', text: 'Максимум FPS: все моды и графика на минимум' },
+  { id: 'medium', icon: IconZap, title: 'Среднее', text: 'Все моды и разумная графика — для большинства' },
+  { id: 'pretty', icon: IconImage, title: 'Красиво', text: 'Графику не трогаем, только незаметные моды' },
 ]
 const MODE_KEY = 'hyt.speedupMode'
 
@@ -148,7 +148,7 @@ export function SpeedupModal({ inst, onClose }: { inst: Instance; onClose: () =>
             {MODES.map((m) => (
               <button key={m.id} role="radio" aria-checked={mode === m.id} className={`speedup-mode ${mode === m.id ? 'on' : ''}`} onClick={() => setMode(m.id)}>
                 <span className="speedup-mode-icon" aria-hidden>
-                  {m.icon}
+                  <m.icon size={18} />
                 </span>
                 <strong>{m.title}</strong>
                 <span className="muted small">{m.text}</span>
@@ -346,7 +346,7 @@ export function RepairModal({ inst, onClose }: { inst: Instance; onClose: () => 
       {history.length > 0 && <details className="restore-list">
         <summary>История ремонта · {history.length}</summary>
         {history.map((entry,i)=><div key={i}><strong>{entry.date}</strong>
-          {entry.done.map((d,j)=><p key={j}>✓ {d}</p>)}
+          {entry.done.map((d,j)=><p key={j}>{d}</p>)}
           {entry.failed.map((d,j)=><p key={j}>Не удалось · {d}</p>)}
         </div>)}
       </details>}

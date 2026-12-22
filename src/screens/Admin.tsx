@@ -60,7 +60,7 @@ import {
   IconUsers,
   IconX,
   IconStar,
-  IconWallet,
+  IconWallet, IconScale, IconCalculator, IconPalette, IconCalendar, IconHandshake, IconVideo,
 } from '../components/Icons'
 
 type Tab =
@@ -154,13 +154,13 @@ const ROLES: Record<AdminRole, { label: string; icon: ReactNode; strong?: boolea
   support: { label: 'поддержка', icon: <IconMessage size={13} /> },
   modeler: { label: '3D-модельер', icon: <IconPackage size={13} /> },
   smm: { label: 'SMM', icon: <IconMegaphone size={13} /> },
-  promoter: { label: 'блогер', icon: <IconUsers size={13} /> },
-  moderator: { label: 'модератор', icon: <span aria-hidden="true">⚖️</span> },
-  serveradmin: { label: 'админ серверов', icon: <span aria-hidden="true">🖥️</span> },
-  accountant: { label: 'бухгалтер', icon: <span aria-hidden="true">🧾</span> },
-  designer: { label: 'дизайнер тем', icon: <span aria-hidden="true">🎨</span> },
-  organizer: { label: 'организатор', icon: <span aria-hidden="true">🎉</span> },
-  partner: { label: 'партнёр-сервер', icon: <span aria-hidden="true">🤝</span> },
+  promoter: { label: 'блогер', icon: <IconVideo size={13} /> },
+  moderator: { label: 'модератор', icon: <IconScale size={13} /> },
+  serveradmin: { label: 'админ серверов', icon: <IconServer size={13} /> },
+  accountant: { label: 'бухгалтер', icon: <IconCalculator size={13} /> },
+  designer: { label: 'дизайнер тем', icon: <IconPalette size={13} /> },
+  organizer: { label: 'организатор', icon: <IconCalendar size={13} /> },
+  partner: { label: 'партнёр-сервер', icon: <IconHandshake size={13} /> },
 }
 
 /**
@@ -247,7 +247,7 @@ export function Admin() {
         </nav>
       <div className="admin-body" key={tab}>
         {tab==='creator'&&admin.owner&&<div className="sa"><StudioOnline view="review"/></div>}
-        {tab === 'overview' && <Overview admin={admin} nick={account.username} allowed={available} open={setTab} />}
+        {tab === 'overview' && <Overview admin={admin} allowed={available} open={setTab} />}
         {tab === 'support' && (
           <SupportPanel
             accountId={account.id}
@@ -309,17 +309,13 @@ export function Admin() {
 /** «Сводка»: что ждёт разбора и быстрые переходы — первая страница админки у владельца и админов */
 function Overview({
   admin,
-  nick,
   allowed,
   open,
 }: {
   admin: NonNullable<ReturnType<typeof useStore.getState>['admin']>
-  nick: string
   allowed: Tab[]
   open: (t: Tab) => void
 }) {
-  const hour = new Date().getHours()
-  const hello = hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер'
   const queues = (
     [
       { tab: 'support', count: admin.unread, title: 'Обращения', hint: 'новых сообщений от игроков', icon: <IconInbox size={18} /> },
@@ -344,9 +340,9 @@ function Overview({
       <section className="admin-hero">
         <div>
           <h2>
-            {hello}, {nick}
+            {todo > 0 ? `Ждёт разбора: ${todo}` : 'Всё разобрано'}
           </h2>
-          <p className="muted">{todo > 0 ? `Ждёт разбора: ${todo}. Начните с того, что сверху.` : 'Всё разобрано — новых обращений, постов и моделей нет.'}</p>
+          <p className="muted">{todo > 0 ? 'Начните с того, что сверху.' : 'Новых обращений, постов и моделей нет.'}</p>
         </div>
         <span className={`admin-hero-state ${todo > 0 ? 'busy' : 'calm'}`}>{todo > 0 ? todo : <IconCheck size={20} />}</span>
       </section>
@@ -1329,7 +1325,7 @@ function PlayerPlusBox({ plus }: { plus: PlayerPlus | null | undefined }) {
   return (
     <div className="admin-plus-box">
       <div className="admin-plus-head">
-        <strong className={plus?.active ? 'plus-nick' : ''}>⭐ Plus</strong>
+        <strong className={plus?.active ? 'plus-nick' : ''}>Plus</strong>
         <span className={plus?.active ? '' : 'muted'}>{status}</span>
         {!!plus?.months.length && <span className="muted small">месяцев с предметом: {plus.months.length}</span>}
       </div>
@@ -1963,7 +1959,7 @@ function AdminsPanel({ accountId, owner }: { accountId: string; owner: boolean }
                           void change(on ? { remove: n, role: d.key } : { add: n, role: d.key }, on ? `${n} больше не ${d.name.toLowerCase()}` : `${n} теперь ${d.name.toLowerCase()}`)
                         }
                       >
-                        <span aria-hidden="true">{on ? '☑' : '☐'}</span> {d.icon} {d.name}
+                        {on ? <IconCheck size={13} /> : ROLES[d.key as AdminRole]?.icon} {d.name}
                       </button>
                     )
                   })}
@@ -1985,7 +1981,7 @@ function AdminsPanel({ accountId, owner }: { accountId: string; owner: boolean }
         <select className="admin-role-select" value={role} onChange={(e) => setRole(e.target.value as TeamRole)} aria-label="Роль">
           {defs.filter(canGrant).map((d) => (
             <option key={d.key} value={d.key}>
-              {d.icon} {d.name}
+              {ROLES[d.key as AdminRole]?.icon} {d.name}
             </option>
           ))}
         </select>
