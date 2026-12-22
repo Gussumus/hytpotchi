@@ -2,9 +2,9 @@
  * Описи сборок: «Поделиться сборкой» по коду (ROADMAP 14) и «Мои сборки» в аккаунте (ROADMAP 17).
  * Храним только список: версия игры, загрузчик, имена файлов, хеши и ссылки. Самих файлов и миров нет.
  *
- *   POST /api/packs/create     {pack}      [🔑] → {code, expires}
+ *   POST /api/packs/create     {pack, source?} [🔑] → {code, expires}   source — id сборки автора
  *   POST /api/packs/get        {code}           → {from, pack, expires}   без аккаунта: код открывает и новичок
- *   POST /api/packs/mine       {}          [🔑] → {codes: [{code, name, mc, loader, files, at, expires}]}
+ *   POST /api/packs/mine       {}          [🔑] → {codes: [{code, source, name, mc, loader, files, at, expires}]}
  *   POST /api/packs/revoke     {code}      [🔑] → то же
  *   POST /api/packs/lib/list   {}          [🔑] → {packs: [{id, name, mc, loader, accent, files, missing, at}]}
  *   POST /api/packs/lib/put    {id, pack}  [🔑] → {ok}   одна сборка; остальные записи не трогаем
@@ -28,6 +28,7 @@ export const CODE_MS = 90 * 86_400_000
 /** Без похожих букв и цифр: код диктуют голосом */
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const CODE_LEN = 10
+const UUID = /^[0-9a-f-]{36}$/i
 const URLS = ['https://cdn.modrinth.com/', 'https://edge.forgecdn.net/files/', 'https://mediafilez.forgecdn.net/files/']
 
 export class PacksError extends Error {
@@ -62,6 +63,8 @@ interface Share {
   loader: string | null
   files: number
   at: number
+  /** Id сборки автора: лаунчер узнаёт, какому коду она соответствует. Видит только автор */
+  source: string | null
 }
 interface LibEntry {
   id: string
@@ -156,7 +159,7 @@ export class Packs {
     this.limit(`u:${me.id}`, 60)
     switch (op) {
       case 'create':
-        return this.create(me, body.pack)
+        return this.create(me, body.pack, body.source)
       case 'mine':
         return this.mine(me.id)
       case 'revoke':
@@ -185,7 +188,7 @@ export class Packs {
     return out
   }
 
-  private async create(me: { id: string; nick: string }, raw: unknown) {
+  private async create(me: { id: string; nick: string }, raw: unknown, source: unknown) {
     this.limit(`c:${me.id}`, 5)
     const pack = cleanPack(raw)
     const mine = await this.codes(me.id)
@@ -193,7 +196,7 @@ export class Packs {
     let code = newCode()
     while (await this.storage.get(`share:${code}`)) code = newCode()
     const at = this.now()
-    const share: Share = { owner: me.id, from: me.nick, name: pack.name, mc: pack.mc, loader: pack.loader, files: pack.files.length, at }
+    const share: Share = { owner: me.id, from: me.nick, name: pack.name, mc: pack.mc, loader: pack.loader, files: pack.files.length, at, source: UUID.test(String(source ?? '')) ? String(source) : null }
     await this.storage.put(`sdata:${code}`, JSON.stringify(pack))
     await this.storage.put(`share:${code}`, share)
     await this.storage.put(`shares:${me.id}`, [code, ...mine.map((m) => m.code)])
@@ -211,7 +214,7 @@ export class Packs {
 
   private async mine(owner: string) {
     return {
-      codes: (await this.codes(owner)).map(({ code, share: { name, mc, loader, files, at } }) => ({ code, name, mc, loader, files, at, expires: at + CODE_MS })),
+      codes: (await this.codes(owner)).map(({ code, share: { name, mc, loader, files, at, source } }) => ({ code, source, name, mc, loader, files, at, expires: at + CODE_MS })),
     }
   }
 
@@ -249,7 +252,7 @@ export class Packs {
 
   private libId(raw: unknown): string {
     const id = String(raw ?? '')
-    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new PacksError(400, 'Неверная сборка')
+    if (!UUID.test(id)) throw new PacksError(400, 'Неверная сборка')
     return id
   }
 

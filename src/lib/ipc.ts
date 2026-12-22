@@ -136,11 +136,12 @@ export const api = {
   launchRequest: () => call<string | null>('launch_request'),
   // Сборка по коду и «Мои сборки» (ROADMAP 14, 17); прогресс — modpack-progress
   sharePrepare: (instanceId: string) => call<SharedPack>('share_prepare', { instanceId }),
-  shareCreate: (pack: SharedPack) => call<{ code: string; expires: number }>('share_create', { pack }),
+  shareCreate: (instanceId: string, pack: SharedPack) => call<{ code: string; expires: number }>('share_create', { instanceId, pack }),
   shareMine: () => call<{ codes: ShareCode[] }>('share_mine'),
   shareRevoke: (code: string) => call<{ codes: ShareCode[] }>('share_revoke', { code }),
   shareOpen: (code: string) => call<{ from: string; pack: SharedPack }>('share_open', { code }),
-  shareInstall: (pack: SharedPack, job: string) => call<{ instance: Instance; failed: string[] }>('share_install', { pack, job }),
+  shareInstall: (code: string, from: string, pack: SharedPack, job: string) =>
+    call<{ instance: Instance; failed: string[] }>('share_install', { code, from, pack, job }),
   libraryList: () => call<LibraryView>('library_list'),
   librarySet: (enabled: boolean) => call<void>('library_set', { enabled }),
   librarySync: () => call<number>('library_sync'),

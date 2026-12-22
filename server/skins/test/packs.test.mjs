@@ -49,6 +49,7 @@ r = await packs('get', { code: `${code.slice(0, 5)}-${code.slice(5)}`.toLowerCas
 assert.equal(r.status, 200)
 assert.equal(r.body.from, 'Alice')
 assert.deepEqual(r.body.pack, pack())
+assert.ok(!('source' in r.body), 'id сборки автора чужим не виден')
 assert.equal((await packs('get', { code: 'AAAAAAAAAA' })).status, 404)
 assert.equal((await packs('get', { code: '__proto__' })).status, 404)
 

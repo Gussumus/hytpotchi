@@ -100,8 +100,32 @@ pub fn signature(inst: &Instance) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
 
+/// Откуда сборка взялась: код и опись, по которой её ставили. По ним видно, какие файлы — от автора
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Origin {
+    pub code: String,
+    pub from: String,
+    pub pack: Manifest,
+}
+
+fn origin_path(id: &str) -> Result<PathBuf> {
+    Ok(crate::engine::core::paths::instance_path(id)?.join("share-origin.json"))
+}
+
+pub fn save_origin(id: &str, origin: &Origin) -> Result<()> {
+    let path = origin_path(id)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(origin)?)?;
+    std::fs::rename(tmp, path)?;
+    Ok(())
+}
+
 /// Собрать опись. С `token` моды ищутся ещё и на CurseForge (через сервер Hytpotchi)
 pub async fn build(http: &HttpClient, inst: &Instance, token: Option<&str>) -> Result<Manifest> {
+    let count_id = inst.id.clone();
+    if tokio::task::spawn_blocking(move || local_files(&count_id).len()).await? > MAX_FILES {
+        bail!("В сборке больше {MAX_FILES} файлов — столько в опись не помещается");
+    }
     let id = inst.id.clone();
     let local: Vec<(&'static str, LocalMod)> = tokio::task::spawn_blocking(move || -> Result<_> {
         local_files(&id)
@@ -113,9 +137,6 @@ pub async fn build(http: &HttpClient, inst: &Instance, token: Option<&str>) -> R
             .collect()
     })
     .await??;
-    if local.len() > MAX_FILES {
-        bail!("В сборке больше {MAX_FILES} файлов — столько в опись не помещается");
-    }
 
     let mut urls = modrinth_urls(http, &local.iter().map(|(_, m)| m.sha1.as_str()).collect::<Vec<_>>()).await?;
     if let Some(token) = token {

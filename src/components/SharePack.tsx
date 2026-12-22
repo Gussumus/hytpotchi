@@ -80,7 +80,7 @@ export function ShareModal({ id }: { id: string }) {
     if (!pack) return
     setBusy(true)
     try {
-      const r = await api.shareCreate(pack)
+      const r = await api.shareCreate(id, pack)
       setCode(r.code)
       void copy(r.code)
       setCodes((await api.shareMine()).codes)
@@ -185,7 +185,7 @@ export function CodeModal() {
               className="btn primary"
               onClick={() => {
                 setModal(null)
-                void installPack(found.pack.name, (job) => api.shareInstall(found.pack, job))
+                void installPack(found.pack.name, (job) => api.shareInstall(clean, found.from, found.pack, job))
               }}
             >
               <IconDownload size={15} /> Поставить

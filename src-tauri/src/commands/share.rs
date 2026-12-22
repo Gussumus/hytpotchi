@@ -49,10 +49,10 @@ pub async fn share_prepare(app: AppHandle, http: State<'_, HttpClient>, instance
 }
 
 #[command]
-pub async fn share_create(app: AppHandle, http: State<'_, HttpClient>, pack: Manifest) -> CmdResult<Value> {
+pub async fn share_create(app: AppHandle, http: State<'_, HttpClient>, instance_id: String, pack: Manifest) -> CmdResult<Value> {
     share::check(&pack).map_err(err)?;
     let (_, token) = session(&app).await?;
-    post(&http, "/api/packs/create", Some(&token), json!({ "pack": pack })).await.map_err(err)
+    post(&http, "/api/packs/create", Some(&token), json!({ "pack": pack, "source": instance_id })).await.map_err(err)
 }
 
 #[command]
@@ -100,8 +100,17 @@ async fn install(app: &AppHandle, http: &HttpClient, pack: &Manifest, cloud_id: 
 
 /// Поставить сборку, которую игрок только что посмотрел (`share_open`)
 #[command]
-pub async fn share_install(app: AppHandle, http: State<'_, HttpClient>, pack: Manifest, job: String) -> CmdResult<ShareInstalled> {
-    install(&app, &http, &pack, None, &job).await
+pub async fn share_install(
+    app: AppHandle,
+    http: State<'_, HttpClient>,
+    code: String,
+    from: String,
+    pack: Manifest,
+    job: String,
+) -> CmdResult<ShareInstalled> {
+    let done = install(&app, &http, &pack, None, &job).await?;
+    share::save_origin(&done.instance.id, &share::Origin { code, from, pack }).map_err(err)?;
+    Ok(done)
 }
 
 // ---------- Мои сборки в аккаунте ----------
@@ -192,8 +201,9 @@ pub async fn library_set(app: AppHandle, enabled: bool) -> CmdResult<()> {
 /// Отправить изменившиеся сборки. Возвращает, сколько отправлено. Файлы читаем только у изменившихся
 #[command]
 pub async fn library_sync(app: AppHandle, http: State<'_, HttpClient>) -> CmdResult<u32> {
-    static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let Ok(_guard) = RUNNING.try_lock() else { return Ok(0) };
+    // Внутри — подписи сборок, которые не удалось сохранить: пока сборка не изменилась, не читаем её файлы заново
+    static RUNNING: std::sync::LazyLock<tokio::sync::Mutex<BTreeMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+    let Ok(mut failed) = RUNNING.try_lock() else { return Ok(0) };
     // Включено ли — смотрим до входа: выключенная синхронизация не должна ни ругаться, ни ходить на сервер
     if !load_saved().values().any(|s| s.enabled) {
         return Ok(0);
@@ -211,17 +221,26 @@ pub async fn library_sync(app: AppHandle, http: State<'_, HttpClient>) -> CmdRes
         // Перечитываем каждый раз: пока отправляли прошлую, игрок мог выключить или удалить запись
         let all = load_saved();
         let Some(saved) = all.get(&account).filter(|s| s.enabled) else { break };
-        if saved.skip.contains(&id) || saved.sent.get(&id) == Some(&sign) {
+        if saved.skip.contains(&id) || saved.sent.get(&id) == Some(&sign) || failed.get(&id) == Some(&sign) {
             continue;
         }
         let pack = match share::build(&http, &inst, Some(&token)).await {
             Ok(p) => p,
             Err(e) => {
                 log::warn!("Опись «{}» не собрана: {e:#}", inst.name);
+                // Без интернета попробуем в следующий раз
+                if !crate::engine::core::http::is_network_error(&e) {
+                    failed.insert(id, sign);
+                }
                 continue;
             }
         };
-        post(&http, "/api/packs/lib/put", Some(&token), json!({ "id": id, "pack": pack })).await.map_err(err)?;
+        if let Err(e) = post(&http, "/api/packs/lib/put", Some(&token), json!({ "id": id, "pack": pack })).await {
+            if !crate::engine::core::http::is_network_error(&e) {
+                failed.insert(id, sign);
+            }
+            return Err(err(e));
+        }
         change_saved(&account, |s| {
             s.sent.insert(id, sign);
         })?;
