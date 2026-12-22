@@ -160,7 +160,7 @@ export function UpdatesPanel({ inst, onUpdated }: { inst: Instance; onUpdated: (
     <div className="updates">
       <div className="row">
         <button className="btn ghost sm" disabled={checking || !!applying || inst.running} onClick={check}>
-          {checking ? <span className="spinner xs" /> : <IconRefresh size={14} />} Проверить моды, ресурспаки и шейдеры с Modrinth
+          {checking ? <span className="spinner xs" /> : <IconRefresh size={14} />} Обновления модов, ресурспаков и шейдеров с Modrinth
         </button>
         {updates && updates.length > 0 && (
           <button className="btn primary sm" disabled={!!applying || inst.running} onClick={() => apply(updates)}>

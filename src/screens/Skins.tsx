@@ -127,6 +127,9 @@ export function Skins() {
                           onClick={() => setEmote(emote === e.id && e.id !== 'idle' ? 'idle' : e.id)}
                           title={e.label}
                         >
+                          <span className="emote-emoji" aria-hidden="true">
+                            {e.emoji}
+                          </span>
                           {e.label}
                         </button>
                       ))}

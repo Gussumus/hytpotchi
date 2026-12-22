@@ -37,6 +37,7 @@ export type EmoteId =
 export interface Emote {
   id: EmoteId
   label: string
+  emoji: string
   group: 'pose' | 'emote'
   /** Длительность разовой эмоции в секундах; без неё анимация крутится бесконечно */
   duration?: number
@@ -70,15 +71,16 @@ function envelope(t: number, duration: number, ramp = 0.3) {
 const fn = (f: (p: PlayerObject, t: number) => void) => () => new FunctionAnimation(f)
 
 export const EMOTES: Emote[] = [
-  { id: 'idle', label: 'Стоять', group: 'pose', make: () => new IdleAnimation() },
-  { id: 'walk', label: 'Ходьба', group: 'pose', make: () => new WalkingAnimation() },
-  { id: 'run', label: 'Бег', group: 'pose', make: () => new RunningAnimation() },
-  { id: 'crouch', label: 'Присесть', group: 'pose', make: () => new CrouchAnimation() },
-  { id: 'fly', label: 'Полёт', group: 'pose', make: () => new FlyingAnimation() },
+  { id: 'idle', label: 'Стоять', emoji: '🧍', group: 'pose', make: () => new IdleAnimation() },
+  { id: 'walk', label: 'Ходьба', emoji: '🚶', group: 'pose', make: () => new WalkingAnimation() },
+  { id: 'run', label: 'Бег', emoji: '🏃', group: 'pose', make: () => new RunningAnimation() },
+  { id: 'crouch', label: 'Присесть', emoji: '🧎', group: 'pose', make: () => new CrouchAnimation() },
+  { id: 'fly', label: 'Полёт', emoji: '🕊️', group: 'pose', make: () => new FlyingAnimation() },
 
   {
     id: 'wave',
     label: 'Привет',
+    emoji: '👋',
     group: 'emote',
     duration: 2.6,
     make: fn((p, t) => {
@@ -93,6 +95,7 @@ export const EMOTES: Emote[] = [
   {
     id: 'dance',
     label: 'Танец',
+    emoji: '🕺',
     group: 'emote',
     make: fn((p, t) => {
       const b = t * TAU * 1.1
@@ -112,6 +115,7 @@ export const EMOTES: Emote[] = [
   {
     id: 'clap',
     label: 'Хлопки',
+    emoji: '👏',
     group: 'emote',
     duration: 2.6,
     make: fn((p, t) => {
@@ -128,6 +132,7 @@ export const EMOTES: Emote[] = [
   {
     id: 'bow',
     label: 'Поклон',
+    emoji: '🙇',
     group: 'emote',
     duration: 2.2,
     make: fn((p, t) => {
@@ -146,6 +151,7 @@ export const EMOTES: Emote[] = [
   {
     id: 'cheer',
     label: 'Ура!',
+    emoji: '🙌',
     group: 'emote',
     make: fn((p, t) => {
       const b = t * TAU * 1.3
@@ -164,6 +170,7 @@ export const EMOTES: Emote[] = [
   {
     id: 'yes',
     label: 'Да',
+    emoji: '👍',
     group: 'emote',
     duration: 1.6,
     make: fn((p, t) => {
@@ -174,6 +181,7 @@ export const EMOTES: Emote[] = [
   {
     id: 'no',
     label: 'Нет',
+    emoji: '🙅',
     group: 'emote',
     duration: 1.6,
     make: fn((p, t) => {
@@ -181,10 +189,11 @@ export const EMOTES: Emote[] = [
       p.skin.head.rotation.y = Math.sin(t * TAU * 2) * 0.55 * envelope(t, 1.6, 0.2)
     }),
   },
-  { id: 'punch', label: 'Удар', group: 'emote', duration: 2, make: () => new HitAnimation() },
+  { id: 'punch', label: 'Удар', emoji: '👊', group: 'emote', duration: 2, make: () => new HitAnimation() },
   {
     id: 'spin',
     label: 'Кружение',
+    emoji: '🌀',
     group: 'emote',
     make: fn((p, t) => {
       p.rotation.y = t * TAU * 0.7

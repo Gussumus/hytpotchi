@@ -58,7 +58,7 @@ export function Thread({ messages, mineFrom, onCrash }: { messages: SupportMessa
                 Отчёт о вылете
               </button>
             ) : (
-              <span className="muted small">Приложен отчёт о вылете</span>
+              <span className="muted small">📎 приложен отчёт о вылете</span>
             ))}
           <span className="muted small">
             {m.from === 'admin' ? `${m.by} (админ)` : m.by} · {time(m.at)}

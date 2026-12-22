@@ -54,17 +54,6 @@ import {
   TriangleAlert,
   Upload,
   X,
-  ThumbsUp,
-  ThumbsDown,
-  Rocket,
-  Trophy,
-  Scale,
-  Calculator,
-  Palette,
-  CalendarDays,
-  Handshake,
-  Video,
-  Paperclip,
   type LucideProps,
   Wrench,
   Zap,
@@ -145,17 +134,6 @@ export const IconBell = icon(Bell)
 export const IconReceipt = icon(Receipt)
 export const IconChevronRight = icon(ChevronRight)
 export const IconPencil = icon(Pencil)
-export const IconThumbsUp = icon(ThumbsUp)
-export const IconThumbsDown = icon(ThumbsDown)
-export const IconRocket = icon(Rocket)
-export const IconTrophy = icon(Trophy)
-export const IconScale = icon(Scale)
-export const IconCalculator = icon(Calculator)
-export const IconPalette = icon(Palette)
-export const IconCalendar = icon(CalendarDays)
-export const IconHandshake = icon(Handshake)
-export const IconVideo = icon(Video)
-export const IconPaperclip = icon(Paperclip)
 
 /** Логотип Microsoft (для кнопки входа) */
 export const IconMicrosoft = ({ size = 18 }: { size?: number }) => (

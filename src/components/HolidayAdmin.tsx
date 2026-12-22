@@ -4,7 +4,7 @@ import { api } from '../lib/ipc'
 import type { CosmeticDef } from '../lib/types'
 import type { HolidayInfo } from '../lib/holiday'
 import { Failed, Loading, PanelHead } from './AdminUi'
-import { IconCheck, IconCalendar } from './Icons'
+import { IconCheck } from './Icons'
 
 interface HolidayConfig {
   mode: 'auto' | 'on' | 'off'
@@ -59,7 +59,7 @@ export function HolidayAdmin({ accountId, catalog }: { accountId: string; catalo
   return (
     <section className="settings-block">
       <PanelHead
-        icon={<IconCalendar size={18} />}
+        icon={<span aria-hidden="true">🎄</span>}
         title="Праздничное оформление"
         hint="Снег, зимний фон и плашка с отсчётом в лаунчере и на сайте. Игрок может выключить оформление у себя в «Настройках». Меняется сразу, без новой версии лаунчера."
       />

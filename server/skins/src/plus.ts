@@ -519,7 +519,7 @@ export async function plusReminders(
     if (!key || rec.reminded?.includes(key)) continue
     const what = rec.paidUntil > now ? 'Plus' : 'Пробник Plus'
     const act = rec.paidUntil > now ? 'продлить' : 'оформить подписку'
-    const text = `${what} ${left <= DAY ? 'заканчивается сегодня' : 'закончится через 3 дня'} — ${act} можно во вкладке «Plus» в лаунчере`
+    const text = `⭐ ${what} ${left <= DAY ? 'заканчивается сегодня' : 'закончится через 3 дня'} — ${act} можно во вкладке «Plus» в лаунчере`
     try {
       await notify(nick, text, { go: 'plus', label: rec.paidUntil > now ? 'Продлить' : 'Оформить' })
       rec.reminded = [...(rec.reminded ?? []), key].slice(-6)

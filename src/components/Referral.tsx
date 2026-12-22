@@ -206,6 +206,7 @@ export function PromoCode() {
   return (
     <section className="settings-block referral">
       <div className="settings-title">
+        <span aria-hidden="true">📺</span>
         <h2>Код блогера</h2>
       </div>
       {view.blogger ? (

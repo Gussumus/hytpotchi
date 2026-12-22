@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { activeAccount, useStore } from '../store'
 import { api, events } from '../lib/ipc'
 import type { Friend, Notice } from '../lib/types'
-import { NoticeIcon } from './NoticeIcon'
 import { ago, NOTICE_META, notifyEnabled } from '../lib/notices'
 import { IconBell } from './Icons'
 
@@ -56,7 +55,7 @@ export function Bell() {
     const { prefs } = useStore.getState()
     if (!prefs.notifyDesktop || !notifyEnabled(prefs.notify, n.kind)) return
     if (document.hasFocus()) return
-    api.desktopNotify(NOTICE_META[n.kind].title, n.text).catch(() => {})
+    api.desktopNotify(`${NOTICE_META[n.kind].icon} ${NOTICE_META[n.kind].title}`, n.text).catch(() => {})
   }, [])
 
   const load = useCallback(async () => {
@@ -245,7 +244,7 @@ export function Bell() {
                 <li key={n.id}>
                   <button className={`bell-item ${isUnread(n) ? 'unread' : ''}`} onClick={() => go(n)}>
                     <span className="bell-icon" aria-hidden>
-                      <NoticeIcon kind={n.kind} />
+                      {NOTICE_META[n.kind]?.icon ?? '🔔'}
                     </span>
                     <span className="bell-text">
                       <span>{n.text}</span>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../lib/ipc'
 import { Avatar, Empty, Failed, Loading, PanelHead, RefreshButton } from './AdminUi'
-import { IconMegaphone, IconThumbsUp, IconThumbsDown } from './Icons'
+import { IconMegaphone } from './Icons'
 
 interface VersionRating {
   version: string
@@ -36,7 +36,7 @@ export function RatingsAdmin({ accountId }: { accountId: string }) {
 
   return (
     <section className="settings-block">
-      <PanelHead icon={<IconMegaphone size={18} />} title="Оценки обновлений" hint="Игроки ставят «Нравится» или «Не нравится» в окне «Что нового» и могут написать, что понравилось или что починить.">
+      <PanelHead icon={<IconMegaphone size={18} />} title="Оценки обновлений" hint="Игроки ставят 👍 или 👎 в окне «Что нового» и могут написать, что понравилось или что починить.">
         <RefreshButton busy={busy} onClick={() => void load()} />
       </PanelHead>
       {!versions ? (
@@ -57,7 +57,7 @@ export function RatingsAdmin({ accountId }: { accountId: string }) {
                     <span style={{ width: `${pct}%` }} />
                   </span>
                   <span className="rating-nums">
-                    {pct}% нравится · за {v.up}, против {v.down}
+                    {pct}% 👍 · {v.up} / {v.down} 👎
                   </span>
                   <span className="muted small">{v.comments.length ? `${v.comments.length} комм.` : ''}</span>
                 </button>
@@ -69,7 +69,7 @@ export function RatingsAdmin({ accountId }: { accountId: string }) {
                         <Avatar nick={c.nick} />
                         <div>
                           <div className="small">
-                            <strong>{c.nick}</strong> {c.vote === 'up' ? <IconThumbsUp size={13} /> : <IconThumbsDown size={13} />} <span className="muted">{date(c.at)}</span>
+                            <strong>{c.nick}</strong> {c.vote === 'up' ? '👍' : '👎'} <span className="muted">{date(c.at)}</span>
                           </div>
                           <div>{c.text}</div>
                         </div>

@@ -82,7 +82,7 @@ export function Plus() {
       const r = await api.shopPayment(accountId, p.id)
       if (r.status === 'succeeded') {
         setPaying(null)
-        toast('success', p.to ? `Подарок отправлен: ${p.to} получил Plus на 30 дней` : 'Hytpotchi Plus продлён на 30 дней — спасибо!')
+        toast('success', p.to ? `Подарок отправлен: ${p.to} получил Plus на 30 дней` : 'Hytpotchi Plus продлён на 30 дней — спасибо! ⭐')
         await reload().catch(() => {})
       } else if (r.status === 'canceled') {
         setPaying(null)

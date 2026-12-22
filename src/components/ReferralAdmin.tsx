@@ -1,4 +1,3 @@
-import { IconUserPlus } from './Icons'
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { api } from '../lib/ipc'
@@ -60,7 +59,7 @@ export function ReferralAdmin({ accountId, catalog }: { accountId: string; catal
   return (
     <section className="settings-block">
       <PanelHead
-        icon={<IconUserPlus size={18} />}
+        icon={<span aria-hidden="true">🤝</span>}
         title="Пригласи друга"
         hint="Игрок отправляет другу код из «Аккаунтов». Друг регистрируется, вводит код и первый раз запускает игру — оба получают предмет. С одного компьютера награда только раз, код — только новым аккаунтам (первые 7 дней)."
       />

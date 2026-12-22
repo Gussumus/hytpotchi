@@ -204,7 +204,7 @@ export function PlusBody({
           <section className="plus-box accent">
             <strong>{plus.trial.pending.from} дарит вам пробник Plus на 3 дня</strong>
             <span className="muted small">Один пробник на аккаунт и на компьютер</span>
-            <button className="btn primary sm" disabled={work} onClick={() => act('plus/claim', {}, 'Пробник Plus включён на 3 дня')}>
+            <button className="btn primary sm" disabled={work} onClick={() => act('plus/claim', {}, 'Пробник Plus включён на 3 дня ⭐')}>
               <IconGift size={14} /> Забрать
             </button>
           </section>

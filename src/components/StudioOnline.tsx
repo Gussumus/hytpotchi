@@ -101,7 +101,7 @@ function PublicationSteps({step,free=false}:{step:number;free?:boolean}){
  const labels=['Архив','Загрузка','Тестовый запуск','Модерация','Оплата','В каталоге']
  return <ol className="market-steps" aria-label="Этапы публикации">
    {labels.map((label,i)=>free&&i===4?null:<li key={label} aria-current={i===step?'step':undefined} className={i<step?'complete':''}>
-     {label}
+     {i<step?'✓ ':''}{label}
    </li>)}
  </ol>
 }

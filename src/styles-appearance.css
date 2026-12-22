@@ -179,7 +179,7 @@
 }
 .bg-tile.on {
   border-color: var(--mint);
-  box-shadow: 0 0 0 1px var(--mint);
+  box-shadow: 0 0 0 1px var(--mint), 0 10px 24px -14px rgba(var(--mint-rgb), 0.8);
 }
 .bg-tile-hit {
   display: flex;
@@ -298,6 +298,9 @@
   transition: transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.5);
   cursor: pointer;
 }
+.accent-dot:hover {
+  transform: scale(1.12);
+}
 .accent-dot.on {
   border-color: var(--text);
   transform: scale(1.08);
@@ -331,7 +334,9 @@
   padding: 12px 16px;
   border-radius: var(--radius);
   border: 1px solid rgba(var(--mint-rgb), 0.35);
-  background: rgba(12, 22, 40, calc(var(--panel-alpha, 0.55) + 0.2));
+  background:
+    radial-gradient(400px 120px at 0% 0%, rgba(var(--mint-rgb), 0.22), transparent 70%),
+    rgba(12, 22, 40, calc(var(--panel-alpha, 0.55) + 0.2));
   backdrop-filter: blur(8px);
 }
 .holiday-emoji {
@@ -346,7 +351,7 @@
 }
 .holiday-count {
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 800;
   letter-spacing: 0.01em;
 }
 
@@ -435,7 +440,7 @@
   padding: 6px;
   border-radius: calc(13px * var(--round));
   /* Панели полупрозрачные — под липкой навигацией подкладываем тёмный фон, чтобы не просвечивал контент */
-  background: color-mix(in srgb, var(--bg), var(--text) 6%);
+  background: linear-gradient(var(--surface-2), var(--surface-2)), color-mix(in srgb, var(--bg) 86%, transparent);
   border: 1px solid var(--border);
   backdrop-filter: blur(14px);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);

@@ -24,7 +24,7 @@
   margin: 10px 0;
   padding: 12px 14px;
   border-radius: calc(12px * var(--round));
-  background: rgba(255, 170, 60, 0.1);
+  background: linear-gradient(135deg, rgba(255, 170, 60, 0.18), rgba(255, 90, 120, 0.12));
   border: 1px solid rgba(255, 170, 60, 0.3);
 }
 .sale-banner > div {
@@ -68,7 +68,7 @@
   margin: 0;
   border-radius: 0;
   border-width: 0 0 1px;
-  background: rgba(var(--mint-rgb), 0.12);
+  background: linear-gradient(90deg, rgba(61, 220, 132, 0.22), rgba(61, 220, 132, 0.08));
   border-color: rgba(61, 220, 132, 0.35);
 }
 .update-bar .spacer {
@@ -197,7 +197,9 @@
 .admin-side-title {
   padding: 0 10px 4px;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--muted);
 }
 .admin-side-item {
@@ -235,6 +237,7 @@
 .admin-side-item.on {
   color: var(--text);
   background: color-mix(in srgb, var(--mint) 14%, transparent);
+  box-shadow: inset 3px 0 0 var(--mint);
 }
 .admin-side-item.on svg {
   color: var(--mint);
@@ -279,6 +282,7 @@
   border: 1px solid var(--border);
   border-radius: calc(14px * var(--round));
   background:
+    radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--mint) 18%, transparent), transparent 55%),
     color-mix(in srgb, var(--text) 3%, transparent);
 }
 .admin-hero > div {
@@ -298,7 +302,7 @@
   height: 52px;
   border-radius: 50%;
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 800;
 }
 .admin-hero-state.calm {
   color: var(--mint);
@@ -355,7 +359,7 @@
 }
 .admin-queue-count {
   font-size: 22px;
-  font-weight: 600;
+  font-weight: 800;
   color: var(--muted);
 }
 .admin-queue.hot .admin-queue-count {
@@ -403,7 +407,7 @@
 .admin-subhead {
   margin-bottom: 8px;
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 650;
   color: var(--muted);
 }
 
@@ -491,7 +495,7 @@
 .admin-tile strong {
   font-family: var(--font-display);
   font-size: 22px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
@@ -572,7 +576,7 @@
   background: var(--surface-2);
   color: var(--muted);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 /* Полоски «Игра с друзьями» */
@@ -684,9 +688,9 @@
   width: 32px;
   height: 32px;
   border-radius: calc(10px * var(--round));
-  background: rgba(var(--mint-rgb), 0.12);
+  background: linear-gradient(135deg, rgba(var(--mint-rgb), 0.28), rgba(var(--mint-rgb), 0.08));
   color: var(--mint);
-  font-weight: 600;
+  font-weight: 750;
   font-size: 14px;
 }
 .admin-mono {
@@ -704,7 +708,7 @@
   padding: 0 8px;
   border-radius: calc(7px * var(--round));
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 650;
   background: var(--surface-2);
   color: var(--muted);
 }
@@ -767,7 +771,7 @@
   min-width: 0;
 }
 .admin-form-title {
-  font-weight: 600;
+  font-weight: 700;
   font-size: 14.5px;
 }
 .admin-form-wide {
@@ -1059,7 +1063,7 @@
   background: rgba(80, 150, 255, 0.18);
   color: #8fb8ff;
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 750;
   line-height: 16px;
 }
 .admin-conflict {
@@ -1627,7 +1631,7 @@
 }
 .money-net {
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 700;
   margin: 2px 0;
 }
 .money-filters {
