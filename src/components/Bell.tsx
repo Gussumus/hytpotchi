@@ -106,6 +106,22 @@ export function Bell() {
     return () => clearInterval(t)
   }, [accountId, syncing, load])
 
+  // Сообщения друзей: только уведомлением Windows, сама переписка — в «Друзьях»
+  const chatRef = useRef<Record<string, number> | null>(null)
+  useEffect(() => {
+    const now = friends?.snapshot?.chat?.unread
+    if (!now) return
+    const before = chatRef.current
+    chatRef.current = now
+    if (!before) return
+    for (const f of friends.snapshot!.friends) {
+      if ((now[f.id] ?? 0) > (before[f.id] ?? 0)) desktop({ id: `chat-${f.id}`, kind: 'chat', text: `${f.nick}: новое сообщение`, at: Date.now(), from: f.nick })
+    }
+  }, [friends, desktop])
+  useEffect(() => {
+    chatRef.current = null
+  }, [accountId])
+
   // Приглашение в мир — в колокольчик и уведомлением Windows
   useEffect(() => {
     if (!accountId) return

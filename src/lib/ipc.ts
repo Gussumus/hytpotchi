@@ -326,6 +326,8 @@ export const api = {
   friendsRemove: (id: string) => call<FriendsState>('friends_remove', { id }),
   friendsInvite: (p: { to: string; address?: string | null; instanceName?: string; mc?: string; loader?: string | null; note?: string }) =>
     call<FriendsState>('friends_invite', p),
+  /** Чат с другом: list {id, after} | send {id, text, after} | block {id, on} | report {id, reason} */
+  friendsChat: <T = { ok: true }>(action: 'list' | 'send' | 'block' | 'report', body: Record<string, unknown>) => call<T>('friends_chat', { action, body }),
   friendsDismiss: (id: string) => call<FriendsState>('friends_dismiss', { id }),
 
   // Внешний вид: свои фоны
@@ -397,7 +399,7 @@ export const api = {
   achievementsSync: (accountId: string, ids: string[]) =>
     call<{ achievements: { id: string; icon: string; name: string; desc: string; at: number }[]; total: number }>('achievements_sync', { accountId, ids }),
   /** «Пригласи друга»: me | enter {code} | device {played} (метку компьютера добавляет лаунчер); код блогера: promo/me | promo/enter {code} */
-  referral: <T = ReferralView>(accountId: string, action: 'me' | 'enter' | 'device' | 'promo/me' | 'promo/enter' | 'rate/me' | 'rate/vote' | 'badges/me' | 'badges/main' | 'badges/of' | 'events/going' | 'servers/report' | 'plus/me' | 'plus/cape' | 'plus/profile' | 'plus/vote' | 'plus/claim' | 'plus/trial' | 'orders/mine' | 'orders/create' | 'orders/accept' | 'orders/cancel', body?: Record<string, unknown>) =>
+  referral: <T = ReferralView>(accountId: string, action: 'me' | 'enter' | 'device' | 'promo/me' | 'promo/enter' | 'rate/me' | 'rate/vote' | 'badges/me' | 'badges/main' | 'badges/of' | 'events/going' | 'servers/report' | 'plus/me' | 'plus/cape' | 'plus/profile' | 'plus/vote' | 'plus/claim' | 'plus/trial' | 'orders/mine' | 'orders/create' | 'orders/accept' | 'orders/cancel' | 'polls/current' | 'polls/vote', body?: Record<string, unknown>) =>
     call<T>('referral_call', { accountId, action, body: body ?? null }),
   holidayGift: (accountId: string) => call<{ gift: { item: string; name: string } | null; granted: boolean }>('holiday_gift', { accountId }),
   sharedSkinsGet: () => call<SharedSkins>('shared_skins_get'),

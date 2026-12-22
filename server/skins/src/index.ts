@@ -359,6 +359,12 @@ const worker = {
         console.error('Plus: напоминания', e)
       }
     }
+    // Чат: раз в сутки стираем сообщения старше 30 дней (chat.ts)
+    if (minute === 0 && new Date(event.scheduledTime ?? Date.now()).getUTCHours() === 1 && env.FRIENDS) {
+      await hubOf(env)
+        .fetch(new Request('https://hub/internal/admin/chat/purge', { method: 'POST', body: '{}' }))
+        .catch((e) => console.error('Чат: старые сообщения', e))
+    }
     // Партнёрские серверы: опросить, упавшие больше суток — скрыть (ROADMAP 34)
     try {
       const { connect } = await import('cloudflare:sockets')
@@ -475,12 +481,18 @@ async function route(request: Request, env: Env): Promise<Response> {
     const adminRes = await handleAdmin(request, env, path)
     if (adminRes) return adminRes
 
-    if (path.startsWith('/api/friends/') || path.startsWith('/api/account/') || path.startsWith('/api/promo/') || path.startsWith('/api/rate/') || path.startsWith('/api/orders/') || path === '/api/events/going' || path === '/api/servers/report') {
+    if (path.startsWith('/api/friends/') || path.startsWith('/api/account/') || path.startsWith('/api/promo/') || path.startsWith('/api/rate/') || path.startsWith('/api/orders/') || path.startsWith('/api/polls/') || path === '/api/events/going' || path === '/api/servers/report') {
       if (!env.FRIENDS) return error('Аккаунты на этом сервере не включены — обновите его (wrangler deploy)', 501)
       const res = await hubOf(env).fetch(request)
       if (path === '/api/servers/report' && res.ok) {
         const { text } = (await res.json()) as { text: string }
         await notifyServerAdmins(env, text)
+        return json({ ok: true })
+      }
+      // Жалоба на сообщения в чате (chat.ts): обращение уже в «Поддержке», команде — уведомление
+      if (path === '/api/friends/chat/report' && res.ok) {
+        const { text } = (await res.json()) as { text: string }
+        await notifyTeam(env, new URL(request.url).origin, `🚩 ${text.slice(0, 600)}\n\nОтветить: «Админ» → «Поддержка».`).catch(() => {})
         return json({ ok: true })
       }
       // Личные заказы (orders.ts): о новой заявке и отмене сообщаем админам

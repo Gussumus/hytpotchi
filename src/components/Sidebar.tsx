@@ -38,7 +38,7 @@ export function Sidebar() {
   const progress = useStore((s) => s.progress)
   const account = useStore(activeAccount)
   const snapshot = useStore((s) => s.friends?.snapshot)
-  const friendsBadge = (snapshot?.requests.length ?? 0) + (snapshot?.invites.length ?? 0)
+  const friendsBadge = (snapshot?.requests.length ?? 0) + (snapshot?.invites.length ?? 0) + Object.values(snapshot?.chat?.unread ?? {}).reduce((a, b) => a + b, 0)
   const onlineFriends = snapshot?.friends.filter((f) => f.online).length ?? 0
   const isAdmin = useStore((s) => !!s.admin)
   const adminUnread = useStore((s) => (s.admin?.unread ?? 0) + (s.admin?.review ?? 0))

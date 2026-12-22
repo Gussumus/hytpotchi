@@ -17,6 +17,7 @@ export interface NoticeMeta {
 
 export const NOTICE_META: Record<NoticeKind, NoticeMeta> = {
   invite: { icon: '🎮', title: 'Приглашение в мир', setting: 'Друг зовёт в свой мир', go: 'friends' },
+  chat: { icon: '💬', title: 'Сообщение от друга', setting: 'Сообщения от друзей', go: 'friends' },
   playing: { icon: '🟢', title: 'Друг в игре', setting: 'Друг зашёл в игру', go: 'friends' },
   friend_request: { icon: '👋', title: 'Заявка в друзья', setting: 'Заявки в друзья и принятые заявки', go: 'friends' },
   friend_accept: { icon: '🤝', title: 'Новый друг', setting: '', go: 'friends' },
@@ -27,7 +28,7 @@ export const NOTICE_META: Record<NoticeKind, NoticeMeta> = {
 }
 
 /** Галочки в «Настройках»: принятая заявка идёт вместе с заявками */
-export const NOTICE_SETTINGS: NoticeKind[] = ['invite', 'playing', 'friend_request', 'support', 'gift', 'announce', 'smm']
+export const NOTICE_SETTINGS: NoticeKind[] = ['invite', 'chat', 'playing', 'friend_request', 'support', 'gift', 'announce', 'smm']
 
 /** Включено ли уведомление Windows для этого вида (friend_accept — по галочке заявок) */
 export function notifyEnabled(prefs: Record<NoticeKind, boolean>, kind: NoticeKind): boolean {

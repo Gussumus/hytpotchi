@@ -61,6 +61,8 @@ import { ThemeError, Themes } from './themes.ts'
 import { MakerError, Makers, type MakerShare } from './makers.ts'
 import { MODELER_PERCENT, OrderError, Orders } from './orders.ts'
 import { PayClaims } from './payclaim.ts'
+import { Chat, CHAT_PREFIX, ChatError } from './chat.ts'
+import { PollError, Polls } from './polls.ts'
 import { PlusIndex } from './plusindex.ts'
 
 export interface StorageLike {
@@ -415,6 +417,10 @@ export class Hub {
   /** 3D-модельеры: процент с продаж и выплаты */
   makers: Makers
   orders: Orders
+  /** Чат с друзьями (ROADMAP 8) */
+  chat: Chat
+  /** Опросы (ROADMAP 49) */
+  polls: Polls
   /** Счёт начисляют один раз (payclaim.ts, аудит 1.1) */
   payClaims: PayClaims
   /** Подписчики Plus: по записи на ник (plusindex.ts, аудит 1.2) */
@@ -443,6 +449,8 @@ export class Hub {
     this.makers = new Makers(storage, now)
     this.orders = new Orders(storage, now)
     this.payClaims = new PayClaims(storage, now)
+    this.chat = new Chat({ storage, now, isFriend: (a, b) => this.isFriend(a, b) })
+    this.polls = new Polls(storage, now)
     this.plusIndex = new PlusIndex(storage)
     this.referrals = new Referrals({
       storage,
@@ -758,7 +766,8 @@ export class Hub {
       case 'backup/dump': {
         // Ежедневная копия (backup.ts): всё хранилище хаба
         if (!this.storage.list) throw new HttpError(501, 'Хранилище не умеет выдавать список')
-        return { entries: Object.fromEntries(await this.storage.list({ prefix: '' })) }
+        // Личная переписка друзей (chat.ts) в копию не попадает
+        return { entries: Object.fromEntries([...(await this.storage.list({ prefix: '' }))].filter(([key]) => !key.startsWith(CHAT_PREFIX))) }
       }
       case 'monitor':
         return { state: { ...EMPTY_MONITOR, ...(await this.storage.get<MonitorState>('monitor')) } }
@@ -855,6 +864,17 @@ export class Hub {
         return { maker: await this.makers.payout(String(body.nick ?? ''), body.sum, body.note, String(body.by ?? '')) }
       case 'themes/payout':
         return { designer: await this.themes.payout(String(body.nick ?? ''), body.sum, body.note, String(body.by ?? '')) }
+      case 'chat/purge':
+        return await this.chat.purge()
+      // Опросы (ROADMAP 49): права проверяет воркер
+      case 'polls':
+        return { polls: await this.polls.list() }
+      case 'polls/save':
+        return { polls: await this.polls.save(body, String(body.by ?? '')) }
+      case 'polls/close':
+        return { polls: await this.polls.close(body.id) }
+      case 'polls/remove':
+        return { polls: await this.polls.remove(body.id) }
       // События (ROADMAP 37): права проверяет воркер
       case 'events/all':
         return { events: await this.events.all(), prizes: await this.events.prizes(), trusted: await this.events.trusted() }
@@ -1506,7 +1526,7 @@ export class Hub {
         ? { ...relay, via: { url: this.via.url, token: await signRelay(this.via.key, 'h', relay.hostId, this.now() + HOST_PASS_TTL) } }
         : relay
     // Колокольчик: сколько непрочитанных — лаунчер подгрузит список, когда last изменится
-    return { ...(await this.snapshot(me, mine)), inbox: await this.inbox.summary(me.id, me.created) }
+    return { ...(await this.snapshot(me, mine)), inbox: await this.inbox.summary(me.id, me.created), chat: { unread: await this.chat.unread(me.id) } }
   }
 
   async offline(me: User) {
@@ -1675,6 +1695,7 @@ export class Hub {
     }
     await this.dropRequest(other, me.id)
     await this.dropRequest(me.id, other)
+    await this.chat.forget(me.id, other)
     return { ok: true }
   }
 
@@ -1893,6 +1914,23 @@ export class Hub {
           return json(await this.offline(me))
         case '/api/friends/list':
           return json(await this.siteList(me))
+        case '/api/friends/chat/list':
+          return json(await this.chat.list(me.id, body))
+        case '/api/friends/chat/send':
+          return json(await this.chat.send(me.id, body))
+        case '/api/friends/chat/block':
+          return json(await this.chat.block(me.id, body))
+        // Жалоба уходит в поддержку обращением от самого игрока; команду предупреждает воркер (index.ts)
+        case '/api/friends/chat/report': {
+          const text = await this.chat.report(me, body, async (id) => (await this.user(id))?.nick ?? null)
+          if (await this.admin.block(me.id)) throw new HttpError(403, 'Вам запрещено писать в поддержку')
+          if (!(await this.admin.playerMessage(me.id, me.nick, text, null))) throw new HttpError(429, 'Слишком много обращений, подождите немного')
+          return json({ ok: true, text })
+        }
+        case '/api/polls/current':
+          return json({ poll: await this.polls.current(me.id) })
+        case '/api/polls/vote':
+          return json({ poll: await this.polls.vote(me.id, body.id, body.option) })
         case '/api/friends/request':
           return json(await this.request(me, body))
         case '/api/friends/respond':
@@ -1966,7 +2004,7 @@ export class Hub {
           throw new HttpError(404, 'Нет такого действия')
       }
     } catch (e) {
-      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError || e instanceof ServerError || e instanceof EventError || e instanceof ThemeError || e instanceof MakerError || e instanceof OrderError) return json({ error: e.message }, e.status)
+      if (e instanceof HttpError || e instanceof RefError || e instanceof SmmError || e instanceof RateError || e instanceof ShotError || e instanceof ServerError || e instanceof EventError || e instanceof ThemeError || e instanceof MakerError || e instanceof OrderError || e instanceof ChatError || e instanceof PollError) return json({ error: e.message }, e.status)
       return json({ error: 'Внутренняя ошибка сервера' }, 500)
     }
   }

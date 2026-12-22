@@ -41,6 +41,7 @@
  *   holiday/set {mode?, gift?}         → {config, active}
  *   referral                           → {config, stats}          «Пригласи друга»: награды (referral.ts)
  *   referral/set {friend, three}       → {config, stats}          id предметов; friend: null — приглашения выключены
+ *   polls                              → {polls}   опросы (polls.ts); polls/save {question, options, end}, polls/close {id}, polls/remove {id}
  *   server                             → {backups, monitor, telegram, backupReady}   только владельцу
  *   server/backup                      → {snapshot}               сделать копию сейчас
  *   server/link {date}                 → {url}                    одноразовая ссылка на скачивание (10 мин)
@@ -610,6 +611,7 @@ const READ_OPS = new Set([
   'orders',
   'events',
   'announce/queue',
+  'polls',
   'gift/targets',
   'servers',
   'servers/health',
@@ -1017,6 +1019,15 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
       case 'themes/payout':
         if (!role.owner && !role.roles.includes('accountant')) return json({ error: 'Выплаты отмечают владелец и бухгалтер' }, 403)
         return json(await hubAdmin(env, 'themes/payout', { nick: body.nick, sum: body.sum, note: body.note, by: role.nick }))
+
+      // ---------- Опросы (ROADMAP 49, polls.ts): владелец и админы ----------
+      case 'polls':
+        return json(await hubAdmin(env, 'polls'))
+      case 'polls/save':
+        return json(await hubAdmin(env, 'polls/save', { question: body.question, options: body.options, end: body.end, by: role.nick }))
+      case 'polls/close':
+      case 'polls/remove':
+        return json(await hubAdmin(env, op, { id: body.id }))
 
       // ---------- События и объявления по расписанию (ROADMAP 37, 6; events.ts) ----------
       case 'events': {

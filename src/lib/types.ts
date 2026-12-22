@@ -562,6 +562,29 @@ export interface FriendInvite {
   note: string | null
 }
 
+/** Чат с другом (ROADMAP 8) */
+export interface ChatMessage {
+  id: string
+  from: string
+  text: string
+  at: number
+}
+export interface ChatView {
+  messages: ChatMessage[]
+  /** Я не принимаю сообщения от этого друга */
+  blocked: boolean
+}
+
+/** Опрос на «Главной» (ROADMAP 49); votes — только после своего голоса */
+export interface PollView {
+  id: string
+  question: string
+  options: string[]
+  end: number | null
+  mine: number | null
+  votes: number[] | null
+}
+
 export interface FriendsSnapshot {
   me: { id: string; nick: string }
   friends: Friend[]
@@ -570,12 +593,14 @@ export interface FriendsSnapshot {
   invites: FriendInvite[]
   /** Колокольчик: непрочитанные уведомления и время последнего (мс) */
   inbox?: { unread: number; last: number }
+  /** Чат: непрочитанные по id друга. Поля нет — сервер чата не знает */
+  chat?: { unread: Record<string, number> }
 }
 
 /** Уведомление с сервера (server/skins/src/inbox.ts) */
 export type ServerNoticeKind = 'gift' | 'support' | 'friend_request' | 'friend_accept' | 'announce' | 'smm'
 /** Свои события лаунчера: приглашение в мир, друг зашёл в игру */
-export type NoticeKind = ServerNoticeKind | 'invite' | 'playing'
+export type NoticeKind = ServerNoticeKind | 'invite' | 'playing' | 'chat'
 
 export interface Notice {
   id: string

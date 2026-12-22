@@ -502,7 +502,7 @@ pub async fn referral_call(
     action: String,
     body: Option<serde_json::Value>,
 ) -> CmdResult<serde_json::Value> {
-    if !matches!(action.as_str(), "me" | "enter" | "device" | "promo/me" | "promo/enter" | "rate/me" | "rate/vote" | "badges/me" | "badges/main" | "badges/of" | "events/going" | "servers/report" | "plus/me" | "plus/cape" | "plus/profile" | "plus/vote" | "plus/claim" | "plus/trial" | "orders/mine" | "orders/create" | "orders/accept" | "orders/cancel") {
+    if !matches!(action.as_str(), "me" | "enter" | "device" | "promo/me" | "promo/enter" | "rate/me" | "rate/vote" | "badges/me" | "badges/main" | "badges/of" | "events/going" | "servers/report" | "plus/me" | "plus/cape" | "plus/profile" | "plus/vote" | "plus/claim" | "plus/trial" | "orders/mine" | "orders/create" | "orders/accept" | "orders/cancel" | "polls/current" | "polls/vote") {
         return Err("Нет такого действия".into());
     }
     let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;

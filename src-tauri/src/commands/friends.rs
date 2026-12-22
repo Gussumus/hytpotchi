@@ -108,6 +108,20 @@ pub async fn friends_dismiss(app: AppHandle, svc: State<'_, Arc<FriendsService>>
     svc.action(&app, "dismiss", json!({ "id": id })).await.map_err(err)
 }
 
+/// Чат с другом (ROADMAP 8): list {id, after} | send {id, text, after} | block {id, on} | report {id, reason}
+#[command]
+pub async fn friends_chat(
+    app: AppHandle,
+    svc: State<'_, Arc<FriendsService>>,
+    action: String,
+    body: serde_json::Value,
+) -> CmdResult<serde_json::Value> {
+    if !matches!(action.as_str(), "list" | "send" | "block" | "report") {
+        return Err("Нет такого действия".into());
+    }
+    svc.request(&app, &format!("chat/{action}"), body).await.map_err(err)
+}
+
 /// Прогресс с меткой задачи: запоздавшее событие законченной задачи окно не откроет
 pub(crate) fn emit_pack(app: &AppHandle, job: &str, label: &str, done: u64, total: u64) {
     let _ = tauri::Emitter::emit(

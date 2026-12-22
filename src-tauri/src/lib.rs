@@ -257,6 +257,7 @@ pub fn run() {
             commands::friends::friends_remove,
             commands::friends::friends_invite,
             commands::friends::friends_dismiss,
+            commands::friends::friends_chat,
             commands::friends::friends_join,
             commands::friends::friends_sync_pack,
             // Голос

@@ -12,6 +12,7 @@ import { IconArrowRight, IconClock, IconFolder, IconPackage, IconPlay, IconPlus,
 import { groupInstances } from '../components/Sidebar'
 import { PartnerServers } from '../components/PartnerServers'
 import { Picks } from '../components/Picks'
+import { PollCard } from '../components/PollCard'
 import { UpcomingEvents } from '../components/UpcomingEvents'
 
 import { supportsWorldLaunch } from '../lib/worlds'
@@ -152,7 +153,7 @@ function Welcome() {
   )
 }
 
-const sections = {events:'События', picks:'Подборки', servers:'Серверы', news:'Новости Minecraft'}
+const sections = {polls:'Опросы', events:'События', picks:'Подборки', servers:'Серверы', news:'Новости Minecraft'}
 export function Home() {
   const [hidden, hide] = useState(() => (localStorage.getItem('hyt.home.hidden') ?? '').split(',').filter(Boolean))
   const [pinned, pin] = useState(() => localStorage.getItem('hyt.home.pin') ?? '')
@@ -236,8 +237,7 @@ export function Home() {
         <HolidayBanner />
       </div>
 
-
-
+      {!hidden.includes('polls') && <PollCard />}
       {!hidden.includes('events') && <UpcomingEvents />}
 
       {instances.length > 0 && (

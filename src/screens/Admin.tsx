@@ -5,6 +5,7 @@ import { api } from '../lib/ipc'
 import type { CosmeticDef } from '../lib/types'
 import { CosmeticsAdmin } from '../components/CosmeticsAdmin'
 import { ItemsStateAdmin } from '../components/ItemsStateAdmin'
+import { PollsAdmin } from '../components/PollsAdmin'
 import { ShopScheduleAdmin } from '../components/ShopScheduleAdmin'
 import { HolidayAdmin } from '../components/HolidayAdmin'
 import { ReferralAdmin } from '../components/ReferralAdmin'
@@ -125,7 +126,7 @@ const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }
       { id: 'picks', label: 'Рекомендуем', icon: <IconPackage size={15} /> },
       { id: 'servers', label: 'Серверы', icon: <IconServer size={15} /> },
       { id: 'partner', label: 'Мой сервер', icon: <IconServer size={15} /> },
-      { id: 'announce', label: 'Объявление', icon: <IconMegaphone size={15} /> },
+      { id: 'announce', label: 'Объявления', icon: <IconMegaphone size={15} /> },
       { id: 'telegram', label: 'Telegram', icon: <IconSend size={15} /> },
     ],
   },
@@ -292,6 +293,7 @@ export function Admin() {
           <>
             <AnnouncePanel accountId={account.id} />
             <AnnounceQueue accountId={account.id} />
+            <PollsAdmin accountId={account.id} />
           </>
         )}
         {tab === 'events' && <EventsAdmin accountId={account.id} me={admin.nick} staff={staff} owner={admin.owner} />}

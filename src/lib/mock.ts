@@ -132,6 +132,17 @@ function demoSpeedupSettings(applied: boolean) {
 /** Демо: «Общие настройки игры» */
 let demoSharedOptions = false
 let demoWorldCopies = 5
+const demoChatUnread: Record<string, number> = { f1: 2 }
+const demoChatBlocked = new Set<string>()
+const demoChats: Record<string, { id: string; from: string; text: string; at: number }[]> = {
+  f1: [
+    { id: 'm1', from: 'me', text: 'Нашёл деревню рядом со спавном', at: Date.now() - 26 * 3600_000 },
+    { id: 'm2', from: 'f1', text: 'Супер, координаты кинь', at: Date.now() - 25 * 3600_000 },
+    { id: 'm3', from: 'f1', text: 'Я уже в мире, заходи', at: Date.now() - 5 * 60_000 },
+  ],
+}
+let demoPolls = [{ id: 'p1', question: 'Что добавить в лаунчер следующим?', options: ['Мини-игры', 'Каталог карт', 'Записи игры'], votes: [12, 31, 9], by: 'Hytpotchi', at: Date.now() - 86_400_000, end: Date.now() + 6 * 86_400_000 as number | null, closed: false }]
+let demoPollMine: number | null = null
 const demoWindows: Record<string, { from: number | null; to: number | null }> = { santa_hat: { from: null, to: Date.now() + 2.5 * 86_400_000 } }
 let demoSets = [{ id: 'set_demon', name: 'Демон', discount: 25, items: ['horns', 'demon_wings', 'dragon_tail'] }]
 let demoCache = 140_000_000
@@ -347,6 +358,7 @@ function mockFriendsState(): FriendsState {
       requests: f.requests,
       outgoing: f.outgoing,
       invites: f.invites,
+      chat: { unread: { ...demoChatUnread } },
     },
   })
 }
@@ -994,6 +1006,17 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
         if (String(body.reason ?? '').trim().length < 3) throw new Error('Напишите, что не так, — хотя бы пару слов')
         return r({ ok: true })
       }
+      // Опросы (ROADMAP 49)
+      if (String(args.action).startsWith('polls/')) {
+        const p = demoPolls.find((x) => !x.closed)
+        if (!p) return r({ poll: null })
+        if (args.action === 'polls/vote') {
+          if (demoPollMine !== null) p.votes[demoPollMine]--
+          demoPollMine = Number(body.option)
+          p.votes[demoPollMine]++
+        }
+        return r({ poll: { id: p.id, question: p.question, options: p.options, end: p.end, mine: demoPollMine, votes: demoPollMine === null ? null : [...p.votes] } })
+      }
       // «Пойду» на событие (ROADMAP 37)
       if (args.action === 'events/going') {
         const e = demoEvents.find((x) => x.id === body.id)
@@ -1339,6 +1362,15 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       return r(mockFriendsState())
     case 'friends_invite':
       return r(mockFriendsState())
+    case 'friends_chat': {
+      const b = args.body as { id: string; text?: string; after?: string; on?: boolean }
+      const list = (demoChats[b.id] ??= [])
+      if (args.action === 'report') return r({ ok: true })
+      if (args.action === 'send') list.push({ id: `m${now}`, from: 'me', text: String(b.text), at: now })
+      if (args.action === 'block') demoChatBlocked[b.on ? 'add' : 'delete'](b.id)
+      delete demoChatUnread[b.id]
+      return r({ messages: list.slice(list.findIndex((x) => x.id === b.after) + 1), blocked: demoChatBlocked.has(b.id) })
+    }
     case 'friends_dismiss':
       mockFriends.invites = mockFriends.invites.filter((i) => i.id !== args.id)
       return r(mockFriendsState())
@@ -2356,6 +2388,21 @@ function demoAdminBase(action: string, body: Record<string, unknown>): unknown {
     case 'sales/delete':
       demoCustomSales = demoCustomSales.filter((x) => x.id !== body.id)
       return demoSales()
+    case 'polls':
+      return { polls: demoPolls }
+    case 'polls/save':
+      demoPollMine = null
+      demoPolls = [
+        { id: `p${Date.now()}`, question: String(body.question), options: body.options as string[], votes: (body.options as string[]).map(() => 0), by: 'Hytpotchi', at: Date.now(), end: body.end as number | null, closed: false },
+        ...demoPolls.map((p) => ({ ...p, closed: true })),
+      ]
+      return { polls: demoPolls }
+    case 'polls/close':
+      demoPolls = demoPolls.map((p) => (p.id === body.id ? { ...p, closed: true } : p))
+      return { polls: demoPolls }
+    case 'polls/remove':
+      demoPolls = demoPolls.filter((p) => p.id !== body.id)
+      return { polls: demoPolls }
     case 'sales/window': {
       const { id, from, to } = body as { id: string; from: number | null; to: number | null }
       delete demoWindows[id]

@@ -98,7 +98,7 @@ const DEFAULT_PREFS: Prefs = {
   holiday: true,
   holidayBg: true,
   notifyDesktop: true,
-  notify: { gift: true, support: true, friend_request: true, friend_accept: true, announce: true, smm: true, invite: true, playing: true },
+  notify: { gift: true, support: true, friend_request: true, friend_accept: true, announce: true, smm: true, invite: true, playing: true, chat: true },
 }
 
 /** Последняя открытая вкладка (сборки, каталога) — чтобы после перезапуска открыть её же */

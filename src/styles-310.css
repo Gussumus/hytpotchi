@@ -40,3 +40,13 @@
 .market-steps li{flex:auto;font-size:12px;padding:8px 3px;border-top:3px solid currentColor;opacity:.62}
 .market-steps .complete,.market-steps [aria-current]{color:var(--mint);opacity:1}
 .market-steps [aria-current]{background:color-mix(in srgb,var(--mint) 10%,transparent);font-weight:700}
+
+/* Опрос на «Главной» и его итоги в админке (ROADMAP 49) */
+.poll-card { padding: 18px 20px; margin-bottom: 24px; border: 1px solid var(--border-strong); border-radius: 16px; background: var(--surface); }
+.poll-card h2 { font-size: 18px; margin: 0 0 12px; text-wrap: balance; }
+.poll-card p { margin: 10px 0 0; }
+.poll-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+.poll-option { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; text-align: left; border: 1px solid var(--border-strong); border-radius: 10px; color: var(--text); background: linear-gradient(90deg, color-mix(in srgb, var(--mint) 20%, transparent) var(--share), transparent var(--share)); }
+.poll-option:hover:not(:disabled), .poll-option.mine { border-color: var(--mint); }
+.poll-results { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.poll-results li { display: flex; justify-content: space-between; gap: 12px; max-width: 420px; }

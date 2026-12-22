@@ -10,6 +10,7 @@ import {
   IconCopy,
   IconGlobe,
   IconImage,
+  IconMessage,
   IconPlay,
   IconRefresh,
   IconSend,
@@ -22,6 +23,7 @@ import { PageHead } from '../components/PageHead'
 import { ServerPing } from '../components/ServerPing'
 import { ProfileShots } from '../components/ProfileShots'
 import { FriendProfile } from '../components/FriendProfile'
+import { FriendChat } from '../components/FriendChat'
 
 const STATUS_LABEL: Record<FriendStatus | 'offline', string> = {
   online: 'В сети',
@@ -87,6 +89,8 @@ export function Friends() {
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
   /** Открытая галерея скриншотов: друг или свои (id: '') */
   const [shotsOf, setShotsOf] = useState<{ id: string; nick: string } | null>(null)
+  /** Открытая переписка */
+  const [chatOf, setChatOf] = useState<{ id: string; nick: string } | null>(null)
   /** Открытый профиль: друг из списка или ник из заявки */
   const [profileOf, setProfileOf] = useState<{ friend?: Friend; nick: string } | null>(null)
 
@@ -335,6 +339,8 @@ export function Friends() {
                 confirm={confirmRemove === f.id}
                 onAskRemove={() => setConfirmRemove(confirmRemove === f.id ? null : f.id)}
                 onShots={() => setShotsOf({ id: f.id, nick: f.nick })}
+                unread={snap?.chat ? (snap.chat.unread[f.id] ?? 0) : undefined}
+                onChat={() => setChatOf({ id: f.id, nick: f.nick })}
                 onOpen={() => setProfileOf({ friend: f, nick: f.nick })}
                 onRemove={() => run(`rm-${f.id}`, () => api.friendsRemove(f.id), `${f.nick} удалён из друзей`).then(() => setConfirmRemove(null))}
               />
@@ -359,6 +365,8 @@ export function Friends() {
                   confirm={confirmRemove === f.id}
                   onAskRemove={() => setConfirmRemove(confirmRemove === f.id ? null : f.id)}
                   onShots={() => setShotsOf({ id: f.id, nick: f.nick })}
+                unread={snap?.chat ? (snap.chat.unread[f.id] ?? 0) : undefined}
+                onChat={() => setChatOf({ id: f.id, nick: f.nick })}
                 onOpen={() => setProfileOf({ friend: f, nick: f.nick })}
                   onRemove={() => run(`rm-${f.id}`, () => api.friendsRemove(f.id), `${f.nick} удалён из друзей`).then(() => setConfirmRemove(null))}
                 />
@@ -529,6 +537,7 @@ export function Friends() {
           </button>
         </aside>
       </div>
+      {chatOf && <FriendChat key={chatOf.id} friend={chatOf} onClose={() => setChatOf(null)} />}
       {shotsOf && (
         <ProfileShots owner={shotsOf.id ? { id: shotsOf.id } : undefined} nick={shotsOf.nick} onClose={() => setShotsOf(null)} />
       )}
@@ -575,6 +584,8 @@ function FriendRow({
   onRemove,
   onShots,
   onOpen,
+  unread,
+  onChat,
 }: {
   f: Friend
   /** Главный значок у ника (ROADMAP 39) */
@@ -588,6 +599,9 @@ function FriendRow({
   onAskRemove: () => void
   onRemove: () => void
   onShots: () => void
+  /** Непрочитанные сообщения; undefined — сервер чата не знает */
+  unread?: number
+  onChat: () => void
   /** Открыть профиль друга */
   onOpen: () => void
 }) {
@@ -615,6 +629,17 @@ function FriendRow({
         {canInvite && (
           <button className="btn ghost sm" disabled={busy !== null} onClick={() => onInvite(f)} title="Позвать в мой мир">
             {busy === `inv-${f.id}` ? <span className="spinner xs" /> : <IconSend size={13} />} Позвать
+          </button>
+        )}
+        {unread !== undefined && (
+          <button
+            className="icon-btn chat-open"
+            onClick={onChat}
+            aria-label={unread ? `Написать ${f.nick}, непрочитанных: ${unread}` : `Написать ${f.nick}`}
+            title="Написать"
+          >
+            <IconMessage size={14} />
+            {unread > 0 && <span className="nav-badge">{unread}</span>}
           </button>
         )}
         <button className="icon-btn" onClick={onShots} aria-label={`Скриншоты ${f.nick}`} title="Скриншоты в профиле">
