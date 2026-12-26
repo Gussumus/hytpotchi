@@ -1,3 +1,4 @@
+import { avatarSize, decodeAvatar, encodeAvatar } from '../lib/avatarImage'
 import { profileNick, updatePhoto } from './PublicAvatar'
 import { api, isTauri } from '../lib/ipc'
 import { useEffect, useRef, useState } from 'react'
@@ -33,20 +34,20 @@ function PhotoDialog({ account, close }: { account: Account; close: () => void }
     const ctx = canvas.current?.getContext('2d')
     if (!ctx || !image) return
     const side = Math.min(image.width, image.height) / zoom
-    ctx.clearRect(0, 0, 256, 256)
+    ctx.clearRect(0, 0, avatarSize, avatarSize)
     ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(image, (image.width - side) * x / 100, (image.height - side) * y / 100, side, side, 0, 0, 256, 256)
+    ctx.drawImage(image, (image.width - side) * x / 100, (image.height - side) * y / 100, side, side, 0, 0, avatarSize, avatarSize)
   }, [image, zoom, x, y])
 
   async function load(selected: File) {
-    if (!['image/jpeg','image/png','image/webp'].includes(selected.type) || selected.size > 10 * 1024 * 1024) {
-      setError('Выберите PNG, JPG или WebP до 10 МБ.')
+    if (!selected.size || selected.size > 30 * 1024 * 1024) {
+      setError('Выберите изображение до 30 МБ.')
       return
     }
     setBusy(true)
     setError('')
     try {
-      const bitmap = await createImageBitmap(selected)
+      const bitmap = await decodeAvatar(selected)
       setZoom(1)
       setX(50)
       setY(50)
@@ -60,19 +61,13 @@ function PhotoDialog({ account, close }: { account: Account; close: () => void }
     try {
       let value: string | null = null
       if (!reset) {
-        const out = document.createElement('canvas')
-        out.width = out.height = 256
-        const ctx = out.getContext('2d')!
-        ctx.fillStyle = '#17222b'
-        ctx.fillRect(0,0,256,256)
-        if (image && canvas.current) ctx.drawImage(canvas.current,0,0)
+        if (image && canvas.current) value = encodeAvatar(canvas.current)
         else if (photo) {
           const old = new Image()
           old.src = photo
           await old.decode()
-          ctx.drawImage(old,0,0,256,256)
+          value = encodeAvatar(old)
         } else return
-        value = out.toDataURL('image/webp',0.88)
       }
       if (nick) {
         await api.referral(account.id,'plus/avatar',{photo:value?.split(',')[1] ?? null})
@@ -91,14 +86,14 @@ function PhotoDialog({ account, close }: { account: Account; close: () => void }
       <button className="btn primary" disabled={(!image && !(nick && photo)) || busy} onClick={() => apply()}>{busy ? 'Загрузка…' : nick ? 'Опубликовать' : 'Сохранить'}</button>
     </>}>
     <div className="photo-editor">
-      {image ? <canvas width={256} height={256} ref={canvas} /> : <Avatar account={account} size={160} />}
-      <input hidden ref={file} type="file" accept="image/png,image/jpeg,image/webp" onChange={event => {
+      {image ? <canvas width={avatarSize} height={avatarSize} ref={canvas} /> : <Avatar account={account} size={160} />}
+      <input hidden ref={file} type="file" accept="image/*,.heic,.heif,.avif,.tif,.tiff,.ico,.jfif,.svg,.apng,.bmp" onChange={event => {
         const selected = event.target.files?.[0]
         event.target.value = ''
         if (selected) void load(selected)
       }} />
       <button className="btn ghost" disabled={busy} onClick={() => file.current?.click()}><Camera size={16}/> Выбрать фото</button>
-      <small className="muted">PNG, JPG или WebP до 10 МБ</small>
+      <small className="muted">До 30 МБ · JPG, PNG, GIF, WebP, HEIC, AVIF, TIFF, SVG и другие. Аватарка 1024 × 1024, без анимации.</small>
       {error && <p role="alert">{error}</p>}
       {image && <>
         <label>Масштаб<input type="range" min="1" max="3" step=".01" value={zoom} onChange={e => setZoom(+e.target.value)} /></label>

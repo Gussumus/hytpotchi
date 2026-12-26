@@ -883,16 +883,27 @@ async function route(request: Request, env: Env): Promise<Response> {
           }
           if (await nickBanned(env, nick)) return error('Загрузка недоступна',403)
           const photo = body?.photo
-          if (typeof photo !== 'string' || photo.length > 131072 || !/^[A-Za-z0-9+/]+={0,2}$/.test(photo)) return error('Нужен WebP до 96 КБ',400)
+          if (typeof photo !== 'string' || photo.length > 699052 || !/^[A-Za-z0-9+/]+={0,2}$/.test(photo)) return error('Нужен WebP до 512 КБ',400)
           let raw: string
           try { raw = atob(photo) } catch { return error('Ошибка кодировки',400) }
-          const view = new DataView(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer)
-          // Only a single opaque 256px WebP key frame, no metadata or animation.
-          if (raw.length < 30 || raw.slice(0,4)!=='RIFF' || view.getUint32(4,true)!==raw.length-8 ||
+          let view = new DataView(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer)
+          if (raw.length > 512*1024) return error('WebP больше 512 КБ',400)
+          // Chromium adds an ICC profile. Keep only the opaque VP8 frame.
+          if (raw.length >= 38 && raw.startsWith('RIFF') && view.getUint32(4,true)===raw.length-8 &&
+              raw.slice(8,16)==='WEBPVP8X' && view.getUint32(16,true)===10 &&
+              view.getUint8(20)===0x20 && raw.slice(30,34)==='ICCP') {
+            const length = view.getUint32(34,true)
+            const frame = raw.slice(38 + length + length%2)
+            const size = frame.length + 4
+            raw = 'RIFF' + String.fromCharCode(size&255,(size>>8)&255,(size>>16)&255,0) + 'WEBP' + frame
+            view = new DataView(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer)
+          }
+          // Only a single opaque WebP key frame, no metadata or animation.
+          if (raw.length < 30 || raw.length > 512*1024 || raw.slice(0,4)!=='RIFF' || view.getUint32(4,true)!==raw.length-8 ||
               raw.slice(8,16)!=='WEBPVP8 ' || view.getUint32(16,true)+(view.getUint32(16,true)%2)!==raw.length-20 ||
               (view.getUint8(20)&1) || view.getUint32(22,false)%16777216!==0x9d012a ||
-              view.getUint16(26,true)!==256 || view.getUint16(28,true)!==256) return error('Нужна аватарка WebP 256×256',400)
-          await env.SKINS.put(key,photo)
+              ![256,1024].includes(view.getUint16(26,true)) || view.getUint16(28,true)!==view.getUint16(26,true)) return error('Нужна аватарка WebP 256×256 или 1024×1024',400)
+          await env.SKINS.put(key,btoa(raw))
           return json({ok:true})
         }
         if (path === '/api/plus/me') return json(await plusView(env, nick))
