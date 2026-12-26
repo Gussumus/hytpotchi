@@ -8,6 +8,13 @@ declare const __APP_VERSION__: string
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0'
 
 export const WHATS_NEW: Record<string, { title?: string; items: string[] }> = {
+  '3.4.2': {
+    title: 'Промокоды при регистрации',
+    items: [
+      'Создавая аккаунт, выберите «Друг» или «Блогер» и введите код. Если кода нет, оставьте поле пустым.',
+      'Результат появится рядом с кодом восстановления. Если в промокоде опечатка, аккаунт всё равно создастся. Повторить ввод можно в разделе «Аккаунты».',
+    ],
+  },
   '3.4.1': {
     title: 'Аватарки для всех',
     items: [

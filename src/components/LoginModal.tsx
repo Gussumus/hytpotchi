@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
+import { referralEntered } from '../lib/referral'
 import { api, copyText, isTauri, openExternal } from '../lib/ipc'
 import type { DeviceCode } from '../lib/types'
 import { Modal } from './Modal'
@@ -56,6 +57,9 @@ function HytpotchiAuth({ replace }: { replace?: { id: string; nick: string } }) 
   const [nick, setNick] = useState(replace?.nick ?? '')
   const [password, setPassword] = useState('')
   const [password2, setPassword2] = useState('')
+  const [invite, setInvite] = useState('')
+  const [blogger, setBlogger] = useState(false)
+  const [inviteStatus, setInviteStatus] = useState('')
   const [recovery, setRecovery] = useState('')
   const [server, setServer] = useState('')
   const [busy, setBusy] = useState(false)
@@ -95,10 +99,20 @@ function HytpotchiAuth({ replace }: { replace?: { id: string; nick: string } }) 
           mode === 'register'
             ? await api.hytRegister(nick.trim(), password, replace?.id)
             : await api.hytRecover(nick.trim(), recovery, password)
-        await done(r.account.username)
-        // Код восстановления показываем один раз — пусть сохранит
         if (r.recovery) setNewCode(r.recovery)
-        else setModal(null)
+        const code = invite.trim()
+        if (mode === 'register' && code) {
+          setInviteStatus('Проверяем промокод…')
+          try {
+            await api.referral(r.account.id, blogger ? 'promo/enter' : 'enter', { code })
+            if (!blogger) referralEntered(r.account.id)
+            setInviteStatus(blogger ? 'Код блогера применён.' : 'Код друга применён. Запустите игру для проверки награды.')
+          } catch (e) {
+            setInviteStatus(`Промокод не подтверждён. ${(e as Error).message} Проверьте код в разделе «Аккаунты».`)
+          }
+        }
+        await done(r.account.username)
+        if (!r.recovery) setModal(null)
       }
     } catch (e) {
       setError((e as Error).message)
@@ -114,6 +128,7 @@ function HytpotchiAuth({ replace }: { replace?: { id: string; nick: string } }) 
           <IconCheck size={30} />
         </div>
         <h3 className="center">Сохраните код восстановления</h3>
+        {inviteStatus && <p className="small center" role="status">{inviteStatus}</p>}
         <p className="muted small center">
           Это единственный способ вернуть аккаунт, если забудете пароль. Почты у нас нет, поэтому код больше нигде не
           покажется — сохраните его в заметках или менеджере паролей.
@@ -126,7 +141,7 @@ function HytpotchiAuth({ replace }: { replace?: { id: string; nick: string } }) 
           <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
           Я сохранил код
         </label>
-        <button className="btn primary wide" disabled={!saved} onClick={() => setModal(null)}>
+        <button className="btn primary wide" disabled={!saved || busy} onClick={() => setModal(null)}>
           Готово
         </button>
       </div>
@@ -212,6 +227,18 @@ function HytpotchiAuth({ replace }: { replace?: { id: string; nick: string } }) 
         </label>
       )}
 
+      {mode === 'register' && (
+        <div className="field">
+          <label htmlFor="signup-invite">Промокод · необязательно</label>
+          <div className="segmented wide-seg" role="group" aria-label="От кого промокод">
+            <button type="button" disabled={busy} aria-pressed={!blogger} className={!blogger ? 'on' : ''} onClick={() => setBlogger(false)}>Друг</button>
+            <button type="button" disabled={busy} aria-pressed={blogger} className={blogger ? 'on' : ''} onClick={() => setBlogger(true)}>Блогер</button>
+          </div>
+          <input id="signup-invite" autoComplete="off" spellCheck={false} disabled={busy} maxLength={32}
+            placeholder={blogger ? 'Код блогера' : 'Код друга · 6 символов'} value={invite}
+            onChange={e => setInvite(e.target.value.toUpperCase())} />
+        </div>
+      )}
       {error && <div className="error-box">{error}</div>}
 
       <button className="btn primary wide" disabled={!canSubmit}>
