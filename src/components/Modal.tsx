@@ -18,10 +18,17 @@ export function Modal({
 }) {
   const titleId = useId()
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      const modals = document.querySelectorAll('.modal-backdrop .modal')
+      if (modals[modals.length-1]?.getAttribute('aria-labelledby') === titleId) {
+        e.preventDefault()
+        onClose()
+      }
+    }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose,titleId])
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>

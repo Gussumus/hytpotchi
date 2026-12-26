@@ -207,6 +207,8 @@ export const api = {
   profileShotUpload: (image: string, thumb: string, w: number, h: number) => call<ProfileShot[]>('profile_shot_upload', { image, thumb, w, h }),
   /** Профиль друга: скин, плащ, косметика, Plus, значки, достижения */
   friendProfile: (nick: string) => call<FriendProfile>('friend_profile', { nick }),
+  avatarPhoto: (nick: string, cached: boolean) => call<string | null>('avatar_photo', {nick, cached}),
+  avatarCache: (clear = false) => call<number>('avatar_cache', {clear}),
   profileShots: (owner?: string) => call<ProfileShot[]>('profile_shots', { owner: owner ?? null }),
   profileShotImage: (owner: string, shot: ProfileShot, kind: 't' | 'f') =>
     call<string>('profile_shot_image', { owner, id: shot.id, kind, parts: kind === 't' ? shot.thumbParts : shot.parts }),
@@ -438,7 +440,7 @@ export const api = {
   achievementsSync: (accountId: string, ids: string[]) =>
     call<{ achievements: { id: string; icon: string; name: string; desc: string; at: number }[]; total: number }>('achievements_sync', { accountId, ids }),
   /** «Пригласи друга»: me | enter {code} | device {played} (метку компьютера добавляет лаунчер); код блогера: promo/me | promo/enter {code} */
-  referral: <T = ReferralView>(accountId: string, action: 'me' | 'enter' | 'device' | 'promo/me' | 'promo/enter' | 'rate/me' | 'rate/vote' | 'badges/me' | 'badges/main' | 'badges/of' | 'events/going' | 'servers/report' | 'plus/me' | 'plus/cape' | 'plus/avatar' | 'plus/profile' | 'plus/vote' | 'plus/claim' | 'plus/trial' | 'orders/mine' | 'orders/create' | 'orders/accept' | 'orders/cancel' | 'polls/current' | 'polls/vote', body?: Record<string, unknown>) =>
+  referral: <T = ReferralView>(accountId: string, action: 'me' | 'enter' | 'device' | 'promo/me' | 'promo/enter' | 'rate/me' | 'rate/vote' | 'badges/me' | 'badges/main' | 'badges/of' | 'events/going' | 'servers/report' | 'plus/me' | 'plus/cape' | 'plus/avatar' | 'plus/design' | 'plus/social' | 'plus/portrait' | 'plus/profile' | 'plus/vote' | 'plus/claim' | 'plus/trial' | 'orders/mine' | 'orders/create' | 'orders/accept' | 'orders/cancel' | 'polls/current' | 'polls/vote', body?: Record<string, unknown>) =>
     call<T>('referral_call', { accountId, action, body: body ?? null }),
   holidayGift: (accountId: string) => call<{ gift: { item: string; name: string } | null; granted: boolean }>('holiday_gift', { accountId }),
   sharedSkinsGet: () => call<SharedSkins>('shared_skins_get'),

@@ -450,6 +450,18 @@ pub async fn announcement_get(http: State<'_, HttpClient>) -> CmdResult<serde_js
     crate::engine::skins::cosmetics::announcement(&http, &server).await.map_err(err)
 }
 
+#[command]
+pub fn avatar_cache(clear: bool) -> CmdResult<u64> {
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    crate::engine::skins::cosmetics::avatar_cache(&server,clear).map_err(err)
+}
+
+#[command]
+pub async fn avatar_photo(http: State<'_, HttpClient>, nick: String, cached: bool) -> CmdResult<Option<String>> {
+    let server = settings::skin_server().ok_or("Нет сервера Hytpotchi")?;
+    crate::engine::skins::cosmetics::avatar_photo(&http, &server, &nick, cached).await.map_err(err)
+}
+
 /// Профиль друга в лаунчере: скин, плащ, косметика, Plus, значки, достижения
 #[command]
 pub async fn friend_profile(http: State<'_, HttpClient>, nick: String) -> CmdResult<serde_json::Value> {
@@ -502,7 +514,7 @@ pub async fn referral_call(
     action: String,
     body: Option<serde_json::Value>,
 ) -> CmdResult<serde_json::Value> {
-    if !matches!(action.as_str(), "me" | "enter" | "device" | "promo/me" | "promo/enter" | "rate/me" | "rate/vote" | "badges/me" | "badges/main" | "badges/of" | "events/going" | "servers/report" | "plus/me" | "plus/cape" | "plus/avatar" | "plus/profile" | "plus/vote" | "plus/claim" | "plus/trial" | "orders/mine" | "orders/create" | "orders/accept" | "orders/cancel" | "polls/current" | "polls/vote") {
+    if !matches!(action.as_str(), "me" | "enter" | "device" | "promo/me" | "promo/enter" | "rate/me" | "rate/vote" | "badges/me" | "badges/main" | "badges/of" | "events/going" | "servers/report" | "plus/me" | "plus/cape" | "plus/avatar" | "plus/design" | "plus/social" | "plus/portrait" | "plus/profile" | "plus/vote" | "plus/claim" | "plus/trial" | "orders/mine" | "orders/create" | "orders/accept" | "orders/cancel" | "polls/current" | "polls/vote") {
         return Err("Нет такого действия".into());
     }
     let account = hytpotchi_account(&store, &account_id).ok_or(HYT_NEEDED)?;

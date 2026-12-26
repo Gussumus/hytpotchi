@@ -227,6 +227,62 @@ fn write_cache(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+fn avatar_path(server: &str, nick: &str) -> Result<PathBuf> {
+    if !(3..=16).contains(&nick.len()) || !nick.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+        bail!("Неверный ник");
+    }
+    let key = nick.to_ascii_lowercase();
+    Ok(cosmetic_cache_root(server)?.join("avatars").join(format!("photo-{key}.webp")))
+}
+
+pub fn avatar_cache(server: &str, clear: bool) -> Result<u64> {
+    let dir = cosmetic_cache_root(server)?.join("avatars");
+    let mut total = 0;
+    if dir.is_dir() {
+        for item in std::fs::read_dir(dir)? {
+            let file = item?;
+            let name = file.file_name();
+            let name = name.to_string_lossy();
+            if !file.file_type()?.is_file() || !name.starts_with("photo-") || !name.ends_with(".webp") { continue; }
+            if clear { std::fs::remove_file(file.path())?; } else { total += file.metadata()?.len(); }
+        }
+    }
+    Ok(total)
+}
+
+pub async fn avatar_photo(http: &HttpClient, server: &str, nick: &str, cached: bool) -> Result<Option<String>> {
+    use base64::Engine as _;
+    let path = avatar_path(server,nick)?;
+    let key = nick.to_ascii_lowercase();
+    let encode = |bytes: &[u8]| format!("data:image/{};base64,{}", if bytes.starts_with(b"GIF") {"gif"} else {"webp"}, base64::engine::general_purpose::STANDARD.encode(bytes));
+    if cached {
+        return Ok(std::fs::read(path).ok().map(|b| encode(&b)));
+    }
+    let url = format!("{}/api/avatar/{key}", server.trim_end_matches('/'));
+    let mut urls = Vec::new();
+    if let Some(site) = route::site_url(&Url::parse(&url)?) {
+        urls.push(site.to_string());
+    }
+    urls.push(url);
+    for endpoint in urls {
+        let Ok(resp) = http.long.get(endpoint).timeout(Duration::from_secs(20)).send().await else { continue };
+        if resp.status() == reqwest::StatusCode::FORBIDDEN {
+            let _ = std::fs::remove_file(&path);
+            bail!("avatar-private");
+        }
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            let _ = std::fs::remove_file(&path);
+            return Ok(None);
+        }
+        if !resp.status().is_success() || resp.content_length().unwrap_or(0) > 524288 { continue; }
+        let Ok(bytes) = resp.bytes().await else { continue };
+        if bytes.len() > 524288 || !(bytes.starts_with(b"GIF8") || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))) { continue; }
+        let _ = write_cache(&path, &bytes);
+        return Ok(Some(encode(&bytes)));
+    }
+    bail!("Не удалось обновить аватарку")
+}
+
 fn cached_json(path: &Path) -> Option<Value> {
     let bytes = std::fs::read(path).ok()?;
     serde_json::from_slice(&bytes).ok()
@@ -434,7 +490,13 @@ pub async fn achievements(http: &HttpClient, vault: &SecretsVault, server: &str,
 /// «Пригласи друга»: me | enter {code} | device {device, played}; код блогера: promo/me | promo/enter {code}; оценка: rate/me | rate/vote
 pub async fn referral(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, action: &str, body: Value) -> Result<Value> {
     let path = if action.starts_with("promo/") || action.starts_with("rate/") || action.starts_with("badges/") || action.starts_with("events/") || action.starts_with("servers/") || action.starts_with("plus/") || action.starts_with("orders/") || action.starts_with("polls/") { action.to_string() } else { format!("referral/{action}") };
-    authed(http, vault, account, |c| c.post(format!("{server}/api/{path}")).json(&body)).await
+    let reply = authed(http, vault, account, |c| c.post(format!("{server}/api/{path}")).json(&body)).await?;
+    if action == "plus/avatar" || (action == "plus/design" && body.get("design").is_some()) {
+        if let Ok(file) = avatar_path(server, &account.username) {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+    Ok(reply)
 }
 
 /// Метка этого компьютера для защиты «Пригласи друга» от накрутки: случайная строка, создаётся один раз.

@@ -300,7 +300,7 @@ const mockFriends: {
       nick: 'Liza',
       online: true,
       status: 'online',
-      activity: { instance: 'Выживание', mc: '1.21.4', loader: 'fabric' },
+      activity: { since: Date.now()-4920000, instance: 'Выживание', mc: '1.21.4', loader: 'fabric' },
       host: { relay: true, world: 'Остров', mc: '1.21.4', loader: 'fabric', pack: 'f'.repeat(64), mods: 12 },
       lastSeen: Date.now(),
     },
@@ -309,7 +309,7 @@ const mockFriends: {
       nick: 'Maks_Q',
       online: true,
       status: 'busy',
-      activity: { instance: 'Техно-сборка', mc: '1.12.2', loader: null },
+      activity: { since: Date.now()-1380000, instance: 'Техно-сборка', mc: '1.12.2', loader: null },
       host: { address: 'play.example.org', world: 'Заводы', mc: '1.12.2', loader: null },
       lastSeen: Date.now(),
     },
@@ -396,7 +396,7 @@ const demoPayments = new Map<string, { item: string; checks: number; to?: string
 /** Демо: колокольчик прочитан до этого времени */
 let demoNoticesRead = 0
 /** Демо: подарок от Alex уже показали */
-let demoGiftSeen = false
+let demoGiftSeen = typeof location!=='undefined' && location.hash==='#profile'
 const demoAdminOwned = new Map<string, string[]>()
 const demoPrice = (id: string) => cosmeticsDemo.items.find((c) => c.id === id)?.price ?? 0
 const demoState = () => ({
@@ -1094,6 +1094,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       const list = ALL_ACHIEVEMENTS.filter((a) => ids.has(a.id)).map((a) => ({ ...a, at: Date.now() - 86_400_000 }))
       return r({ achievements: list, total: ALL_ACHIEVEMENTS.length })
     }
+    case 'avatar_cache': return r(0)
     case 'referral_call': {
       await sleep(250)
       const body = (args.body ?? {}) as Record<string, unknown>
@@ -1101,6 +1102,14 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       // Hytpotchi Plus (ROADMAP 26)
       if (String(args.action).startsWith('plus/')) {
         const a = String(args.action)
+        if (a === 'plus/design') {
+          const user = accounts.find(x=>x.id===args.accountId)
+          const key='demo.profile.'+(user?.hytpotchi||user?.username||'').toLowerCase()
+          if(body.design)localStorage.setItem(key,JSON.stringify(body))
+          const saved=JSON.parse(localStorage.getItem(key)||'null')
+          if(saved?.design) saved.design={showcase:['halo','santa_hat','viking_helmet'],effect:'stars',title:'wanderer',...saved.design}
+          return r(saved??{visibility:'all'})
+        }
         if (a === 'plus/cape') demoPlus.capeMode = body.mode === 'own' ? 'own' : 'plus'
         if (a === 'plus/profile') demoPlus.profile = { bg: String(body.bg), caption: String(body.caption ?? '').slice(0, 60) }
         if (a === 'plus/vote' && demoPlus.vote) demoPlus.vote.my = String(body.item)
@@ -1420,17 +1429,23 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       const nick = String(args.nick)
       const lower = nick.toLowerCase()
       if (lower === 'nobody') throw new Error('Такого игрока нет в Hytpotchi')
-      const plus = lower === 'liza' ? { bg: 'night', caption: 'Строю замки и ищу компанию на выходные' } : lower === 'alex' || lower === 'steve' ? { bg: 'sunset', caption: '' } : null
+      const plus = lower === 'hytpotchi' ? {bg:'aurora',caption:''} : lower === 'liza' ? { bg: 'night', caption: 'Строю замки и ищу компанию на выходные' } : lower === 'alex' || lower === 'steve' ? { bg: 'sunset', caption: '' } : null
       const ach = ALL_ACHIEVEMENTS.filter((_, i) => (lower === 'liza' ? i % 2 === 0 : lower === 'maks_q' ? i % 5 === 0 : i < 3))
       const b = demoBadgesOf(nick)
       const badges = plus ? [{ id: 'plus', icon: '⭐', name: 'Plus', desc: 'Подписчик Hytpotchi Plus' }, ...b.badges.filter((x) => x.id !== 'plus')] : b.badges
       return r({
         nick,
         registered: true,
+        design: JSON.parse(localStorage.getItem('demo.profile.'+lower)||'null')?.design ?? {
+          showcase:['halo','santa_hat','viking_helmet'],effect:'stars',title:'wanderer',
+          banner:lower==='liza'?'valley':'lake', frame:plus?'orbit':'none', status:'Ищу компанию для выживания',
+          bio:'Строю города у моря. Люблю ванильный Minecraft, редкие биомы и длинные экспедиции.',
+          pins:ach.slice(0,3).map(a=>a.id), packs:[{name:'Северное сияние',version:'1.21.1',hours:86},{name:'Лесные миры',version:'1.20.1',hours:32}]
+        },
         skin: { url: (await mockCall<{ image: string }[]>('skin_library'))[0]?.image ?? '', slim: false },
         cape: null,
         worn: lower === 'liza' ? ['crown', 'halo'] : lower === 'maks_q' ? ['santa_hat'] : [],
-        owned: lower === 'liza' ? 9 : lower === 'maks_q' ? 2 : 0,
+        owned: lower === 'liza' ? 9 : 4,
         plus,
         badges,
         mainBadge: badges[0] ?? null,

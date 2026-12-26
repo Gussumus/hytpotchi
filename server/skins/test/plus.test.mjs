@@ -92,6 +92,59 @@ const alex = await register('Alex')
 const boss = await register('Boss')
 const newbie = await register('Newbie')
 
+{
+  const owner=await register('ProfileTest')
+  const buddy=await register('BuddyTest')
+  const post=(path,token,body)=>call('POST','/api/'+path,{token,body})
+  const avatar='R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+  const design={status:'Привет!',frame:'orbit',bio:'Тест',pins:[],packs:[],banner:'north'}
+  const change=async visibility=>(await post('plus/design',owner,{visibility,design})).json()
+  const read=async token=>(await (await post('plus/portrait',token,{nick:'ProfileTest'})).json()).photo
+  assert.equal((await post('plus/avatar',owner,{photo:avatar})).status,200)
+  assert.equal((await call('GET','/api/avatar/ProfileTest')).headers.get('content-type'),'image/gif')
+  assert.equal((await change('friends')).design.frame,'none')
+  assert.equal((await call('GET','/api/avatar/ProfileTest')).status,403)
+  assert.equal((await (await call('GET','/api/profile/ProfileTest')).json()).avatar,undefined)
+  assert.equal(await read(buddy),null)
+  assert.equal(await read(owner),avatar)
+  const {user}=await (await post('account/me',owner,{})).json()
+  await post('friends/request',owner,{nick:'BuddyTest'})
+  await post('friends/respond',buddy,{id:user.id,accept:true})
+  assert.equal(await read(buddy),avatar)
+  await change('self')
+  assert.equal(await read(buddy),null)
+  assert.equal(await read(owner),avatar)
+  await change('all')
+  assert.equal(await read(steve),avatar)
+  const wall=(token,action,extra={})=>post('plus/social',token,{nick:'ProfileTest',action,...extra})
+  assert.equal((await wall(null,'list')).status,401)
+  assert.equal((await wall(steve,'post',{text:'no'})).status,403)
+  const entry=(await (await wall(buddy,'post',{text:'Привет!',nick:'ProfileTest'})).json()).posts[0]
+  assert.equal(entry.nick,'BuddyTest')
+  assert.equal((await wall(buddy,'post',{text:'repeat'})).status,429)
+  for(const liked of [true,true,false]){
+    const data=await (await wall(owner,'like',{id:entry.id,liked})).json()
+    assert.equal(data.posts[0].likes,Number(liked))
+  }
+  assert.equal((await wall(steve,'remove',{id:entry.id})).status,403)
+  assert.equal((await (await wall(owner,'remove',{id:entry.id})).json()).posts.length,0)
+  const {recordGame}=await import('../src/profile-social.ts')
+  const storage={get:async k=>hubStore.get(k),put:async(k,v)=>hubStore.set(k,v)}
+  const game={instance:'Север',mc:'1.21',since:1000,server:'private.example'}
+  for(const end of [61000,61000,121000])await recordGame(storage,user.id,game,end)
+  const self=await (await wall(owner,'list')).json()
+  assert.equal(self.xp,2)
+  assert.equal(self.games.length,1)
+  assert.equal(self.games[0].server,undefined)
+  assert.equal((await (await wall(buddy,'list')).json()).games.length,0)
+  assert.equal((await wall(buddy,'settings',{share:true})).status,403)
+  await wall(owner,'settings',{share:true,closed:true})
+  assert.equal((await (await wall(buddy,'list')).json()).games.length,1)
+  assert.equal((await (await wall(steve,'list')).json()).games.length,0)
+  assert.equal((await wall(buddy,'post',{text:'closed'})).status,403)
+  assert.equal((await post('plus/design',owner,{visibility:'all',design:{...design,showcase:['unknown']}})).status,403)
+}
+
 // Подменённая LAVA: счета в памяти, статус меняем вручную; подпись каждого запроса проверяем
 const lavaInv = new Map()
 

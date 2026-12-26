@@ -463,6 +463,16 @@ function siteCors(res: Response): Response {
   return out
 }
 
+import { cleanDesign, validGif } from './profile-design.ts'
+
+async function avatarAccess(env:Env,nick:string,request?:Request,set?:unknown) {
+  const res=await hubOf(env).fetch(new Request('https://hub/internal/avatar-access',{
+    method:'POST',headers:{authorization:request?.headers.get('authorization')??''},body:JSON.stringify({nick,set})
+  }))
+  if(!res.ok) throw Error('Не удалось проверить видимость')
+  return await res.json() as {allowed:boolean;visibility:string}
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
     const path = decodeURIComponent(url.pathname)
@@ -806,8 +816,9 @@ async function route(request: Request, env: Env): Promise<Response> {
       const key = avatar[1].toLowerCase()
       const photo = await env.SKINS.get('avatar:' + key)
       if (!photo || await nickBanned(env, key)) return new Response(null, {status:404, headers:{'cache-control':'public, max-age=30'}})
+      if (!(await avatarAccess(env,key)).allowed) return error('Фото скрыто',403)
       return new Response(Uint8Array.from(atob(photo), c=>c.charCodeAt(0)), {headers:{
-        'content-type':'image/webp','x-content-type-options':'nosniff','cache-control':'public, max-age=60'
+        'content-type':photo.startsWith('R0lGOD')?'image/gif':'image/webp','x-content-type-options':'nosniff','cache-control':'no-store'
       }})
     }
     const profMatch = /^\/api\/profile\/([^/]+)(\/card)?$/.exec(path)
@@ -823,17 +834,23 @@ async function route(request: Request, env: Env): Promise<Response> {
       const registered = (await nickAccess(request, env, real)) !== 'free'
       if (!registered && !p) return error('Такого игрока нет в Hytpotchi', 404)
       const banned = await nickBanned(env, real)
+      const membership = await publicPlus(env, real)
+      const design = banned ? null : await env.SKINS.get('design:'+real.toLowerCase())
+      const photo = profMatch[2] || banned ? null : await env.SKINS.get('avatar:'+real.toLowerCase())
+      const style = design ? cleanDesign(JSON.parse(design),!!membership) : undefined
+      if(style) style.showcase=style.showcase.filter(id=>own.includes(id))
       const profile = {
         nick: p?.username ?? real,
         registered,
-        avatar: profMatch[2] || banned ? undefined : await env.SKINS.get('avatar:' + real.toLowerCase()),
+        avatar: photo && (await avatarAccess(env,real)).allowed ? photo : undefined,
+        design: style,
         skin: p ? { url: `${publicBase(request, env)}/textures/${p.hash}`, slim: p.model === 'slim' } : null,
         cape: cape ? `${publicBase(request, env)}/textures/${cape}` : null,
         worn: banned ? [] : cleanSelection(cos ? JSON.parse(cos) : [], own, real),
         owned: own.length,
-        plus: await publicPlus(env, real),
+        plus: membership,
       }
-      if (!profMatch[2]) return json(profile, 200, 'public, max-age=30')
+      if (!profMatch[2]) return json(profile)
       // /card — профиль друга в лаунчере одним запросом: ещё значки, достижения и дата регистрации.
       // Только чтения KV (достижения пишут, лишь когда игрок заработал новое — как GET /api/achievements)
       const [b, ach] = registered ? await Promise.all([badgesOf(env, real), achievements(env, real)]) : [null, null]
@@ -870,11 +887,37 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
     // Значки у ника (badges.ts, ROADMAP 39): свои, выбрать главный, главные значки списка ников
     // Подписка Plus (ROADMAP 26): экран «Plus» в «Косметике»
+    if(path==='/api/plus/social' && request.method==='POST' && env.FRIENDS){
+      return hubOf(env).fetch(new Request('https://hub/internal/profile-social',request))
+    }
     if (path.startsWith('/api/plus/') && request.method === 'POST') {
       const nick = await tokenNick(request, env)
       if (!nick) return error('Войдите в аккаунт Hytpotchi', 401)
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
       try {
+        if (path === '/api/plus/portrait') {
+          const target=String(body.nick??'')
+          if(!NAME_RE.test(target)) return error('Неверный ник',400)
+          if(!(await avatarAccess(env,target,request)).allowed || await nickBanned(env,target)) return json({photo:null})
+          return json({photo:await env.SKINS.get('avatar:'+target.toLowerCase())})
+        }
+        if (path === '/api/plus/design') {
+          const key='design:'+nick.toLowerCase()
+          const plus=!!await publicPlus(env,nick)
+          if(body.design!==undefined) {
+            if(await nickBanned(env,nick)) return error('Редактирование недоступно',403)
+            if(!['all','friends','self'].includes(String(body.visibility)) || typeof body.visibility!=='string') return error('Проверьте видимость',400)
+            let design
+            try { design=cleanDesign(body.design as Record<string,unknown>,plus) } catch { return error('Проверьте баннер',400) }
+            const inventory=await owned(env,nick)
+            if(design.showcase.some(id=>!inventory.includes(id)))return error('Предмета нет в вашей коллекции',403)
+            await avatarAccess(env,nick,request,body.visibility)
+            await env.SKINS.put(key,JSON.stringify(design))
+            return json({design,visibility:body.visibility})
+          }
+          const raw=await env.SKINS.get(key)
+          return json({design:raw?cleanDesign(JSON.parse(raw),plus):undefined,visibility:(await avatarAccess(env,nick,request)).visibility})
+        }
         if (path === '/api/plus/avatar') {
           const key = 'avatar:' + nick.toLowerCase()
           if (body?.photo === null) {
@@ -886,6 +929,11 @@ async function route(request: Request, env: Env): Promise<Response> {
           if (typeof photo !== 'string' || photo.length > 699052 || !/^[A-Za-z0-9+/]+={0,2}$/.test(photo)) return error('Нужен WebP до 512 КБ',400)
           let raw: string
           try { raw = atob(photo) } catch { return error('Ошибка кодировки',400) }
+          if (raw.startsWith('GIF')) {
+            if(!validGif(raw))return error('GIF до 512 КБ, максимум 1024 × 1024 и 180 кадров. Попробуйте укоротить анимацию.',400)
+            await env.SKINS.put(key,btoa(raw))
+            return json({ok:true})
+          }
           let view = new DataView(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer)
           if (raw.length > 512*1024) return error('WebP больше 512 КБ',400)
           // Chromium adds an ICC profile. Keep only the opaque VP8 frame.

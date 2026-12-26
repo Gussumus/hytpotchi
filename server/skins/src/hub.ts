@@ -45,6 +45,7 @@ import { Referrals, RefError } from './referral.ts'
 import { Smm, SmmError } from './smm.ts'
 import { Ratings, RateError } from './rate.ts'
 import { Shots, ShotError } from './shots.ts'
+import { recordGame, social } from './profile-social.ts'
 
 /** Сколько прошлых обращений показывать игроку */
 const MAX_HISTORY = 20
@@ -182,6 +183,7 @@ function cleanProfile(raw: unknown): McProfile | null {
 export type Status = 'online' | 'busy' | 'invisible'
 
 export interface Activity {
+  since?: number
   instance: string
   mc: string
   loader: string | null
@@ -1514,6 +1516,10 @@ export class Hub {
     }
 
     const next: Presence = { status, activity: cleanActivity(body.activity), host, relay, lastSeen: this.now() }
+    if (next.activity && status!=='invisible') {
+      next.activity.since = prev && this.visible(prev) && prev.activity?.instance === next.activity.instance &&
+        prev.activity.mc === next.activity.mc ? prev.activity.since ?? next.lastSeen : next.lastSeen
+    }
     this.presence.set(me.id, next)
     const changed =
       !prev ||
@@ -1523,6 +1529,7 @@ export class Hub {
       prev.relay?.hostId !== next.relay?.hostId
     const stored = await this.storage.get<Presence>(`p:${me.id}`)
     if (changed || !stored || next.lastSeen - stored.lastSeen > PERSIST_MS) {
+      if(prev?.activity && this.visible(prev))await recordGame(this.storage,me.id,prev.activity,next.lastSeen)
       await this.storage.put(`p:${me.id}`, next)
     }
     // Пропуск хозяина на внешний релей — продлевается каждой синхронизацией
@@ -1536,6 +1543,7 @@ export class Hub {
 
   async offline(me: User) {
     const p = await this.presenceOf(me.id)
+    if(p?.activity && this.visible(p))await recordGame(this.storage,me.id,p.activity,this.now())
     if (p?.relay) await this.tunnels?.close(p.relay.hostId)
     this.presence.delete(me.id)
     await this.storage.delete(`p:${me.id}`)
@@ -1880,6 +1888,21 @@ export class Hub {
           return json(await this.microsoftLogin(body))
         case '/internal/whoami':
           return json(await this.whoami(token))
+        case '/internal/avatar-access': {
+          const owner = await this.userByNick(cleanNick(body.nick))
+          if (!owner) return json({ visibility: 'all', allowed: false })
+          const key = 'avatar-visibility:' + owner.id
+          const viewer = token ? (await this.auth(token)).user : null
+          if (body.set !== undefined) {
+            if (viewer?.id !== owner.id) throw new HttpError(403,'Только для своего аккаунта')
+            if (!['all','friends','self'].includes(String(body.set)) || typeof body.set !== 'string') throw new HttpError(400,'Проверьте видимость')
+            await this.storage.put(key,body.set)
+          }
+          const visibility = await this.storage.get<string>(key) ?? 'all'
+          const allowed = visibility === 'all' || viewer?.id === owner.id ||
+            (visibility === 'friends' && !!viewer && (await this.list<string>('f:'+owner.id)).includes(viewer.id))
+          return json({ visibility, allowed })
+        }
         case '/internal/nick':
           // Для воркера: зарегистрирован ли ник (старые лаунчеры могут публиковать скин только под свободным)
           return json({ registered: !!(await this.storage.get(`nick:${cleanNick(body.nick).toLowerCase()}`)) })
@@ -1899,6 +1922,11 @@ export class Hub {
 
       const { user: me, tokenHash } = await this.auth(token)
       switch (path) {
+        case '/internal/profile-social': {
+          const target=await this.userByNick(cleanNick(body.nick))
+          if(!target||banActive(target.ban,this.now()))throw new HttpError(404,'Профиль недоступен')
+          return social(this.storage,me,target,await this.isFriend(me.id,target.id),body,this.now())
+        }
         case '/api/account/me':
           return json({ user: this.publicUser(me) })
         case '/api/account/password':

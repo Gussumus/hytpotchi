@@ -221,7 +221,7 @@ export function shopNotify(env: AdminEnv) {
 }
 
 /** Данные игрока в KV, привязанные к нику: скин, плащ, право на ник, косметика, покупки */
-const NICK_KEYS = ['avatar', 'profile', 'claim', 'cape', 'cos', 'own', 'pays', 'ban', 'gnew', 'badge', 'plus'] as const
+const NICK_KEYS = ['design', 'avatar', 'profile', 'claim', 'cape', 'cos', 'own', 'pays', 'ban', 'gnew', 'badge', 'plus'] as const
 
 /** Переименование аккаунта: переносим данные со старого ника на новый (новый ник пустой) */
 export async function moveNickData(env: AdminEnv, from: string, to: string) {

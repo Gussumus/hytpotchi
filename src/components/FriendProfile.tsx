@@ -1,12 +1,13 @@
-import { PublicAvatar } from '../components/PublicAvatar'
+import { createPortal } from 'react-dom'
+import { ProfileShowcase } from './ProfileShowcase'
+import type { Account } from '../lib/types'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../lib/ipc'
 import type { CosmeticDef, Friend, FriendProfile as Profile, ProfileShot } from '../lib/types'
-import { hashString, ACCENTS } from '../lib/format'
+
 import { Modal } from './Modal'
 import { SkinViewer3D } from './SkinViewer3D'
 import { CosmeticThumb } from './CosmeticThumb'
-import { BadgeMark } from './Badges'
 import { ProfileShots, ShotImage } from './ProfileShots'
 import { IconClock, IconCrown, IconImage, IconPlay, IconSend, IconShirt, IconStar } from './Icons'
 
@@ -16,7 +17,6 @@ import { IconClock, IconCrown, IconImage, IconPlay, IconSend, IconShirt, IconSta
  * и статистика. Данные — GET /api/profile/<ник>/card (одним запросом), скриншоты — как в ProfileShots.
  */
 
-const BG_IDS = new Set(['aurora', 'sunset', 'night', 'forest', 'nether', 'end'])
 
 function plural(n: number, one: string, few: string, many: string) {
   const m10 = n % 10
@@ -55,6 +55,7 @@ function catalog(): Promise<CosmeticDef[]> {
 
 export function FriendProfile({
   friend,
+  owner,
   nick,
   status,
   onClose,
@@ -62,6 +63,7 @@ export function FriendProfile({
   onInvite,
 }: {
   /** Друг из списка (есть id — видны скриншоты, онлайн и чем занят); нет — только публичный профиль */
+  owner?: Account
   friend?: Friend
   nick: string
   /** Строка «чем занят» из списка друзей */
@@ -101,18 +103,17 @@ export function FriendProfile({
   }, [nick, friendId])
 
   const worn = useMemo(() => (p ? p.worn.map((id) => items.find((c) => c.id === id)).filter((c): c is CosmeticDef => !!c) : []), [p, items])
-  const bg = p?.plus?.bg && BG_IDS.has(p.plus.bg) ? p.plus.bg : null
-  const color = ACCENTS[hashString(nick) % ACCENTS.length]
   const shown = p?.nick ?? nick
 
-  return (
+  return createPortal(
     <>
       {/* Открыт скриншот поверх — Esc закрывает его, а не профиль */}
-      <Modal title={`Профиль ${shown}`} onClose={shotOpen ? () => {} : onClose} width={880}>
+      <Modal title={`Профиль ${shown}`} onClose={shotOpen ? () => {} : onClose} width={960}>
         {error ? (
           <p className="danger-text">{error}</p>
         ) : (
           <div className={`fprof ${p ? '' : 'loading'}`}>
+            {p&&<ProfileShowcase profile={p} owner={owner} friend={friend} status={status} catalog={items}/>}
             <div className="fprof-stage">
               {p ? (
                 <SkinViewer3D src={p.skin?.url ?? null} slim={!!p.skin?.slim} cape={p.cape} cosmetics={worn} nameTag={shown} height={380} />
@@ -125,22 +126,7 @@ export function FriendProfile({
             </div>
 
             <div className="fprof-info">
-              <header className={`fprof-head ${p?.plus ? 'plus' : ''} ${bg ? `plus-bg-${bg}` : ''}`}>
-                <span className={`friend-avatar ${p?.plus ? 'plus-frame' : ''}`} style={{ width: 52, height: 52, ['--c' as string]: color }}>
-                  <PublicAvatar key={shown} nick={shown}>{shown.slice(0, 1).toUpperCase()}</PublicAvatar>
-                  {friend && <span className={`friend-dot ${friend.status}`} />}
-                </span>
-                <div className="fprof-who">
-                  <span className="fprof-kicker">Профиль игрока Hytpotchi</span>
-                  <strong className={`fprof-nick ${p?.plus ? 'plus-nick' : ''}`}>
-                    {shown}
-                    {p?.plus && <span className="plus-tag">PLUS</span>}
-                    <BadgeMark badge={p?.mainBadge} />
-                  </strong>
-                  {p?.plus?.caption && <span className="fprof-caption">«{p.plus.caption}»</span>}
-                  {status && <span className="fprof-status">{status}</span>}
-                </div>
-              </header>
+
 
               <div className="fprof-stats">
                 <Stat icon={<IconClock size={15} />} label="В Hytpotchi" value={p ? (p.created ? since(p.created) : '—') : null} title={p?.created ? `С ${dateRu(p.created)}` : undefined} />
@@ -265,7 +251,7 @@ export function FriendProfile({
       {shotOpen && friend && (
         <ProfileShots owner={{ id: friend.id }} nick={shown} initial={shotOpen === 'all' ? undefined : shotOpen} onClose={() => setShotOpen(null)} />
       )}
-    </>
+    </>, document.querySelector('.app') ?? document.body
   )
 }
 

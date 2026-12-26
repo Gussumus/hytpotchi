@@ -544,7 +544,7 @@ export function Friends() {
       )}
       {profileOf && (
         <FriendProfile
-          friend={profileOf.friend}
+          friend={snap?.friends.find(f=>f.id===profileOf.friend?.id)??profileOf.friend}
           nick={profileOf.nick}
           status={profileOf.friend ? doingOf(profileOf.friend) : 'Хочет дружить'}
           onClose={() => setProfileOf(null)}

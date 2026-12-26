@@ -1,3 +1,5 @@
+import { FriendProfile } from '../components/FriendProfile'
+import { profileNick } from '../components/PublicAvatar'
 import { useState } from 'react'
 import { useStore } from '../store'
 import { api } from '../lib/ipc'
@@ -19,6 +21,7 @@ const KIND_LABEL: Record<Account['kind'], string> = {
 }
 
 export function Accounts() {
+  const [profile,setProfile]=useState<Account|null>(null)
   const accounts = useStore((s) => s.accounts)
   const refresh = useStore((s) => s.refreshAccounts)
   const setModal = useStore((s) => s.setModal)
@@ -44,6 +47,7 @@ export function Accounts() {
         subtitle="Пароли не сохраняются, токены шифруются и хранятся только на этом компьютере"
       />
 
+      {profile && <FriendProfile owner={profile} nick={profileNick(profile)!} onClose={()=>setProfile(null)}/>}
       <div className="account-list">
         {accounts.map((a) => (
           <div key={a.id} className={`account-card ${a.active ? 'on' : ''} ${a.kind}`}>
@@ -56,6 +60,7 @@ export function Accounts() {
                   {a.kind === 'microsoft' && a.hytpotchi && ` · Hytpotchi: ${a.hytpotchi}`}
                 </span>
               </div>
+              {a.active && profileNick(a) && <button className="btn primary sm" onClick={()=>setProfile(a)}>Мой профиль</button>}
               {a.kind === 'offline' ? (
                 <button className="btn primary sm" onClick={() => setModal({ type: 'login', mode: 'hytpotchi', replace: { id: a.id, nick: a.username } })}>
                   Перенести в Hytpotchi

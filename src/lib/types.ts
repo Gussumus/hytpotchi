@@ -554,6 +554,7 @@ export interface AppUpdate {
 export type FriendStatus = 'online' | 'busy' | 'invisible'
 
 export interface FriendActivity {
+  since?: number
   instance: string
   mc: string
   loader: string | null
@@ -585,6 +586,7 @@ export interface Friend {
 
 /** Профиль друга в лаунчере (GET /api/profile/<ник>/card): как страница ?u=<ник> на сайте */
 export interface FriendProfile {
+  design?: ProfileDesign
   nick: string
   registered: boolean
   /** Скин и плащ — data: URL (лаунчер скачал их сам) */
@@ -602,6 +604,18 @@ export interface FriendProfile {
   achievementsTotal: number
   /** Когда зарегистрирован в Hytpotchi */
   created: number | null
+}
+
+export interface ProfileDesign {
+  effect?: string
+  showcase?: string[]
+  title?: string
+  banner: string
+  status: string
+  bio: string
+  frame: string
+  pins: string[]
+  packs: { name: string; version:string; hours:number }[]
 }
 
 export interface FriendPerson {

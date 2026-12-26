@@ -237,6 +237,8 @@ pub fn run() {
             commands::skins::hytpotchi_cape_remove,
             commands::skins::cosmetics_catalog,
             commands::skins::friend_profile,
+            commands::skins::avatar_photo,
+            commands::skins::avatar_cache,
             commands::skins::cosmetics_mesh,
             commands::skins::partner_servers,
             commands::skins::picks_list,

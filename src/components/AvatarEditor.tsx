@@ -1,5 +1,6 @@
+import { createPortal } from 'react-dom'
 import { avatarSize, decodeAvatar, encodeAvatar } from '../lib/avatarImage'
-import { profileNick, updatePhoto } from './PublicAvatar'
+import { profileNick, refreshPhoto, updatePhoto } from './PublicAvatar'
 import { api, isTauri } from '../lib/ipc'
 import { useEffect, useRef, useState } from 'react'
 import { Camera } from 'lucide-react'
@@ -14,7 +15,7 @@ export function AvatarEditor({ account }: { account: Account }) {
     <button className="avatar-edit" title="Изменить аватарку" aria-label={`Изменить аватарку ${account.username}`} onClick={() => setOpen(true)}>
       <Avatar account={account} size={48} /><Camera size={19} />
     </button>
-    {open && <PhotoDialog account={account} close={() => setOpen(false)} />}
+    {open && createPortal(<PhotoDialog account={account} close={() => setOpen(false)} />,document.querySelector('.app')??document.body)}
   </>
 }
 
@@ -22,6 +23,8 @@ function PhotoDialog({ account, close }: { account: Account; close: () => void }
   const nick = isTauri && profileNick(account)
   const [photo, save] = useLocalArt('avatar', account.id)
   const [image, setImage] = useState<ImageBitmap | null>(null)
+  const [gif,setGif] = useState('')
+  const [animate,setAnimate] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [zoom, setZoom] = useState(1)
@@ -48,6 +51,15 @@ function PhotoDialog({ account, close }: { account: Account; close: () => void }
     setError('')
     try {
       const bitmap = await decodeAvatar(selected)
+      const animated = (selected.type==='image/gif'||/\.gif$/i.test(selected.name)) && selected.size<=524288 && Math.max(bitmap.width,bitmap.height)<=1024
+      const original = animated ? await new Promise<string>((resolve,reject)=>{
+        const reader=new FileReader()
+        reader.onload=()=>resolve('data:image/gif;base64,'+String(reader.result).split(',')[1])
+        reader.onerror=reject
+        reader.readAsDataURL(selected)
+      }) : ''
+      setGif(original)
+      setAnimate(!!original)
       setZoom(1)
       setX(50)
       setY(50)
@@ -61,7 +73,8 @@ function PhotoDialog({ account, close }: { account: Account; close: () => void }
     try {
       let value: string | null = null
       if (!reset) {
-        if (image && canvas.current) value = encodeAvatar(canvas.current)
+        if (animate && gif) value=gif
+        else if (image && canvas.current) value = encodeAvatar(canvas.current)
         else if (photo) {
           const old = new Image()
           old.src = photo
@@ -79,23 +92,28 @@ function PhotoDialog({ account, close }: { account: Account; close: () => void }
     finally { setBusy(false) }
   }
   return <Modal title={`Аватарка · ${account.username}`} width={440} onClose={()=>{if(!busy)close()}}
-    subtitle={nick ? 'Фото будет видно всем в лаунчере и на сайте. Скин в игре не изменится.' : 'Видна только в лаунчере на этом компьютере. Скин в игре не изменится.'}
+    subtitle={nick ? 'Видимость меняется в разделе «Мой профиль». По умолчанию фото видят все.' : 'Видна только в лаунчере на этом компьютере. Скин в игре не изменится.'}
     footer={<>
       {(photo || nick) && <button disabled={busy} className="btn ghost" onClick={() => apply(true)}>Сбросить</button>}
       <button className="btn ghost" disabled={busy} onClick={close}>Отмена</button>
       <button className="btn primary" disabled={(!image && !(nick && photo)) || busy} onClick={() => apply()}>{busy ? 'Загрузка…' : nick ? 'Опубликовать' : 'Сохранить'}</button>
     </>}>
     <div className="photo-editor">
-      {image ? <canvas width={avatarSize} height={avatarSize} ref={canvas} /> : <Avatar account={account} size={160} />}
+      {image ? <canvas hidden={animate} width={avatarSize} height={avatarSize} ref={canvas} /> : <Avatar account={account} size={160} />}
+      {animate && <img className="avatar" style={{objectFit:'cover'}} alt="Анимация" src={gif}/>}
+      {gif && <label><input type="checkbox" checked={animate} onChange={e=>setAnimate(e.target.checked)}/> Сохранить GIF целиком с анимацией</label>}
       <input hidden ref={file} type="file" accept="image/*,.heic,.heif,.avif,.tif,.tiff,.ico,.jfif,.svg,.apng,.bmp" onChange={event => {
         const selected = event.target.files?.[0]
         event.target.value = ''
         if (selected) void load(selected)
       }} />
-      <button className="btn ghost" disabled={busy} onClick={() => file.current?.click()}><Camera size={16}/> Выбрать фото</button>
-      <small className="muted">До 30 МБ · JPG, PNG, GIF, WebP, HEIC, AVIF, TIFF, SVG и другие. Аватарка 1024 × 1024, без анимации.</small>
+      <div className="row wrap">
+        <button className="btn ghost" disabled={busy} onClick={() => file.current?.click()}><Camera size={16}/> Выбрать фото</button>
+        {nick && !image && !photo && <button className="btn ghost" disabled={busy} onClick={()=>refreshPhoto(nick)}>Обновить фото</button>}
+      </div>
+      <small className="muted">Фото до 30 МБ. Для анимации выберите GIF до 512 КБ и 1024 × 1024. Из больших GIF сохранится один кадр.</small>
       {error && <p role="alert">{error}</p>}
-      {image && <>
+      {image && !animate && <>
         <label>Масштаб<input type="range" min="1" max="3" step=".01" value={zoom} onChange={e => setZoom(+e.target.value)} /></label>
         <label>По горизонтали<input type="range" value={x} onChange={e => setX(+e.target.value)} /></label>
         <label>По вертикали<input type="range" value={y} onChange={e => setY(+e.target.value)} /></label>

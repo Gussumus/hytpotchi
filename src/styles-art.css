@@ -11,3 +11,7 @@
 .photo-editor label {display:flex;align-items:center;justify-content:space-between;width:100%;gap:8px}
 .photo-editor input[type=range] {width:55%;accent-color:var(--mint)}
 .photo-editor [role=alert] {color:var(--danger)}
+.avatar-zoom {margin:auto;padding:16px;border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:20px;max-width:96vw;max-height:96vh;overflow:auto}
+.avatar-zoom::backdrop {background:#02060ad9}
+.avatar-zoom>img {display:block;width:min(88vw,calc(92vh - 128px),1024px);border-radius:12px;margin:12px 0}
+.avatar-zoom small {color:var(--muted)}
