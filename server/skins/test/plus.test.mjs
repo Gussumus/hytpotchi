@@ -67,6 +67,20 @@ async function register(nick) {
 }
 const steve = await register('Steve')
 const alex = await register('Alex')
+{
+  const photo = 'UklGRqoAAABXRUJQVlA4IJ4AAADwEACdASoAAQABPm02mUmkIyKhICgAgA2JaW7hdrEbQAnsA99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk4UAA/v/WAAAAAAAAAAAAAA=='
+  const save = (token, photo) => call('POST','/api/plus/avatar',{token,body:{nick:'Steve',photo}})
+  assert.equal((await save(null,photo)).status,401)
+  assert.equal((await save(alex,'bad')).status,400)
+  assert.equal((await save(alex,photo)).status,200)
+  assert.equal((await call('GET','/api/avatar/Steve')).status,404)
+  const image = await call('GET','/api/avatar/ALEX')
+  assert.equal(image.headers.get('content-type'),'image/webp')
+  assert.equal(Buffer.from(await image.arrayBuffer()).toString('base64'),photo)
+  assert.equal((await (await call('GET','/api/profile/Alex')).json()).avatar,photo)
+  assert.equal((await save(alex,null)).status,200)
+  assert.equal((await call('GET','/api/avatar/Alex')).status,404)
+}
 const boss = await register('Boss')
 const newbie = await register('Newbie')
 

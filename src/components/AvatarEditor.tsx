@@ -1,3 +1,5 @@
+import { profileNick, updatePhoto } from './PublicAvatar'
+import { api, isTauri } from '../lib/ipc'
 import { useEffect, useRef, useState } from 'react'
 import { Camera } from 'lucide-react'
 import type { Account } from '../lib/types'
@@ -16,6 +18,7 @@ export function AvatarEditor({ account }: { account: Account }) {
 }
 
 function PhotoDialog({ account, close }: { account: Account; close: () => void }) {
+  const nick = isTauri && profileNick(account)
   const [photo, save] = useLocalArt('avatar', account.id)
   const [image, setImage] = useState<ImageBitmap | null>(null)
   const [busy, setBusy] = useState(false)
@@ -51,19 +54,41 @@ function PhotoDialog({ account, close }: { account: Account; close: () => void }
     } catch { setError('Картинку не удалось открыть. Попробуйте другой файл.') }
     finally { setBusy(false) }
   }
-  function apply(reset = false) {
+  async function apply(reset = false) {
+    setBusy(true)
+    setError('')
     try {
-      if (!reset && !canvas.current) return
-      save(reset ? null : canvas.current!.toDataURL('image/webp', 0.9))
+      let value: string | null = null
+      if (!reset) {
+        const out = document.createElement('canvas')
+        out.width = out.height = 256
+        const ctx = out.getContext('2d')!
+        ctx.fillStyle = '#17222b'
+        ctx.fillRect(0,0,256,256)
+        if (image && canvas.current) ctx.drawImage(canvas.current,0,0)
+        else if (photo) {
+          const old = new Image()
+          old.src = photo
+          await old.decode()
+          ctx.drawImage(old,0,0,256,256)
+        } else return
+        value = out.toDataURL('image/webp',0.88)
+      }
+      if (nick) {
+        await api.referral(account.id,'plus/avatar',{photo:value?.split(',')[1] ?? null})
+        updatePhoto(nick,value)
+      }
+      save(nick ? null : value)
       close()
-    } catch { setError('Не удалось сохранить аватарку. Проверьте свободное место.') }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось сохранить аватарку. Попробуйте ещё раз.') }
+    finally { setBusy(false) }
   }
-  return <Modal title={`Аватарка · ${account.username}`} width={440} onClose={close}
-    subtitle="Видна только в лаунчере на этом компьютере. Скин в игре не изменится."
+  return <Modal title={`Аватарка · ${account.username}`} width={440} onClose={()=>{if(!busy)close()}}
+    subtitle={nick ? 'Фото будет видно всем в лаунчере и на сайте. Скин в игре не изменится.' : 'Видна только в лаунчере на этом компьютере. Скин в игре не изменится.'}
     footer={<>
-      {photo && <button className="btn ghost" onClick={() => apply(true)}>Сбросить</button>}
-      <button className="btn ghost" onClick={close}>Отмена</button>
-      <button className="btn primary" disabled={!image || busy || !!error} onClick={() => apply()}>Сохранить</button>
+      {(photo || nick) && <button disabled={busy} className="btn ghost" onClick={() => apply(true)}>Сбросить</button>}
+      <button className="btn ghost" disabled={busy} onClick={close}>Отмена</button>
+      <button className="btn primary" disabled={(!image && !(nick && photo)) || busy} onClick={() => apply()}>{busy ? 'Загрузка…' : nick ? 'Опубликовать' : 'Сохранить'}</button>
     </>}>
     <div className="photo-editor">
       {image ? <canvas width={256} height={256} ref={canvas} /> : <Avatar account={account} size={160} />}

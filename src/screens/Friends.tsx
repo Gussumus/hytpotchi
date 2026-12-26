@@ -1,3 +1,4 @@
+import { PublicAvatar } from '../components/PublicAvatar'
 import { useEffect, useMemo, useState } from 'react'
 import { activeAccount, useStore } from '../store'
 import { isPlusNick, useMainBadges, type Badge } from '../lib/badges'
@@ -68,7 +69,7 @@ function Initial({ name, size = 40, status }: { name: string; size?: number; sta
   // Подписчик Plus — золотая рамка (как золотой ник)
   return (
     <span className={`friend-avatar ${isPlusNick(name) ? 'plus-frame' : ''}`} style={{ width: size, height: size, ['--c' as string]: color }}>
-      {name.slice(0, 1).toUpperCase()}
+      <PublicAvatar key={name} nick={name}>{name.slice(0, 1).toUpperCase()}</PublicAvatar>
       {status && <span className={`friend-dot ${status}`} />}
     </span>
   )

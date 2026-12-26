@@ -1,3 +1,4 @@
+import { PublicAvatar } from '../components/PublicAvatar'
 import { useState, type ReactNode } from 'react'
 import { IconAlert, IconRefresh, IconSearch } from './Icons'
 import { isPlusNick } from '../lib/badges'
@@ -111,7 +112,7 @@ export function Avatar({ nick, plus }: { nick: string; plus?: boolean }) {
   // Подписчик Plus — золотая рамка: plus от сервера, иначе кэш значков (его заполняет useMainBadges на экране)
   return (
     <span className={`admin-avatar ${(plus ?? isPlusNick(nick)) ? 'plus-frame' : ''}`} aria-hidden="true">
-      {nick.slice(0, 1).toUpperCase()}
+      <PublicAvatar key={nick} nick={nick}>{nick.slice(0, 1).toUpperCase()}</PublicAvatar>
     </span>
   )
 }

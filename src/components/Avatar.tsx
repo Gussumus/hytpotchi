@@ -1,3 +1,4 @@
+import { PublicAvatar, profileNick } from './PublicAvatar'
 import { useEffect, useRef, useState } from 'react'
 import type { Account } from '../lib/types'
 import { hashString, ACCENTS } from '../lib/format'
@@ -23,7 +24,7 @@ function SkinHead({ src, size }: { src: string; size: number }) {
 
 /** Аватар игрока: голова скина Microsoft, офлайн-скин из библиотеки или цветная буква */
 export function Avatar({ account, size = 32 }: { account: Account | null; size?: number }) {
-  const [failed, setFailed] = useState(false)
+
   const [photo] = useLocalArt('avatar', account?.id)
   if (!account) {
     return (
@@ -35,6 +36,13 @@ export function Avatar({ account, size = 32 }: { account: Account | null; size?:
   if (photo?.startsWith('data:image/')) {
     return <img className="avatar" style={{ imageRendering: 'auto' }} width={size} height={size} alt="" src={photo} />
   }
+  const nick = profileNick(account)
+  const fallback = <DefaultAvatar account={account} size={size} />
+  return nick ? <PublicAvatar key={nick} nick={nick} size={size}>{fallback}</PublicAvatar> : fallback
+}
+
+function DefaultAvatar({ account, size }: { account: Account; size: number }) {
+  const [failed, setFailed] = useState(false)
   if (account.offlineSkin) {
     return <SkinHead src={account.offlineSkin} size={size} />
   }

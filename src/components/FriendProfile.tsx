@@ -1,3 +1,4 @@
+import { PublicAvatar } from '../components/PublicAvatar'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../lib/ipc'
 import type { CosmeticDef, Friend, FriendProfile as Profile, ProfileShot } from '../lib/types'
@@ -126,7 +127,7 @@ export function FriendProfile({
             <div className="fprof-info">
               <header className={`fprof-head ${p?.plus ? 'plus' : ''} ${bg ? `plus-bg-${bg}` : ''}`}>
                 <span className={`friend-avatar ${p?.plus ? 'plus-frame' : ''}`} style={{ width: 52, height: 52, ['--c' as string]: color }}>
-                  {shown.slice(0, 1).toUpperCase()}
+                  <PublicAvatar key={shown} nick={shown}>{shown.slice(0, 1).toUpperCase()}</PublicAvatar>
                   {friend && <span className={`friend-dot ${friend.status}`} />}
                 </span>
                 <div className="fprof-who">

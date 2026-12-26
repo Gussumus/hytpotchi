@@ -1,3 +1,4 @@
+import { PublicAvatar } from './PublicAvatar'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { api } from '../lib/ipc'
@@ -121,7 +122,7 @@ export function FriendChat({ friend, onClose }: { friend: { id: string; nick: st
 
   return (
     <Modal
-      title={friend.nick}
+      title={<span className="row"><PublicAvatar key={friend.nick} nick={friend.nick} size={32}>{null}</PublicAvatar>{friend.nick}</span>}
       subtitle="Последние 100 сообщений, хранятся 30 дней"
       onClose={onClose}
       width={520}

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { useId, useEffect, type ReactNode } from 'react'
 import { IconX } from './Icons'
 
 export function Modal({
@@ -9,13 +9,14 @@ export function Modal({
   footer,
   width = 560,
 }: {
-  title: string
+  title: ReactNode
   subtitle?: string
   onClose: () => void
   children: ReactNode
   footer?: ReactNode
   width?: number
 }) {
+  const titleId = useId()
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)
@@ -24,10 +25,10 @@ export function Modal({
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ width }} role="dialog" aria-modal="true" aria-label={title}>
+      <div className="modal" style={{ width }} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modal-head">
           <div>
-            <h2>{title}</h2>
+            <h2 id={titleId}>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Закрыть">

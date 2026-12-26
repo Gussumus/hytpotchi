@@ -801,6 +801,15 @@ async function route(request: Request, env: Env): Promise<Response> {
       return cors(res)
     }
     // Профиль игрока для сайта (страница ?u=<ник>, примерка на своём скине): скин, плащ, что надето
+    const avatar = /^\/api\/avatar\/([A-Za-z0-9_]{3,16})$/.exec(path)
+    if (avatar && request.method === 'GET') {
+      const key = avatar[1].toLowerCase()
+      const photo = await env.SKINS.get('avatar:' + key)
+      if (!photo || await nickBanned(env, key)) return new Response(null, {status:404, headers:{'cache-control':'public, max-age=30'}})
+      return new Response(Uint8Array.from(atob(photo), c=>c.charCodeAt(0)), {headers:{
+        'content-type':'image/webp','x-content-type-options':'nosniff','cache-control':'public, max-age=60'
+      }})
+    }
     const profMatch = /^\/api\/profile\/([^/]+)(\/card)?$/.exec(path)
     if (profMatch && request.method === 'GET') {
       const name = profMatch[1]
@@ -813,12 +822,14 @@ async function route(request: Request, env: Env): Promise<Response> {
       const own = await owned(env, real)
       const registered = (await nickAccess(request, env, real)) !== 'free'
       if (!registered && !p) return error('Такого игрока нет в Hytpotchi', 404)
+      const banned = await nickBanned(env, real)
       const profile = {
         nick: p?.username ?? real,
         registered,
+        avatar: profMatch[2] || banned ? undefined : await env.SKINS.get('avatar:' + real.toLowerCase()),
         skin: p ? { url: `${publicBase(request, env)}/textures/${p.hash}`, slim: p.model === 'slim' } : null,
         cape: cape ? `${publicBase(request, env)}/textures/${cape}` : null,
-        worn: (await nickBanned(env, real)) ? [] : cleanSelection(cos ? JSON.parse(cos) : [], own, real),
+        worn: banned ? [] : cleanSelection(cos ? JSON.parse(cos) : [], own, real),
         owned: own.length,
         plus: await publicPlus(env, real),
       }
@@ -864,6 +875,26 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (!nick) return error('Войдите в аккаунт Hytpotchi', 401)
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
       try {
+        if (path === '/api/plus/avatar') {
+          const key = 'avatar:' + nick.toLowerCase()
+          if (body?.photo === null) {
+            await env.SKINS.delete(key)
+            return json({ok:true})
+          }
+          if (await nickBanned(env, nick)) return error('Загрузка недоступна',403)
+          const photo = body?.photo
+          if (typeof photo !== 'string' || photo.length > 131072 || !/^[A-Za-z0-9+/]+={0,2}$/.test(photo)) return error('Нужен WebP до 96 КБ',400)
+          let raw: string
+          try { raw = atob(photo) } catch { return error('Ошибка кодировки',400) }
+          const view = new DataView(Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer)
+          // Only a single opaque 256px WebP key frame, no metadata or animation.
+          if (raw.length < 30 || raw.slice(0,4)!=='RIFF' || view.getUint32(4,true)!==raw.length-8 ||
+              raw.slice(8,16)!=='WEBPVP8 ' || view.getUint32(16,true)+(view.getUint32(16,true)%2)!==raw.length-20 ||
+              (view.getUint8(20)&1) || view.getUint32(22,false)%16777216!==0x9d012a ||
+              view.getUint16(26,true)!==256 || view.getUint16(28,true)!==256) return error('Нужна аватарка WebP 256×256',400)
+          await env.SKINS.put(key,photo)
+          return json({ok:true})
+        }
         if (path === '/api/plus/me') return json(await plusView(env, nick))
         if (path === '/api/plus/cape') return json(await setCapeMode(env, nick, body.mode))
         if (path === '/api/plus/profile') return json(await setProfile(env, nick, body.bg, body.caption))

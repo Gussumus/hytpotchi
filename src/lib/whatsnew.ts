@@ -8,6 +8,13 @@ declare const __APP_VERSION__: string
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0'
 
 export const WHATS_NEW: Record<string, { title?: string; items: string[] }> = {
+  '3.4.1': {
+    title: 'Аватарки для всех',
+    items: [
+      'В «Аккаунтах» нажмите на фото и выберите «Опубликовать». Аватарку увидят в друзьях, профиле, чате и на сайте. Plus не нужен.',
+      'Старые локальные фото остаются приватными до публикации. Кнопка «Сбросить» удаляет фото профиля. Игровой скин остаётся прежним.',
+    ],
+  },
   '3.4.0': {
     title: 'Новое оформление, аватарки и обновлённая Studio',
     items: [
