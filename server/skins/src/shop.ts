@@ -52,7 +52,9 @@ interface HubNamespace {
   get(id: unknown): { fetch(req: Request): Promise<Response> }
 }
 
+import { wallet } from './wallet.ts'
 export interface ShopEnv {
+  COIN_STORE?:string
   SKINS: KVNamespace
   LAVA_SHOP_ID?: string
   LAVA_SECRET_KEY?: string
@@ -63,6 +65,9 @@ export interface ShopEnv {
 export const LAVA_API = 'https://api.lava.ru/business'
 
 export interface Payment {
+  walletId?:string
+  coins?:boolean
+  attempt?:string
   nick: string
   /** Предмет или набор (bundle_<акция>) */
   item: string
@@ -275,6 +280,7 @@ export async function createPayment(
   to?: string,
   /** Куда LAVA вернёт игрока после оплаты (без VPN — через сайт, sitelink.ts publicBase); вебхук — всегда origin */
   back: string = origin,
+  pay?:{uid:string;attempt:string;confirm:number;topup?:boolean;quote?:boolean},
 ) {
   if (!shopEnabled(env)) throw new ShopError('Магазин пока не работает', 503)
   if (to !== undefined && item.startsWith(BUNDLE_PREFIX)) throw new ShopError('Наборы пока нельзя дарить — подарите предметы по одному', 400)
@@ -284,7 +290,12 @@ export async function createPayment(
   let items: string[]
   let price: number
   let name: string
-  if (item.startsWith(BUNDLE_PREFIX)) {
+  if(pay?.topup){
+    if(to||item!=='coins'||!Number.isSafeInteger(pay.confirm)||pay.confirm<10||pay.confirm>10000)throw new ShopError('Пополнение от 10 до 10 000 ₽',400)
+    price=pay.confirm
+    items=[]
+    name='Пополнение на '+price+' монет'
+  }else if (item.startsWith(BUNDLE_PREFIX)) {
     // Предмет месяца Plus в набор не входит (не продаётся) — исключаем до расчёта, чтобы скидка набора
     // не досталась единственному оставшемуся; подписчику — по каждому предмету бо́льшая из скидок
     const exclusive = exclusiveItems(await plusConfig(env))
@@ -330,6 +341,29 @@ export async function createPayment(
   const orderId = crypto.randomUUID()
   const record: Payment = { nick: nick.toLowerCase(), item, items, sum: price, status: 'pending', created: new Date().toISOString() }
   if (to !== undefined) Object.assign(record, { to: to.toLowerCase(), toName: to, fromName: nick })
+  if(pay){
+    if(pay.quote)return {paymentId:'',url:'',price}
+    if(!Number.isSafeInteger(price)||price<1||price!==pay.confirm)throw new ShopError('Цена изменилась. Сейчас '+price+' монет. Обновите магазин.',409)
+    record.walletId=pay.uid
+    if(!pay.topup){
+      record.coins=true
+      record.attempt=pay.attempt
+      // Keep the reservation separate from the final receipt. KV throttles repeated writes to one key.
+      await env.SKINS.put('reserved:'+orderId,JSON.stringify(record))
+      const debit=await wallet(env,{action:'spend',uid:pay.uid,attempt:pay.attempt,reserve:true,id:orderId,sum:price,item})
+      if(debit.error||debit.duplicate){
+        await env.SKINS.delete('reserved:'+orderId)
+        if(debit.error)throw new ShopError(debit.error,409)
+        return {paymentId:debit.order!,url:''}
+      }
+      await env.SKINS.put(PENDING_PREFIX+orderId,'1',{expirationTtl:PENDING_TTL})
+      await raiseFlag(env,PENDING_FLAG)
+      const list=await paymentsOf(env,nick)
+      await env.SKINS.put('pays:'+record.nick,JSON.stringify([orderId,...list].slice(0,50)))
+      await settle(env,orderId)
+      return {paymentId:orderId,url:''}
+    }
+  }
   // Запись — до счёта: вебхук может прийти раньше, чем мы получим ответ
   await env.SKINS.put(`pay:${orderId}`, JSON.stringify(record))
   const pays = await paymentsOf(env, nick)
@@ -341,7 +375,7 @@ export async function createPayment(
     hookUrl: `${origin}/api/shop/lava`,
     successUrl: `${back}/shop/return`,
     failUrl: `${back}/shop/return?fail=1`,
-    comment: (to !== undefined ? `Подарок Hytpotchi ${name} от ${nick} для ${to}` : item === PLUS_ITEM ? `${name} для ${nick}` : `Косметика Hytpotchi ${name} для ${nick}`).slice(0, 128),
+    comment: (pay?.topup ? name+' · '+nick : to !== undefined ? `Подарок Hytpotchi ${name} от ${nick} для ${to}` : item === PLUS_ITEM ? `${name} для ${nick}` : `Косметика Hytpotchi ${name} для ${nick}`).slice(0, 128),
     customFields: JSON.stringify(to !== undefined ? { nick: record.nick, item, to: record.to } : { nick: record.nick, item }),
   })
   if (!invoice.url) throw new ShopError('Платёжный сервис не дал ссылку на оплату', 502)
@@ -422,7 +456,7 @@ export async function settlePending(env: ShopEnv, notify?: Notify): Promise<{ ch
 /** Наш счёт по orderId (ник владельца, предмет, статус) */
 export async function paymentRecord(env: ShopEnv, id: string): Promise<Payment | null> {
   if (!/^[0-9a-f-]{20,64}$/.test(id)) return null
-  const raw = await env.SKINS.get(`pay:${id}`)
+  const raw = await env.SKINS.get(`pay:${id}`)??await env.SKINS.get('reserved:'+id)
   return raw ? (JSON.parse(raw) as Payment) : null
 }
 
@@ -438,6 +472,7 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
   }
   if (record.status === 'refunding') {
     await env.SKINS.delete(`${PENDING_PREFIX}${id}`)
+    if(record.coins)return (await finishRefund(env,id,'manual','Кошелёк',notify)).status
     if (!shopEnabled(env)) return record.status
     const inv = await lava<LavaInvoice>(env, 'invoice/status', { shopId: env.LAVA_SHOP_ID, orderId: id })
     if (inv.order_id === id && inv.shop_id === env.LAVA_SHOP_ID && inv.status === 'refund') {
@@ -452,11 +487,16 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
     return record.status
   }
   if (record.status !== 'pending') {
+    if(record.coins&&record.status==='succeeded')await wallet(env,{action:'finish',uid:record.walletId!,id})
     await env.SKINS.delete(`${PENDING_PREFIX}${id}`)
     return record.status
   }
-  if (!shopEnabled(env)) return record.status
-  const inv = await lava<LavaInvoice>(env, 'invoice/status', { shopId: env.LAVA_SHOP_ID, orderId: id })
+  if (!shopEnabled(env)&&!record.coins) return record.status
+  if(record.coins){
+    const paid=await wallet(env,{uid:record.walletId!,action:'lookup',attempt:record.attempt})
+    if(paid.order!==id)return record.status
+  }
+  const inv = record.coins?{order_id:id,shop_id:env.LAVA_SHOP_ID,status:'success',amount:record.sum}:await lava<LavaInvoice>(env, 'invoice/status', { shopId: env.LAVA_SHOP_ID, orderId: id })
   if (inv.order_id !== id || inv.shop_id !== env.LAVA_SHOP_ID) return record.status
   let owner: string | undefined
   if (inv.status === 'fail' || inv.status === 'expired' || inv.status === 'refund') {
@@ -468,7 +508,10 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
     owner = claim.owner
     if (claim.takeover) console.log('Счёт забран у упавшего обработчика', id)
     const items = record.items ?? [record.item]
-    if (record.item === PLUS_ITEM) {
+    if(record.item==='coins'&&record.walletId){
+      const credit=await wallet(env,{action:'credit',uid:record.walletId,id,sum:record.sum,item:record.item})
+      if(credit.error)throw new ShopError(credit.error,409)
+    }else if (record.item === PLUS_ITEM) {
       // Plus: продлить себе или получателю подарка
       const holder = record.to ?? record.nick
       await extendPlus(env, holder, PLUS_DAYS, { kind: record.to ? 'gift' : 'paid', orderId: id, ...(record.to && { by: record.fromName ?? record.nick }) })
@@ -488,18 +531,22 @@ export async function settle(env: ShopEnv, id: string, notify?: Notify): Promise
       await grant(env, record.nick, items)
     }
     // Значок «Спонсор» (badges.ts): сумма покупок — до записи счёта оплаченным, чтобы не посчитать дважды
-    await addSpent(env, record.nick, record.sum, id)
+    if(record.item!=='coins')await addSpent(env, record.nick, record.sum, id)
     record.status = 'succeeded'
     record.paid = new Date().toISOString()
     // nick и номер счёта — чтобы начислить блогеру, если покупатель пришёл по его коду (ROADMAP 31)
-    await recordSale(env, items, record.sum, record.nick, id)
+    if(record.item!=='coins')await recordSale(env, items, record.sum, record.nick, id)
   } else {
     return record.status
   }
   await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
   await env.SKINS.delete(`${PENDING_PREFIX}${id}`)
   if (record.status === 'succeeded') {
-    await syncLedger(env, id, record)
+    if(record.coins){
+      await wallet(env,{action:'finish',uid:record.walletId!,id})
+      await env.SKINS.delete('reserved:'+id)
+    }
+    else await syncLedger(env, id, record)
     await closeClaim(env, 'pay', id, owner)
   }
   return record.status
@@ -522,7 +569,7 @@ export const REFUND_PREFIX = 'rfd:'
 const REFUND_TTL = 60 * 86_400
 
 const itemName = (record: Payment) =>
-  record.item === PLUS_ITEM ? 'Hytpotchi Plus' : record.item.startsWith(BUNDLE_PREFIX) ? 'набор' : `«${CATALOG.find((c) => c.id === record.item)?.name ?? record.item}»`
+  record.item==='coins'?'пополнение кошелька':record.item === PLUS_ITEM ? 'Hytpotchi Plus' : record.item.startsWith(BUNDLE_PREFIX) ? 'набор' : `«${CATALOG.find((c) => c.id === record.item)?.name ?? record.item}»`
 
 /** Начать возврат оплаченного счёта: дальше — вернуть деньги в кабинете LAVA */
 export async function startRefund(env: ShopEnv, id: string, by: string, reason: unknown): Promise<Payment> {
@@ -538,7 +585,7 @@ export async function startRefund(env: ShopEnv, id: string, by: string, reason: 
   await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
   await env.SKINS.put(`${REFUND_PREFIX}${id}`, '1', { expirationTtl: REFUND_TTL })
   await raiseFlag(env, REFUND_FLAG)
-  await syncLedger(env, id, record)
+  if(!record.coins)await syncLedger(env, id, record)
   return record
 }
 
@@ -551,7 +598,7 @@ export async function cancelRefund(env: ShopEnv, id: string): Promise<Payment> {
   delete record.refund
   await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
   await env.SKINS.delete(`${REFUND_PREFIX}${id}`)
-  await syncLedger(env, id, record)
+  if(!record.coins)await syncLedger(env, id, record)
   return record
 }
 
@@ -572,6 +619,10 @@ export async function finishRefund(env: ShopEnv, id: string, how: 'lava' | 'manu
   }
   const items = record.items ?? [record.item]
   const holder = record.to ? (record.gift === 'to' ? record.to : record.gift === 'payer' ? record.nick : null) : record.nick
+  if(record.walletId){
+    const reversal=await wallet(env,{action:'reverse',uid:record.walletId,id,sum:record.sum,item:record.item})
+    if(reversal.error)throw new ShopError(reversal.error,409)
+  }
   if (record.item === PLUS_ITEM && holder) {
     // Подписка укорачивается на оплаченные дни; предметы месяцев остаются
     await shortenPlus(env, holder, PLUS_DAYS, id)
@@ -580,17 +631,17 @@ export async function finishRefund(env: ShopEnv, id: string, how: 'lava' | 'manu
     const left = list.filter((i) => !items.includes(i))
     if (left.length !== list.length) await setOwned(env, holder, left)
   }
-  await addSpent(env, record.nick, -record.sum, `-${id}`)
+  if(record.item!=='coins')await addSpent(env, record.nick, -record.sum, `-${id}`)
   record.status = 'refunded'
   record.refund = { ...(record.refund ?? { reason: '', by, at: new Date().toISOString() }), done: new Date().toISOString(), how, doneBy: by }
   await env.SKINS.put(`pay:${id}`, JSON.stringify(record))
   await env.SKINS.delete(`${REFUND_PREFIX}${id}`)
-  await recordRefund(env, record.sum, id)
-  await syncLedger(env, id, record)
+  if(record.item!=='coins')await recordRefund(env, record.sum, id)
+  if(!record.coins)await syncLedger(env, id, record)
   await closeClaim(env, 'refund', id, claim.owner)
   const name = itemName(record)
   // Вид support: у старых лаунчеров нет своего вида для возвратов, а «Вам подарок» тут не к месту
-  await notifyHub(env, record.nick, 'support', `Деньги за ${name} (${record.sum} ₽) возвращены${holder ? (record.item === PLUS_ITEM ? ', подписка укорочена' : ', предмет убран') : ''}`)
+  await notifyHub(env, record.nick, 'support', record.coins?'Возврат за '+name+' · +'+record.sum+' HC':record.item==='coins'?'Возврат пополнения · −'+record.sum+' HC':`Деньги за ${name} (${record.sum} ₽) возвращены${holder ? (record.item === PLUS_ITEM ? ', подписка укорочена' : ', предмет убран') : ''}`)
   if (holder && holder !== record.nick) await notifyHub(env, holder, 'support', `Подарок ${name} убран: дарителю вернули деньги`)
   try {
     await notify?.(`↩️ Возврат по счёту ${id}: ${name}, ${record.sum} ₽, ${record.fromName ?? record.nick}. ` +

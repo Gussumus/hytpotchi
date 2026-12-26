@@ -93,7 +93,9 @@ interface DONamespace {
   get(id: unknown): { fetch(req: Request): Promise<Response> }
 }
 
+import { wallet } from './wallet.ts'
 export interface Env extends CreatorEnv {
+  COIN_STORE?:string
   CURSEFORGE_API_KEY?: string
   SKINS: KVNamespace
   /** Статические файлы (mesh JSON и PNG текстуры) из assets/ */
@@ -1012,7 +1014,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       for (const id of (await paymentsOf(env, nick)).slice(0, 50)) {
         const p = await paymentRecord(env, id)
         if (!p) continue
-        const row: Record<string, unknown> = { id, item: p.item, items: p.items ?? [p.item], sum: p.sum, status: p.status, created: p.created }
+        const row: Record<string, unknown> = { id, coins: p.coins, item: p.item, items: p.items ?? [p.item], sum: p.sum, status: p.status, created: p.created }
         if (p.to) {
           if (p.nick === nick.toLowerCase()) Object.assign(row, { to: p.toName ?? p.to, gift: p.gift ?? null })
           else row.from = p.fromName ?? p.nick
@@ -1110,6 +1112,47 @@ async function route(request: Request, env: Env): Promise<Response> {
     }
 
     // Магазин косметики (см. shop.ts)
+    if(path==='/api/shop/wallet'&&request.method==='POST'&&env.FRIENDS){
+      const who=await hubOf(env).fetch(new Request('https://hub/internal/whoami',{method:'POST',headers:{authorization:request.headers.get('authorization')??''}}))
+      if(!who.ok)return error('Войдите в аккаунт Hytpotchi',401)
+      const {user:{id:uid,nick}}=await who.json() as {user:{id:string;nick:string}}
+      if(!uid||!nick)return error('Аккаунт недоступен',403)
+      const b=await request.json().catch(()=>null) as Record<string,unknown>|null
+      if(!b)return error('Проверьте запрос',400)
+      try{
+        const read=async()=>wallet(env,{action:'read',uid})
+        if(b.action==='balance'){
+          const a=await read()
+          if(a.pending){
+            const status=await settle(env,a.pending)
+            if(status==='succeeded')await wallet(env,{action:'finish',uid,id:a.pending})
+            return json(await read())
+          }
+          return json(a)
+        }
+        const {item,attempt,confirm}=b
+        if(typeof item!=='string'||typeof attempt!=='string'||!/^([a-f0-9-]{36})$/.test(attempt)||typeof confirm!=='number')return error('Проверьте параметры покупки',400)
+        const topup=b.action==='topup'
+        if(!topup&&b.action!=='buy'&&b.action!=='quote')return error('Неизвестная операция',400)
+        if(b.nick&&String(b.nick).toLowerCase()!==nick.toLowerCase())return error('Проверьте аккаунт',403)
+        if(!topup){
+          const prior=await wallet(env,{uid,action:'lookup',attempt})
+          if(prior.order)return json({...prior,paymentId:prior.order})
+        }
+        let to:string|undefined
+        if(b.to){
+          if(topup||typeof b.to!=='string'||!NAME_RE.test(b.to))return error('Проверьте получателя',400)
+          to=await cosmeticsNick(env,b.to)
+          if((await nickAccess(new Request(url),env,to))==='free'||await nickBanned(env,to))return error('Получатель недоступен',404)
+        }
+        const order=await createPayment(env,nick,item,url.origin,await currentSales(env),to,publicBase(request,env),{uid,attempt,confirm,topup,quote:b.action==='quote'})
+        return json({...await read(),...order})
+      }catch(e){
+        if(e instanceof ShopError)return error(e.message,e.status)
+        throw e
+      }
+    }
+    // Keep existing launcher/site checkout compatible while the new HC client rolls out.
     if (path === '/api/shop/buy' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as { nick?: unknown; item?: unknown; to?: unknown }
       const nick = typeof body.nick === 'string' ? body.nick : ''

@@ -1,3 +1,4 @@
+import { useWallet } from '../components/Wallet'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { activeAccount, useStore } from '../store'
 import { api, openExternal } from '../lib/ipc'
@@ -11,6 +12,7 @@ import { loadPaying, PAY_POLL_MS, PAY_WAIT_MS, savePaying, type Paying } from '.
 /** Вкладка «Plus» (ROADMAP 26): подписка, подарки, плащ, голосование, профиль, образы */
 export function Plus() {
   const account = useStore(activeAccount)
+  const wallet = useWallet(account?.id)
   const toast = useStore((s) => s.toast)
   const setScreen = useStore((s) => s.setScreen)
   const isHytpotchi = account?.kind === 'hytpotchi' || account?.kind === 'offline' || !!account?.hytpotchi
@@ -62,9 +64,11 @@ export function Plus() {
     if (!accountId) return
     setBusy(true)
     try {
-      const { paymentId, url } = await api.shopBuy(accountId, PLUS_ITEM, to)
+      const paymentId=await wallet.buy(PLUS_ITEM,'Hytpotchi Plus · 30 дней',plus?.price??0,to)
+      if(!paymentId)return
+      const url=''
       setPaying({ id: paymentId, item: PLUS_ITEM, url, since: Date.now(), ...(to ? { to } : {}) })
-      toast('info', to ? `Открыли оплату в браузере — после оплаты ${to} получит Plus` : 'Открыли оплату в браузере — после оплаты Plus включится сам')
+      toast('info', 'Проверяем выдачу покупки…')
     } catch (e) {
       toast('error', (e as Error).message)
     } finally {
@@ -128,6 +132,7 @@ export function Plus() {
   const waitingPlus = paying?.item === PLUS_ITEM
   return (
     <div className="screen plus-screen">
+      {wallet.panel}
       {head}
       {error ? (
         <div className="shared-status error">
@@ -144,11 +149,11 @@ export function Plus() {
         <>
           {waitingPlus && (
             <div className="shop-paying">
-              <span className="muted small">{paying.to ? `Ждём оплату подарка для ${paying.to}…` : 'Ждём оплату в браузере…'}</span>
+              <span className="muted small">{!paying.url?'Проверяем покупку…':paying.to ? `Ждём оплату подарка для ${paying.to}…` : 'Ждём оплату в браузере…'}</span>
               <div className="row">
-                <button className="btn ghost sm" onClick={() => openExternal(paying.url)}>
+                {paying.url&&<button className="btn ghost sm" onClick={() => openExternal(paying.url)}>
                   <IconExternal size={14} /> Открыть оплату ещё раз
-                </button>
+                </button>}
                 <button className="btn ghost sm" onClick={check}>
                   <IconRefresh size={14} /> Проверить
                 </button>

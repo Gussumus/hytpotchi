@@ -1286,6 +1286,15 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         await env.SKINS.put(`tex:${hash}`, bytes)
         return json(await plusAdminConfig(env, { animatedCapeHash: hash }))
       }
+      case 'profile/items':
+      case 'profile/grant':
+      case 'profile/custom':
+        if(!role.staff)return json({error:'Только для администраторов'},403)
+        return json(await hubAdmin(env,op,{nick:op==='profile/custom'?role.nick:body.nick,by:role.nick,items:body.items,art:body.art,uid:body.uid}))
+      case 'money/coins':
+      case 'money/adjust':
+        if(!role.owner)return json({error:'Кошельки доступны только владельцу'},403)
+        return json(await hubAdmin(env,op,{...body,by:role.nick}))
       case 'money':
       case 'money/csv': {
         const { rows } = await hubAdmin<{ rows: LedgerRow[] }>(env, 'money')
@@ -1299,7 +1308,10 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         const batch: { id: string; record: unknown }[] = []
         for (const k of page.keys) {
           const raw = await env.SKINS.get(k.name)
-          if (raw) batch.push({ id: k.name.slice(4), record: JSON.parse(raw) })
+          if(raw){
+            const record=JSON.parse(raw)
+            if(!record.coins)batch.push({id:k.name.slice(4),record})
+          }
         }
         const { added } = await hubAdmin<{ added: number }>(env, 'ledger/import', { rows: batch })
         return json({ added, seen: page.keys.length, cursor: page.list_complete ? null : page.cursor })

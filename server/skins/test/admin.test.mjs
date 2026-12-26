@@ -681,6 +681,8 @@ assert.ok(![...backupStore.keys()].some((k) => k.startsWith(`snap:${snap.date}`)
 env.RELAY_KEY = 'relay-key-0123456789'
 env.TELEGRAM_TOKEN = 'test-token'
 const sent = []
+// Run the relay check outside minute zero, when unrelated hourly notices run.
+const heartbeatTick = {cron:'*/5 * * * *',scheduledTime:Date.UTC(2026,11,26,12,5)}
 const prevFetch = globalThis.fetch
 globalThis.fetch = async (input, init = {}) => {
   const u = typeof input === 'string' ? input : input.url
@@ -692,16 +694,16 @@ globalThis.fetch = async (input, init = {}) => {
 const beat = (key, relay = true) =>
   worker.fetch(new Request('https://skins.test/api/monitor/beat', { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: JSON.stringify({ relay }) }), env)
 assert.equal((await beat('wrong')).status, 403)
-await worker.scheduled({ cron: '*/5 * * * *' }, env)
+await worker.scheduled(heartbeatTick, env)
 assert.equal(sent.length, 1, 'нашёл чат и поздоровался')
 assert.match(sent[0].text, /Оповещения Hytpotchi включены/)
 const firstBeat = await beat('relay-key-0123456789')
 assert.equal((await firstBeat.json()).chat, 42, 'VPS узнаёт чат из ответа')
-await worker.scheduled({ cron: '*/5 * * * *' }, env)
+await worker.scheduled(heartbeatTick, env)
 assert.equal(sent.length, 1, 'VPS на связи — тихо')
 Date.now = () => oldNow() + 20 * 60_000
-await worker.scheduled({ cron: '*/5 * * * *' }, env)
-await worker.scheduled({ cron: '*/5 * * * *' }, env)
+await worker.scheduled(heartbeatTick, env)
+await worker.scheduled(heartbeatTick, env)
 assert.equal(sent.length, 2, 'одно сообщение, а не каждые 5 минут')
 assert.match(sent[1].text, /VPS с релеем молчит/)
 await beat('relay-key-0123456789', false)
@@ -952,5 +954,47 @@ assert.ok(!brief({ files: { a: 'QUJD' }, password: 'p' }).includes('QUJD'))
   await sell('angel_wings', null, null)
 }
 
+{
+  const coins=(token,body={},op='coins')=>call('POST','/api/admin/money/'+op,{token,body})
+  assert.equal((await coins(helper)).status,403)
+  const target=await coins(boss,{nick:'Boss'})
+  assert.equal(target.status,200,JSON.stringify(target.body))
+  const request={nick:'Boss',uid:target.body.uid,expected:0,delta:200,attempt:crypto.randomUUID(),reason:'Test credit',by:'spoof'}
+  assert.equal((await coins(helper,request,'adjust')).status,403)
+  const grant=await coins(boss,request,'adjust')
+  assert.equal(grant.body.balance,200,JSON.stringify(grant.body))
+  assert.equal((await coins(boss,request,'adjust')).body.balance,200)
+  assert.equal((await coins(boss,{...request,attempt:crypto.randomUUID(),delta:-5},'adjust')).status,409)
+  assert.equal((await coins(boss,{...request,attempt:crypto.randomUUID(),expected:200,delta:-201},'adjust')).status,409)
+  const debit=await coins(boss,{...request,attempt:crypto.randomUUID(),expected:200,delta:-45},'adjust')
+  assert.equal(debit.body.balance,155)
+  assert.equal(debit.body.rows[0].by.toLowerCase(),'boss')
+  assert.equal((await coins(boss)).body.rows.length,2)
+}
+{
+  const {defaults}=await import('../src/profile-custom.ts')
+  const profile=(op,body,token=boss)=>call('POST','/api/admin/profile/'+op,{token,body})
+  const guest=await register('GiftUser')
+  for(const nick of ['Boss','GiftUser']){
+    const result=await profile('items',{nick})
+    assert.equal(result.status,200,JSON.stringify(result.body))
+    const gift={nick,uid:result.body.uid,items:['orbit','veil']}
+    assert.equal((await profile('grant',gift,guest)).status,403)
+    assert.equal((await profile('grant',{...gift,uid:'wrong'})).status,400)
+    assert.equal((await profile('grant',{...gift,items:['invalid']})).status,400)
+    assert.equal((await profile('grant',gift)).body.added.length,2)
+    assert.deepEqual((await profile('grant',gift)).body.added,[])
+    assert.ok((await profile('items',{nick})).body.owned.includes('orbit'))
+  }
+  const art={...defaults,title:'Artist'}
+  assert.equal((await profile('custom',{art},guest)).status,403)
+  assert.equal((await profile('custom',{art:{...art,ink:'url(test)'}})).status,400)
+  assert.equal((await profile('custom',{nick:'GiftUser',art})).body.art.title,'Artist')
+  const read=async nick=>(await call('POST','/api/plus/social',{token:guest,body:{nick,action:'list'}})).body
+  assert.equal((await read('Boss')).art?.title,'Artist')
+  assert.ok(!(await read('GiftUser')).art)
+  assert.equal((await profile('custom',{art:null})).body.art,null)
+  assert.equal((await call('POST','/api/admin/money/coins',{token:boss,body:{nick:'Boss'}})).body.balance,155)
+}
 globalThis.fetch = realFetch
 console.log('admin: все проверки пройдены')

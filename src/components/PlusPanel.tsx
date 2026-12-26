@@ -82,7 +82,7 @@ export function PlusBanner({ plus, price, onOpen }: { plus: PlusView | null; pri
       </div>
       <span className="spacer" />
       <button className={`btn ${plus?.active ? 'ghost' : 'primary'} sm`} onClick={onOpen}>
-        {plus?.active ? 'Моя подписка' : price ? `Оформить за ${price} ₽/мес` : 'Подробнее'}
+        {plus?.active ? 'Моя подписка' : price ? `Оформить за ${price} HC/мес` : 'Подробнее'}
       </button>
     </div>
   )
@@ -192,10 +192,10 @@ export function PlusBody({
             </span>
           </div>
           {paying ? (
-            <span className="muted small">Ждём оплату в браузере…</span>
+            <span className="muted small">Проверяем покупку…</span>
           ) : (
             <button className="btn primary" disabled={busy || !shopOpen || !plus} onClick={onBuy} title={shopOpen ? undefined : 'Магазин скоро откроется'}>
-              <IconCrown size={16} /> {active ? 'Продлить' : 'Оформить'} за {plus?.price ?? '…'} ₽
+              <IconCrown size={16} /> {active ? 'Продлить' : 'Оформить'} за {plus?.price ?? '…'} HC
             </button>
           )}
         </section>
@@ -309,7 +309,7 @@ export function PlusBody({
           >
             <input value={giftTo} maxLength={16} spellCheck={false} placeholder="Ник игрока Hytpotchi" onChange={(e) => setGiftTo(e.target.value.replace(/\s/g, ''))} />
             <button className="btn ghost sm" type="submit" disabled={busy || paying || !shopOpen || !giftOk}>
-              <IconGift size={14} /> 30 дней за {plus?.price ?? '…'} ₽
+              <IconGift size={14} /> 30 дней за {plus?.price ?? '…'} HC
             </button>
           </form>
         </section>

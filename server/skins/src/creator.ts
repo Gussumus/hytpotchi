@@ -3,6 +3,7 @@ import {ask,configured,reserve,settleAI,type AssistantEnv} from './assistant.ts'
 import type {Ticket} from './workersAssistant.ts'
 import {advance,type Assembly,multipart,partSize,type Files} from './creatorParts.ts'
 import {readBook} from '../../../src/lib/studioQuests.ts'
+import {wallet} from './wallet.ts'
 import {InvoiceDeclined,lava,shopEnabled,type ShopEnv} from './shop.ts'
 
 type Actor={id:string;nick:string;admin:boolean}
@@ -32,6 +33,7 @@ export interface CreatorEnv extends AssistantEnv {
   CREATOR_BASE_RUB?:string
   CREATOR_MB_RUB?:string
   CREATOR_PAYMENTS?:string
+  COIN_STORE?:string
 }
 const reply=(body:unknown,status=200)=>Response.json(body,{status,headers:{'cache-control':'no-store'}})
 const fail=(error:string,status=400)=>reply({error},status)
@@ -477,6 +479,15 @@ export class CreatorHub{
         if(price!==r.price)await audit('price',r.id,r.price+' → '+price+' ₽ · '+reason)
         r.price=price;r.state='quote'
       }
+    }else if(d.action==='pay'&&mine&&r.state==='quote'&&d.confirm===r.price&&d.coins===true&&env.COIN_STORE==='enabled'){
+      if(env.CREATOR_PAYMENTS!=='enabled'||!shopEnabled(env))return fail('Платежи Creator отключены',503)
+      // This branch is explicitly requested by the HC client.
+      const id='creator-'+r.id
+      const result=await wallet(env,{action:'spend',uid:a.id,id,item:'Публикация · '+r.name,sum:r.price})
+      if(result.error)return fail(result.error,409)
+      r.order=id
+      r.state='live'
+      r.paidAt=Date.now()
     }else if(d.action==='pay'&&mine&&r.state==='quote'&&d.confirm===r.price){
       if(env.CREATOR_PAYMENTS!=='enabled'||!shopEnabled(env))return fail('Платежи Creator отключены',503)
       r.order='creator-'+crypto.randomUUID()

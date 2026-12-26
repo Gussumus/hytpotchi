@@ -103,7 +103,7 @@ export function ThemesShop({
                 </button>
               ) : (
                 <button className="btn primary sm" disabled={busy || paying !== null} onClick={() => onBuy(t)}>
-                  {paying === t.id ? 'Ждём оплату…' : `Купить за ${t.price} ₽`}
+                  {paying === t.id ? 'Ждём оплату…' : `Купить за ${t.price} HC`}
                 </button>
               )}
             </article>

@@ -743,6 +743,7 @@ export type CosmeticSet = Omit<ActiveSale, 'until'>
 
 /** Строка «Моих покупок» (ROADMAP 14): to — я подарил, from — мне подарили */
 export interface Purchase {
+  coins?:boolean
   id: string
   item: string
   items: string[]

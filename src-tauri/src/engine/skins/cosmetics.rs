@@ -489,7 +489,7 @@ pub async fn achievements(http: &HttpClient, vault: &SecretsVault, server: &str,
 
 /// «Пригласи друга»: me | enter {code} | device {device, played}; код блогера: promo/me | promo/enter {code}; оценка: rate/me | rate/vote
 pub async fn referral(http: &HttpClient, vault: &SecretsVault, server: &str, account: &Account, action: &str, body: Value) -> Result<Value> {
-    let path = if action.starts_with("promo/") || action.starts_with("rate/") || action.starts_with("badges/") || action.starts_with("events/") || action.starts_with("servers/") || action.starts_with("plus/") || action.starts_with("orders/") || action.starts_with("polls/") { action.to_string() } else { format!("referral/{action}") };
+    let path = if action == "shop/wallet" || action.starts_with("promo/") || action.starts_with("rate/") || action.starts_with("badges/") || action.starts_with("events/") || action.starts_with("servers/") || action.starts_with("plus/") || action.starts_with("orders/") || action.starts_with("polls/") { action.to_string() } else { format!("referral/{action}") };
     let reply = authed(http, vault, account, |c| c.post(format!("{server}/api/{path}")).json(&body)).await?;
     if action == "plus/avatar" || (action == "plus/design" && body.get("design").is_some()) {
         if let Ok(file) = avatar_path(server, &account.username) {

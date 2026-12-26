@@ -603,7 +603,10 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
             const old=demoMine.find(p=>p.id===item.previous)
             if(old)old.state='previous'
           }
-        }else if(body.action==='pay'&&item.state==='quote'&&body.confirm===item.price)item.state='live'
+        }else if(body.action==='pay'&&item.state==='quote'&&body.confirm===item.price){
+          if(body.demoId)(await import('./demoWallet')).demoSpend(String(body.demoId),Number(item.price),'Публикация')
+          item.state='live'
+        }
         else if(body.action==='cancelPayment'&&(item.state==='quote'||item.state==='pending'))item.state='withdrawn'
         else if(body.action==='withdraw'&&item.state==='live')item.state='withdrawn'
         else if(body.action==='block'&&owner&&item.state==='live')item.state='blocked'
@@ -1098,6 +1101,11 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
     case 'referral_call': {
       await sleep(250)
       const body = (args.body ?? {}) as Record<string, unknown>
+      if(args.action==='orders/accept'&&body.coins){
+        const o=demoOrders.find(v=>v.id===body.id)
+        if(!o||o.price!==body.price||o.price<=o.paid)throw Error('Проверьте цену')
+        ;(await import('./demoWallet')).demoSpend(String(args.accountId),o.price-o.paid,'Заказ модели')
+      }
       if (String(args.action).startsWith('orders/')) return demoOrder(String(args.action), body) as T
       // Hytpotchi Plus (ROADMAP 26)
       if (String(args.action).startsWith('plus/')) {
@@ -2081,7 +2089,7 @@ function demoOrder(action: string, body: Record<string, unknown>): unknown {
   if (action === 'orders/create') {
     demoOrders = [{ id: `demo${Date.now()}`, nick: 'Player', type: String(body.type), desc: String(body.desc), links: body.links as string[], exclusive: !!body.exclusive, status: 'new', created: Date.now(), price: 0, paid: 0, edits: 0, mayCancel: true }, ...demoOrders]
   }
-  if (action === 'orders/accept') demoOrders = demoOrders.map((o) => (o.id === body.id ? { ...o, status: 'agreed' } : o))
+  if (action === 'orders/accept') demoOrders = demoOrders.map((o) => (o.id === body.id ? body.coins?{...o,status:'work',paid:o.price,deadline:Date.now()+14*86400000}:{ ...o, status: 'agreed' } : o))
   if (action === 'orders/cancel') demoOrders = demoOrders.map((o) => (o.id === body.id ? { ...o, status: 'cancelled', mayCancel: false } : o))
   if (action === 'orders/update') {
     demoOrders = demoOrders.map((o): CustomOrder => {
@@ -2099,7 +2107,47 @@ function demoOrder(action: string, body: Record<string, unknown>): unknown {
   return { orders: action === 'orders/mine' ? mine() : demoOrders }
 }
 
+import { giftItems,cleanArt } from '../../server/skins/src/profile-custom'
 function demoAdmin(action: string, body: Record<string, unknown>): unknown {
+  if(['profile/items','profile/grant','profile/custom'].includes(action)){
+    if(!demoStaff())throw Error('Только для администраторов')
+    const me=accounts.find(a=>a.active)
+    const nick=String(action==='profile/custom'?me?.hytpotchi||me?.username:body.nick).trim()
+    if(!/^[a-zA-Z0-9_]{3,16}$/.test(nick))throw Error('Проверьте ник')
+    const uid=nick.toLowerCase()
+    if(action==='profile/custom'){
+      const art=body.art===null?null:cleanArt(body.art)
+      localStorage.setItem('demo.art.'+uid,JSON.stringify(art))
+      return {art}
+    }
+    const key='demo.grants.'+uid
+    const saved=JSON.parse(localStorage.getItem('demo.wall.'+uid)||'null')
+    const owned=[...new Set<string>([...(saved?.season?.owned??['tide']),...JSON.parse(localStorage.getItem(key)||'[]')])]
+    const added:string[]=[]
+    if(action==='profile/grant'&&Array.isArray(body.items)&&body.uid===uid){
+      for(const x of giftItems)if(body.items.includes(x.id)&&!owned.includes(x.id)){owned.push(x.id);added.push(x.name)}
+      localStorage.setItem(key,JSON.stringify(owned))
+    }
+    return {nick,uid,owned,added}
+  }
+  if(action==='money/coins'||action==='money/adjust'){
+    if(demoRole()!=='owner')throw Error('Только владелец')
+    const nick=String(body.nick||'').trim()
+    const user=accounts.find(a=>(a.hytpotchi||a.username).toLowerCase()===nick.toLowerCase())
+    if(nick&&!user)throw Error('В демо укажите ник Hytpotchi')
+    const read=(id:string)=>JSON.parse(localStorage.getItem('hyt.wallet.'+id)||'null')??{balance:350,recent:[]}
+    const data=user&&read(user.id)
+    if(action==='money/adjust'&&user){
+      const delta=Number(body.delta)
+      if(!Number.isSafeInteger(delta)||!delta||data.balance+delta<0||body.expected!==data.balance)throw Error('Проверьте баланс')
+      data.balance+=delta
+      data.recent.unshift({id:'admin-'+body.attempt,item:delta>0?'Выдача HC':'Списание HC',delta,reason:body.reason,at:Date.now(),by:'Hytpotchi',balance:data.balance})
+      localStorage.setItem('hyt.wallet.'+user.id,JSON.stringify(data))
+    }
+    const rows=(user?[user]:accounts).flatMap(a=>read(a.id).recent.map((v:object)=>({...v,nick:a.hytpotchi||a.username}))).sort((a,b)=>b.at-a.at)
+    const start=body.before?rows.length-Number(body.before)+1:0
+    return {nick,uid:user?.id,balance:data?.balance,total:rows.length,rows:rows.slice(start,start+30),next:start+30<rows.length?rows.length-start-29:null}
+  }
   if (action === 'orders' || action.startsWith('orders/')) return demoOrder(action, body)
   if (action === 'shots') return { userId: 'u-demo', shots: demoFriendShots() }
   if (action === 'shots/get') return { data: demoPicture(String(body.id)).split(',')[1] }

@@ -14,6 +14,9 @@ import { AvatarEditor } from './AvatarEditor'
 import { BadgeMark } from './Badges'
 import logo from '../../app-icon.svg'
 import './ProfileShowcase.css'
+import { ArtEditor } from './ProfileAdmin'
+import { defaults,frameClass,type ProfileArt } from '../../server/skins/src/profile-custom'
+import { Collection, SeasonPanel } from './Season'
 
 const blank:ProfileDesign={banner:'lake',frame:'none',status:'',bio:'',pins:[],packs:[]}
 const visibility = {all:'Все',friends:'Только друзья',self:'Только я'}
@@ -46,6 +49,8 @@ export function ProfileShowcase({profile:p,owner,friend,status,catalog}:{profile
   const instances=useStore(s=>s.instances)
   const viewer=useStore(activeAccount)
   const toast=useStore(s=>s.toast)
+  const admin=useStore(s=>s.admin)
+  const [styleDraft,previewStyle]=useState<ProfileArt>()
   const [social,setSocial]=useState<ProfileSocial>()
   const [working,work]=useState(false)
   const [wallError,setWallError]=useState('')
@@ -128,24 +133,40 @@ export function ProfileShowcase({profile:p,owner,friend,status,catalog}:{profile
   const start=activity?.since ?? (playing?.lastPlayed?Date.parse(playing.lastPlayed):0)
   const game=activity?.instance??playing?.name
   const pins=p.achievements.filter(a=>draft.pins.includes(a.id))
-  const frame=p.plus ? draft.frame : 'none'
+  const custom=styleDraft??social?.art
+  const canStyle=!!owner&&viewer?.id===owner.id&&admin?.nick.toLowerCase()===p.nick.toLowerCase()&&(admin.owner||admin.role==='admin')
+  const look=custom?{...custom,color:custom.ink}:social?.look
+  const frame=custom?frameClass(custom.frame)||'none':frameClass(look?.frame||'')||(p.plus?draft.frame:'none')
+  async function saveStyle(art:ProfileArt|null){
+    if(!canStyle||!owner||busy)return
+    setBusy(true)
+    try{
+      const data=await api.adminCall<{art:ProfileArt|null}>(owner.id,'profile/custom',{art})
+      setSocial(s=>s&&{...s,art:data.art})
+      previewStyle(undefined)
+      toast('success',art?'Стиль профиля сохранён':'Восстановлено обычное оформление')
+    }catch(e){toast('error',(e as Error).message)}finally{setBusy(false)}
+  }
   const xp=social?.xp??0
   const level=1+Math.floor(xp/120)
-  const title=titles.find(t=>t.id===draft.title&&level>=t.level)
+  const title=custom?.title?{name:custom.title}:titles.find(t=>t.id===draft.title&&level>=t.level)
   const selected=draft.showcase??[]
   const showcase=selected.map(id=>catalog.find(c=>c.id===id)).filter((v):v is CosmeticDef=>!!v)
     .map(c=>!isTauri&&c.parts.length&&c.meshes?.length?{...c,meshes:undefined}:c)
   const management=!!owner&&view==='self'
   const overview=editing||tab==='Обзор'
-  return <section className={'pcard fprof-wide '+(overview?'':'pc-subpage')}>
-    <div className={'pc-cover motion-'+(draft.effect||'none')}>
-      {legacy?<div className={'fprof-head plus-bg-'+draft.banner} style={{height:'100%'}}/>:<img src={url} alt=""/>}
+  return <section className={'pcard fprof-wide '+(overview?'':'pc-subpage')+(custom?' pa-custom'+(custom.round?'':' pa-square'):'')}
+    style={custom?{'--pa-a':custom.accent,'--pa-b':custom.end,'--pa-bg':custom.surface,'--pa-light':custom.glow/100,'--pa-y':custom.position+'%','--pa-dim':custom.shade/100,'--pa-radius':custom.round?'50%':'26%'} as React.CSSProperties:undefined}>
+    <div className={'pc-cover motion-'+(draft.effect||'none')+' sz-'+look?.back+' sz-'+look?.fx}>
+      {look?.back?<img src={scenes[look.back==='rose'?2:1].url} alt=""/>:legacy?<div className={'fprof-head plus-bg-'+draft.banner} style={{height:'100%'}}/>:<img src={url} alt=""/>}
       {owner&&<div className="pc-toolbar">
         <Eye size={15}/>
-        <select aria-label="Посмотреть глазами" value={view} onChange={e=>setView(e.target.value as Privacy)}>
+        <select disabled={!!styleDraft} aria-label="Посмотреть глазами" value={view} onChange={e=>{setView(e.target.value as Privacy);go('Обзор')}}>
           <option value="self">Мой профиль</option><option value="friends">Как друг</option><option value="all">Как гость</option>
         </select>
-        <button className="btn primary sm" disabled={!ready||busy} onClick={()=>editing?void save():edit(true)}>
+        {canStyle&&!editing&&view==='self'&&social&&<button className="btn ghost sm" disabled={busy||working}
+          onClick={()=>{go('Обзор');previewStyle(styleDraft?undefined:custom??{...defaults,song:look?.song??'',ink:look?.color||defaults.ink})}}>{styleDraft?'Закрыть':'Свой стиль'}</button>}
+        <button className="btn primary sm" disabled={!ready||busy||!!styleDraft} onClick={()=>editing?void save():edit(true)}>
           {editing?<Check size={15}/>:<Pencil size={14}/>}{editing?'Сохранить':'Изменить'}
         </button>
       </div>}
@@ -156,7 +177,8 @@ export function ProfileShowcase({profile:p,owner,friend,status,catalog}:{profile
         {friend&&<span className={'friend-dot '+friend.status}/>}
       </div>
       <div className="pc-name">
-        <strong className={p.plus?'plus-nick':''}>{p.nick} {p.plus&&<span className="plus-tag">PLUS</span>} <BadgeMark badge={p.mainBadge}/></strong>
+        <strong style={{color:look?.color||undefined}} className={p.plus&&!look?.color?'plus-nick':''}><span style={custom?.gradient?{backgroundImage:'linear-gradient(100deg,'+custom.ink+','+custom.end+')',backgroundClip:'text',color:'transparent'}:undefined}>{p.nick}</span> {p.plus&&<span className="plus-tag">PLUS</span>} <BadgeMark badge={p.mainBadge}/></strong>
+        {look?.song&&<div className="sz-song">♫ {look.song}</div>}
         {title&&<b className="pc-title">✦ {title.name}</b>}
         <span>{draft.status||p.plus?.caption||status||'Игрок Hytpotchi'}</span>
         {draft.status&&p.plus?.caption&&<small> · {p.plus.caption}</small>}
@@ -166,8 +188,10 @@ export function ProfileShowcase({profile:p,owner,friend,status,catalog}:{profile
         <progress value={xp%120} max={120}/><small>{xp%120} / 120 XP</small></div></div>}
       {owner&&view==='self'&&<div className="pc-edit-avatar" title="Сменить фото"><Camera size={16}/>Фото<AvatarEditor account={owner}/></div>}
     </div>
-    {!editing&&<nav className="pc-tabs">{['Обзор','Стена','История игр'].map(t=>
-      <button key={t} aria-pressed={tab===t} onClick={()=>go(t)}>{t}{t==='Стена'&&social?' · '+social.posts.length:''}</button>)}</nav>}
+    {styleDraft&&canStyle&&<ArtEditor art={styleDraft} busy={busy} change={previewStyle} save={saveStyle} cancel={()=>previewStyle(undefined)}/>}
+    {!editing&&!styleDraft&&<nav className="pc-tabs">{['Обзор','Стена','История игр',...management&&social?.season?['Задания','Магазин']:[],...social?.look?['Рейтинг']:[]].map(t=>
+      <button key={t} disabled={working} aria-pressed={tab===t} onClick={()=>{go(t);if(t==='Рейтинг')void run({action:'leaders'});if(t==='Задания')void run({action:'list'})}}>{t}{t==='Стена'&&social?' · '+social.posts.length:''}</button>)}</nav>}
+    {!editing&&social&&(tab==='Рейтинг'||management&&['Задания','Магазин'].includes(tab))&&<SeasonPanel data={management?social:{...social,season:undefined}} nick={p.nick} run={run} tab={tab} busy={working}/>}
     {wallError&&<div className="pc-note">{wallError} <button className="btn ghost sm" onClick={()=>void run({action:'list'})}>Повторить</button></div>}
     {!overview&&social&&tab==='Стена'&&<ProfileWall data={owner&&!management?{...social,canPost:false,canLike:false,posts:social.posts.map(post=>({...post,canRemove:false}))}:social} own={management} run={run} busy={working}/>}
     {!overview&&social&&tab==='История игр'&&<RecentGames data={owner&&!management&&(view==='all'||!social.share)?{...social,games:[]}:social} own={management} run={run} busy={working}/>}
@@ -236,6 +260,7 @@ export function ProfileShowcase({profile:p,owner,friend,status,catalog}:{profile
       </footer>
     </fieldset>}
     {overview&&<>
+    {social&&<Collection data={social}/>}
     <div className="pc-show">
       {draft.bio&&<div><h4>О себе</h4><p>{draft.bio}</p></div>}
       {game&&view!=='all'&&<div className="pc-playing"><h4><Gamepad2 size={16}/> Сейчас в игре</h4>

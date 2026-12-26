@@ -1,4 +1,14 @@
 import type { Activity, StorageLike, User } from './hub.ts'
+import { changeWallet } from './wallet.ts'
+import { shop, act, calendar, login, play, type Season, type Rank } from './season.ts'
+
+export async function checkIn(storage:StorageLike,id:string,now:number){
+  const key='season:'+id
+  const s=calendar(now,await storage.get<Season>(key))
+  if(s.last===s.day)return
+  login(s)
+  await storage.put(key,s)
+}
 
 interface Session { name:string; version:string; at:number; ms:number }
 interface Stats { total:number; games:Session[]; until:number }
@@ -17,6 +27,10 @@ export async function recordGame(storage:StorageLike, id:string, game:Activity, 
   else stats.games.unshift({name:game.instance,version:game.mc,at:game.since,ms:elapsed})
   stats.games.length=Math.min(5,stats.games.length)
   await storage.put(key,stats)
+  const s=calendar(end,await storage.get<Season>('season:'+id))
+  play(s,end-elapsed,end)
+  await storage.put('season:'+id,s)
+  if(s.listed)await storage.put('ranking:'+id,Math.floor(stats.total/60000))
 }
 
 export async function social(storage:StorageLike,me:User,target:User,friend:boolean,body:Record<string,unknown>,now:number) {
@@ -26,6 +40,9 @@ export async function social(storage:StorageLike,me:User,target:User,friend:bool
   const prefsKey='social-prefs:'+target.id
   const prefs=await storage.get<{share:boolean;closed:boolean}>(prefsKey)??{share:false,closed:false}
   const stats=await storage.get<Stats>('play:'+target.id)
+  const seasonKey='season:'+target.id
+  const s=calendar(now,await storage.get<Season>(seasonKey))
+  let leaders:Rank[]|undefined
   const error=(message:string,status=400)=>Response.json({error:message},{status})
   if(body.action==='settings'){
     if(!own)return error('Только владелец может изменить настройки',403)
@@ -55,8 +72,34 @@ export async function social(storage:StorageLike,me:User,target:User,friend:bool
       post.likes=[...likes]
     }
     await storage.put(key,posts)
-  }else if(body.action!=='list')return error('Неизвестное действие')
+  }else if(body.action!=='list'&&body.action!=='leaders'){
+    if(!own)return error('Только владелец',403)
+    if(body.action==='buyHC'){
+      const item=shop.find(x=>x.id===body.item)
+      if(!item||item.cost!==body.price||s.owned.includes(item.id))return error('Проверьте цену и коллекцию')
+      const result=await changeWallet(storage,{action:'spend',uid:me.id,id:'profile-'+item.id,item:item.name,sum:item.cost})
+      if(result.error)return error(result.error)
+      s.owned.push(item.id)
+    }
+    const problem=body.action==='buyHC'?undefined:act(s,body)
+    if(problem)return error(problem)
+    await storage.put(seasonKey,s)
+    if(body.action==='rank'){
+      if(s.listed)await storage.put('ranking:'+me.id,Math.floor((stats?.total??0)/60000))
+      else await storage.delete('ranking:'+me.id)
+    }
+  }
+  if(body.action==='leaders'||body.action==='rank'){
+    leaders=[]
+    const rows=await storage.list?.({prefix:'ranking:'})
+    for(const [key,value] of [...(rows??[])].sort((a,b)=>Number(b[1])-Number(a[1]))){
+      const user=await storage.get<User>('acc:'+key.slice(8))
+      if(user&&!user.ban)leaders.push({nick:user.nick,xp:Number(value)})
+      if(leaders.length===50)break
+    }
+  }
   return Response.json({
+    art:await storage.get('profile-art:'+target.id),look:s.look,badges:s.badges,collection:s.owned,season:own?s:undefined,leaders,
     ...prefs,xp:Math.floor((stats?.total??0)/60000),games:own||(friend&&prefs.share)?stats?.games??[]:[],
     canPost:own||(friend&&!prefs.closed),canLike:own||friend,
     posts:posts.slice(0,40).map(({author,likes,...p})=>({...p,canRemove:own||author===me.id,likes:likes.length,liked:likes.includes(me.id)}))

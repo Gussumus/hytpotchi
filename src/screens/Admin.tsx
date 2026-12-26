@@ -17,6 +17,8 @@ import { TelegramAdmin } from '../components/TelegramAdmin'
 import { RatingsAdmin } from '../components/RatingsAdmin'
 import { ShotsAdmin } from '../components/ShotsAdmin'
 import { ModerationAdmin } from '../components/ModerationAdmin'
+import { ProfileAdmin } from '../components/ProfileAdmin'
+import { CoinsAdmin } from '../components/CoinsAdmin'
 import { MoneyAdmin } from '../components/MoneyAdmin'
 import { PartnerAdmin, ServersAdmin } from '../components/ServersAdmin'
 import { PicksAdmin } from '../components/PicksAdmin'
@@ -82,6 +84,8 @@ type Tab =
   | 'journal'
   | 'telegram'
   | 'moderation'
+  | 'profiles'
+  | 'coins'
   | 'money'
   | 'servers'
   | 'events'
@@ -98,6 +102,7 @@ const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }
     title: 'Игроки',
     tabs: [
       { id: 'support', label: 'Поддержка', icon: <IconMessage size={15} /> },
+      { id:'profiles', label:'Профили', icon:<IconUsers size={15}/> },
       { id: 'players', label: 'Игроки', icon: <IconUsers size={15} /> },
       { id: 'moderation', label: 'Модерация', icon: <IconShield size={15} /> },
       { id: 'crashes', label: 'Вылеты', icon: <IconBug size={15} /> },
@@ -111,6 +116,7 @@ const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }
     title: 'Магазин',
     tabs: [
       { id: 'orders', label: 'Заказы', icon: <IconInbox size={15} /> },
+      { id:'coins', label:'HytCoin', icon:<IconCrown size={15}/> },
       { id: 'money', label: 'Деньги', icon: <IconReceipt size={15} /> },
       { id: 'payouts', label: 'Выплаты', icon: <IconWallet size={15} /> },
       { id: 'sales', label: 'Акции', icon: <IconPercent size={15} /> },
@@ -152,7 +158,7 @@ const TAB_LABEL = { overview: 'Сводка', ...Object.fromEntries(GROUPS.flatM
 const KEYWORDS: Partial<Record<Tab,string>> = {
   support:'сообщения чат обращения', players:'профиль ник бан покупки подарки',
   moderation:'жалобы скриншоты', crashes:'ошибки логи', creator:'studio модпаки',
-  orders:'косметика на заказ', money:'оплата возврат выручка csv', payouts:'начисления бухгалтерия',
+  orders:'косметика на заказ', profiles:'профиль рамки фоны выдача эффекты оформление', coins:'монеты баланс кошелёк выдача списание история hc', money:'оплата возврат выручка csv', payouts:'начисления бухгалтерия',
   sales:'скидки праздники рефералы расписание', models:'косметика glb gltf черновики модельеры',
   themes:'дизайн фон', plus:'подписка плюс', smm:'смм посты каналы', promo:'промокоды блогеры',
   announce:'очередь опросы новости', telegram:'телеграм бот', stats:'аналитика рейтинг отзывы продажи',
@@ -204,7 +210,7 @@ const ROLES: Record<AdminRole, { label: string; icon: ReactNode; strong?: boolea
 export function Admin() {
   const account = useStore(activeAccount)
   const admin = useStore((s) => s.admin)
-  const groups = GROUPS.map((g) => ({ ...g, tabs: g.tabs.filter((t) => t.id==='creator'?admin?.owner:admin?.access.includes(t.id)) })).filter((g) => g.tabs.length > 0)
+  const groups = GROUPS.map((g) => ({ ...g, tabs: g.tabs.filter((t) => t.id==='profiles'?!!(admin?.owner||admin?.role==='admin'):(t.id==='creator'||t.id==='coins')?admin?.owner:admin?.access.includes(t.id)) })).filter((g) => g.tabs.length > 0)
   const available = groups.flatMap((g) => g.tabs.map((t) => t.id))
   // «Сводка» — тем, у кого разделов много (владелец, админы); у поддержки и модельера её нет
   const withOverview = available.length >= 4
@@ -369,7 +375,9 @@ export function Admin() {
         {tab === 'partner' && <PartnerAdmin accountId={account.id} />}
         {tab === 'picks' && <PicksAdmin accountId={account.id} />}
         {tab === 'orders' && <OrdersAdmin accountId={account.id} />}
-        {tab === 'money' && <MoneyAdmin accountId={account.id} />}
+        {tab==='profiles'&&staff&&<ProfileAdmin account={account} me={admin.nick}/>}
+        {tab==='coins'&&admin.owner&&<CoinsAdmin accountId={account.id}/>}
+      {tab === 'money' && <MoneyAdmin accountId={account.id} />}
         {tab === 'payouts' && <PayoutsTab accountId={account.id} owner={admin.owner} canPay={admin.owner || admin.roles.includes('accountant')} />}
         {tab === 'plus' && <PlusAdmin accountId={account.id} canEdit={staff} />}
         {tab === 'themes' && <ThemesAdmin accountId={account.id} staff={staff} me={admin.nick} />}

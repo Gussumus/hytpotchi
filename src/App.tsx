@@ -15,11 +15,11 @@ import { Content } from './screens/Content'
 import { Accounts } from './screens/Accounts'
 import { Settings } from './screens/Settings'
 import { Skins } from './screens/Skins'
-import { Cosmetics } from './screens/Cosmetics'
+import { Shop } from './screens/Shop'
 import { Studio } from './screens/Studio'
 import { Friends } from './screens/Friends'
 import { Admin } from './screens/Admin'
-import { Plus } from './screens/Plus'
+
 import { Support } from './components/Support'
 import { UpdateBar } from './components/UpdateBar'
 import { WhatsNew } from './components/WhatsNew'
@@ -51,10 +51,10 @@ export default function App() {
           {screen === 'studio' && <Studio />}
           {screen === 'friends' && <Friends />}
           {screen === 'skins' && <Skins />}
-          {screen === 'cosmetics' && <Cosmetics />}
+          {(screen === 'cosmetics'||screen==='plus') && <Shop />}
           {screen === 'accounts' && <Accounts />}
           {screen === 'settings' && <Settings />}
-          {screen === 'plus' && <Plus />}
+
           {screen === 'admin' && <Admin />}
         </main>
       </div>

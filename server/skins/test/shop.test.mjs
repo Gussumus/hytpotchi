@@ -63,7 +63,7 @@ const hub = new FriendsHub(
 )
 const base = { SKINS, FRIENDS: { idFromName: (n) => n, get: () => hub } }
 const SHOP = '1b6e9f2d-8c4a-4b7e-9d3f-2a5c8e1b4f7d'
-const env = { ...base, LAVA_SHOP_ID: SHOP, LAVA_SECRET_KEY: 'test_secret', LAVA_ADDITIONAL_KEY: 'test_extra' }
+const env = { ...base, COIN_STORE: 'enabled', LAVA_SHOP_ID: SHOP, LAVA_SECRET_KEY: 'test_secret', LAVA_ADDITIONAL_KEY: 'test_extra' }
 const call = (method, path, { body, token, e = env } = {}) =>
   worker.fetch(
     new Request(`https://skins.test${path}`, {
@@ -690,5 +690,35 @@ assert.deepEqual((await (await call('GET', '/api/cosmetics/Steve')).json()).owne
   assert.deepEqual((await (await mod('thief')).json()).items, wear)
 }
 
+{
+  const token=await register('WalletTest')
+  const ask=(body)=>call('POST','/api/shop/wallet',{token,body:{attempt:crypto.randomUUID(),...body}})
+  const balance=async()=> (await (await ask({action:'balance'})).json()).balance
+  assert.equal(await balance(),0)
+  assert.equal((await ask({action:'topup',item:'coins',confirm:-10})).status,400)
+  const invoice=await (await ask({action:'topup',item:'coins',confirm:2000})).json()
+  const check=()=>call('GET','/api/shop/payment/'+invoice.paymentId,{token})
+  setInv(invoice.paymentId,{status:'success',amount:1})
+  await check()
+  assert.equal(await balance(),0)
+  setInv(invoice.paymentId,{status:'success',amount:2000})
+  await check()
+  await check()
+  assert.equal(await balance(),2000)
+  const {price}=await (await ask({action:'quote',item:paid.id,confirm:0})).json()
+  assert.ok(price>0)
+  const order={action:'buy',attempt:crypto.randomUUID(),item:paid.id,confirm:price}
+  assert.equal((await ask({...order,confirm:price-1})).status,409)
+  const sale=await (await ask(order)).json()
+  assert.ok(sale.paymentId,JSON.stringify(sale))
+  assert.equal((await (await ask(order)).json()).paymentId,sale.paymentId)
+  assert.equal(await balance(),2000-price)
+  assert.ok(JSON.parse(store.get('own:wallettest')||'[]').includes(paid.id))
+  const {startRefund,finishRefund}=await import('../src/shop.ts')
+  await startRefund(env,sale.paymentId,'Boss','test return')
+  await finishRefund(env,sale.paymentId,'manual','Boss')
+  await finishRefund(env,sale.paymentId,'manual','Boss')
+  assert.equal(await balance(),2000)
+}
 globalThis.fetch = realFetch
 console.log('shop: все проверки пройдены')

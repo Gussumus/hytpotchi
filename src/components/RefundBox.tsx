@@ -8,6 +8,7 @@ const rub = (n: number) => `${n.toLocaleString('ru-RU')} ₽`
 const date = (ms: number) => new Date(ms).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 export interface AdminPayment {
+  coins?:boolean
   id: string
   item: string
   sum: number
@@ -44,7 +45,7 @@ export function RefundBox({ accountId, payment: p, onDone }: { accountId: string
       toast(
         'success',
         op === 'payment/refund'
-          ? 'Возврат начат — верните деньги в кабинете LAVA'
+          ? p.coins?'Монеты вернутся автоматически':'Возврат начат — верните деньги в кабинете LAVA'
           : op === 'payment/refund/done'
             ? 'Возврат подтверждён, предмет забран'
             : 'Возврат отменён',
@@ -66,6 +67,7 @@ export function RefundBox({ accountId, payment: p, onDone }: { accountId: string
         {p.refund.done && ` · ${p.refund.how === 'lava' ? 'LAVA подтвердила' : `подтвердил ${p.refund.doneBy ?? 'админ'}`} ${date(Date.parse(p.refund.done))}`}
       </div>
     )
+  if(p.coins&&p.status==='refunding')return <small>Автоматический возврат {p.sum} HC · операций в LAVA не требуется</small>
   if (p.status === 'refunding' && p.refund)
     return (
       <div className="admin-ban-box admin-refund">
@@ -102,13 +104,13 @@ export function RefundBox({ accountId, payment: p, onDone }: { accountId: string
         <span>Причина возврата — останется в счёте и в журнале</span>
         <input value={reason} maxLength={300} placeholder="Например: купил не тот предмет" onChange={(e) => setReason(e.target.value)} />
       </label>
-      <div className="muted small">Деньги вы вернёте в кабинете LAVA. Предмет у игрока заберётся, когда возврат подтвердится.</div>
+      <div className="muted small">{p.coins?'Монеты вернутся на баланс автоматически.':p.item==='coins'?'Верните платёж в LAVA. После подтверждения монеты спишутся с баланса.':'Деньги вы вернёте в кабинете LAVA. Предмет у игрока заберётся, когда возврат подтвердится.'}</div>
       <div className="row">
         <button className="btn ghost sm" disabled={busy} onClick={() => setShow(false)}>
           Отмена
         </button>
         <span className="spacer" />
-        <ConfirmButton question={`Начать возврат ${rub(p.sum)}?`} yes="Начать возврат" disabled={busy || reason.trim().length < 3} onConfirm={() => void run('payment/refund')}>
+        <ConfirmButton question={`Начать возврат ${p.coins?p.sum+' HC':rub(p.sum)}?`} yes="Начать возврат" disabled={busy || reason.trim().length < 3} onConfirm={() => void run('payment/refund')}>
           Начать возврат
         </ConfirmButton>
       </div>

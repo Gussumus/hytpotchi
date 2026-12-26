@@ -1,0 +1,46 @@
+.hc-entry,.hc-options button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:12px;padding:8px 13px;background:rgba(var(--mint-rgb),.08);border:1px solid rgba(var(--mint-rgb),.24);color:var(--text);font:inherit;font-weight:750;cursor:pointer}
+.hc-entry{align-self:flex-start;margin:0 0 8px;flex:none}
+.hc-entry:hover,.hc-options button[aria-pressed=true]{border-color:var(--mint);color:var(--mint)}
+.hc-wallet{display:grid;gap:13px;width:min(410px,78vw)}
+.hc-card,.hc-row,.hc-wallet label,.hc-options{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.hc-card{background:radial-gradient(circle at 85% 20%,#42edb940,transparent 55%),linear-gradient(125deg,#0b352f,#111d27);border:1px solid #6be4bf52;padding:20px;border-radius:19px;color:#b1ebd9}
+.hc-card strong{display:block;color:white;font-size:32px;margin:6px 0}
+.hc-card img{width:93px;filter:drop-shadow(0 10px 12px #001c1688);transform:rotate(12deg)}
+.hc-card small{display:flex;align-items:center;gap:7px}
+.hc-options{flex-wrap:wrap}
+.hc-options button{flex:1}
+.hc-wallet input{width:46%;padding:10px;border:1px solid var(--glass-edge);border-radius:11px;background:var(--glass);color:inherit}
+.hc-wallet [role=alert]{color:#ffaaaa}
+.hc-row{border-top:1px solid var(--glass-edge);padding-top:8px}
+.hc-row b{color:var(--mint)}
+.app .rail .hc-head{margin:0;align-self:center;flex:none;white-space:nowrap;gap:5px;padding:8px 10px;font-size:12px;border-radius:20px;font-variant-numeric:tabular-nums}
+.hc-admin,.hc-manage{display:grid;gap:14px;min-width:0}
+.hc-admin{padding:16px;background:var(--surface);border:1px solid var(--glass-edge);border-radius:18px}
+.hc-admin h2,.hc-admin h3,.hc-manage h2{margin:0}
+.hc-admin .hc-row{padding:0;border:0}
+.hc-controls,.hc-tabs,.hc-tabs button,.hc-tabs strong{display:flex;align-items:center;gap:8px}
+.hc-controls{flex-wrap:wrap}
+.hc-controls input{border:1px solid var(--glass-edge);border-radius:10px;padding:11px;background:var(--glass);color:inherit;min-width:120px;flex:1}
+.hc-controls input[type=number]{max-width:145px}
+.hc-manage{padding:20px;background:radial-gradient(ellipse at top right,#28d8a326,transparent 70%),var(--glass);border-radius:16px;border:1px solid rgba(var(--mint-rgb),.2)}
+.hc-admin small,.hc-log small{display:block;color:var(--muted);margin:4px 0}
+.hc-log{display:grid;grid-template-columns: minmax(100px,18%) 1fr auto;align-items:center;border-top:1px solid var(--glass-edge);padding-top:12px;gap:10px;overflow-wrap:anywhere}
+.hc-log>div:last-child{text-align:right;color:var(--mint)}
+.hc-admin .hc-minus,.hc-admin [role=alert]{color:#ff9797}
+.hc-tabs{padding:7px;gap:4px;flex-wrap:wrap;border:1px solid var(--glass-edge);background:var(--surface);border-radius:17px;margin-bottom:14px}
+.hc-tabs strong{padding:0 12px;color:var(--mint)}
+.hc-tabs button{font:inherit;font-weight:650;font-size:13px;border:0;border-radius:11px;background:transparent;color:var(--muted);cursor:pointer;padding:11px 12px;flex:auto;justify-content:center;white-space:nowrap}
+.hc-tabs button:hover{background:var(--glass);color:var(--text)}
+.hc-tabs button[aria-pressed=true]{color:#06251b;background:var(--mint)}
+.app .hc-shop>.screen{padding:0;overflow:visible;height:auto;width:100%;max-width:none;flex:none}
+.hc-profile{padding-top:18px}
+.hc-shop .hc-entry{display:none}
+.hc-orders{display:grid;grid-template-columns:1.08fr 1fr;align-items:start;gap:16px;margin-top:16px}
+.hc-orders>section,.hc-orders>aside{min-width:0;display:grid;gap:14px;padding:20px;border:1px solid var(--glass-edge);border-radius:18px;background:var(--surface);overflow-wrap:anywhere}
+.hc-order-title{display:flex;align-items:center;gap:8px;color:var(--mint)}
+.hc-order-title strong{color:var(--text);font-size:16px;flex:1}
+.hc-orders .order-past,.hc-orders h3{margin:0}
+.hc-orders .order-past{max-height:230px;overflow:auto}
+.hc-orders .hc-chosen{color:var(--mint);background:rgba(var(--mint-rgb),.08)}
+@media(max-width:900px){.hc-orders{grid-template-columns:1fr}}
+@media(max-width:1050px){.hc-tabs strong,.hc-head svg{display:none}.hc-tabs button{padding:9px 6px}}

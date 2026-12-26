@@ -4,9 +4,10 @@ import { Download, Images, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { Gallery } from './Gallery'
 import { activeAccount, useStore, type Screen } from '../store'
 import { loaderName } from '../lib/format'
+import { useWallet } from './Wallet'
 import { Avatar } from './Avatar'
 import { InstanceArt } from './InstanceArt'
-import { IconCompass, IconCrown, IconHome, IconPin, IconPlus, IconSearch, IconSettings, IconShield, IconShirt, IconStar, IconStudio, IconUser, IconUsers, Logo } from './Icons'
+import { IconCompass, IconCrown, IconHome, IconPin, IconPlus, IconSearch, IconSettings, IconShield, IconShirt, IconStudio, IconUser, IconUsers, Logo } from './Icons'
 import { openQuickSearch } from './QuickSearch'
 import { LauncherHelp } from './LauncherHelp'
 import type { Instance } from '../lib/types'
@@ -17,9 +18,9 @@ const NAV: { id: Screen; label: string; icon: typeof IconHome }[] = [
   { id: 'studio', label: 'Studio', icon: IconStudio },
   { id: 'friends', label: 'Друзья', icon: IconUsers },
   { id: 'skins', label: 'Скины', icon: IconShirt },
-  { id: 'cosmetics', label: 'Косметика', icon: IconCrown },
+  { id: 'cosmetics', label: 'Магазин', icon: IconCrown },
   { id: 'accounts', label: 'Аккаунты', icon: IconUser },
-  { id: 'plus', label: 'Plus', icon: IconStar },
+
   { id: 'settings', label: 'Настройки', icon: IconSettings },
   { id: 'admin', label: 'Админ', icon: IconShield },
 ]
@@ -37,6 +38,7 @@ export function Sidebar() {
   const setModal = useStore((s) => s.setModal)
   const progress = useStore((s) => s.progress)
   const account = useStore(activeAccount)
+  const wallet=useWallet(account?.kind==='microsoft'&&!account.hytpotchi?undefined:account?.id,true)
   const snapshot = useStore((s) => s.friends?.snapshot)
   const friendsBadge = (snapshot?.requests.length ?? 0) + (snapshot?.invites.length ?? 0) + Object.values(snapshot?.chat?.unread ?? {}).reduce((a, b) => a + b, 0)
   const onlineFriends = snapshot?.friends.filter((f) => f.online).length ?? 0
@@ -54,7 +56,7 @@ export function Sidebar() {
           {NAV.filter((n) => n.id !== 'admin' || isAdmin).map(({ id, label, icon: Icon }, i) => (
             <button
               key={id}
-              className={`nav-item ${screen === id ? 'on' : ''}`}
+              className={`nav-item ${screen === id || (id==='cosmetics'&&screen==='plus') ? 'on' : ''}`}
               onClick={() => setScreen(id)}
               title={`${label}${i < 10 ? ` · Ctrl+${(i + 1) % 10}` : ''}`}
             >
@@ -84,6 +86,7 @@ export function Sidebar() {
         >
           <Avatar account={account} size={38} />
         </button>
+        {wallet.panel}
       </div>
 
       {downloads && <Downloads close={()=>showDownloads(false)}/>}

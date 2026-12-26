@@ -1,3 +1,5 @@
+import { Search,SlidersHorizontal } from 'lucide-react'
+import { useWallet,Coin } from '../components/Wallet'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { activeAccount, useStore } from '../store'
 import { api, openExternal, type ThemeCard } from '../lib/ipc'
@@ -11,7 +13,7 @@ import { plural } from '../lib/format'
 import { CosmeticThumb } from '../components/CosmeticThumb'
 import { ThemesShop } from '../components/ThemesShop'
 import { Outfits } from '../components/Outfits'
-import { CustomOrderModal } from '../components/CustomOrder'
+import { CustomOrders } from '../components/CustomOrder'
 import type { WearResult } from '../lib/outfits'
 
 /** Фильтры витрины: по месту на персонаже и «моё» */
@@ -64,8 +66,9 @@ function swatch(c: CosmeticDef): string[] {
   return colors.length ? colors : ['#8a8f98']
 }
 
-export function Cosmetics() {
+export function Cosmetics({section='items'}:{section?:'items'|'themes'|'orders'}={}) {
   const account = useStore(activeAccount)
+  const wallet = useWallet(account?.id)
   const toast = useStore((s) => s.toast)
   const setScreen = useStore((s) => s.setScreen)
   const isHytpotchi = account?.kind === 'hytpotchi' || account?.kind === 'offline' || !!account?.hytpotchi
@@ -82,6 +85,8 @@ export function Cosmetics() {
   const [owned, setOwned] = useState<string[]>([])
   const [profile, setProfile] = useState<SkinProfile | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [query,search]=useState('')
+  const [sort,sortBy]=useState('default')
   const [filter, setFilter] = useState<Filter>('all')
   const [selected, setSelected] = useState<string | null>(null)
   /** Платёж, который ждём: id и предмет */
@@ -95,7 +100,6 @@ export function Cosmetics() {
   const [giftTo, setGiftTo] = useState<string | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   /** «Свой предмет» — личный заказ (ROADMAP 42) */
-  const [orderOpen, setOrderOpen] = useState(false)
 
   // Надетое: что хотим (уже на экране) и что последним подтвердил сервер.
   // Запросы на сервер идут строго по одному — иначе ответ старого запроса мог прийти последним
@@ -188,10 +192,11 @@ export function Cosmetics() {
       catalog.filter(
         (c) =>
           // Снятое с продажи — только у тех, у кого оно есть
+          c.name.toLowerCase().includes(query.trim().toLowerCase()) &&
           (!c.retired || owned.includes(c.id) || worn.includes(c.id)) &&
           (filter === 'all' ? true : filter === 'mine' ? owned.includes(c.id) || worn.includes(c.id) : c.slot === filter),
-      ),
-    [catalog, filter, owned, worn],
+      ).sort((a,b)=>sort==='asc'?a.price-b.price:sort==='desc'?b.price-a.price:sort==='name'?a.name.localeCompare(b.name,'ru'):0),
+    [catalog, filter, owned, worn,query,sort],
   )
 
   // На модели — надетое и примерка (выбранное, но ещё не купленное). Своё на модели — только если надето,
@@ -260,13 +265,15 @@ export function Cosmetics() {
     void sync()
   }
 
-  async function buy(c: { id: string }) {
+  async function buy(c: { id: string; name:string; price:number }) {
     if (!account) return
     setBusy(true)
     try {
-      const { paymentId, url } = await api.shopBuy(account.id, c.id)
+      const paymentId=await wallet.buy(c.id,c.name,c.price)
+      if(!paymentId)return
+      const url=''
       setPaying({ id: paymentId, item: c.id, url, since: Date.now() })
-      toast('info', 'Открыли оплату в браузере — после оплаты предмет появится здесь сам')
+      toast('info', 'Проверяем выдачу покупки…')
     } catch (e) {
       toast('error', (e as Error).message)
     } finally {
@@ -275,14 +282,16 @@ export function Cosmetics() {
   }
 
   /** Подарить предмет игроку `to`: платит этот аккаунт, предмет получит он после оплаты */
-  async function gift(c: { id: string; name: string }, to: string) {
+  async function gift(c: { id: string; name: string; price:number }, to: string) {
     if (!account) return
     setBusy(true)
     try {
-      const { paymentId, url } = await api.shopBuy(account.id, c.id, to)
+      const paymentId=await wallet.buy(c.id,c.name,c.price,to)
+      if(!paymentId)return
+      const url=''
       setPaying({ id: paymentId, item: c.id, url, since: Date.now(), to })
       setGiftTo(null)
-      toast('info', `Открыли оплату в браузере — после оплаты «${c.name}» получит ${to}`)
+      toast('info', 'Проверяем выдачу покупки…')
     } catch (e) {
       toast('error', (e as Error).message)
     } finally {
@@ -291,13 +300,15 @@ export function Cosmetics() {
   }
 
   /** Купить набор акции: всё, чего ещё нет, одним платежом */
-  async function buyBundle(sale: CosmeticSet) {
+  async function buyBundle(sale: CosmeticSet,sum:number) {
     if (!account) return
     setBusy(true)
     try {
-      const { paymentId, url } = await api.shopBuy(account.id, sale.bundle)
+      const paymentId=await wallet.buy(sale.bundle,sale.name,sum)
+      if(!paymentId)return
+      const url=''
       setPaying({ id: paymentId, item: sale.bundle, url, since: Date.now() })
-      toast('info', 'Открыли оплату в браузере — после оплаты предмет появится здесь сам')
+      toast('info', 'Проверяем выдачу покупки…')
     } catch (e) {
       toast('error', (e as Error).message)
     } finally {
@@ -378,20 +389,19 @@ export function Cosmetics() {
     <div className="screen">
       <PageHead
         icon={<IconCrown size={20} />}
-        title="Косметика"
-        subtitle="Видна игрокам Hytpotchi в сборках Fabric и Quilt на 1.16.5, на всех версиях от 1.18.2 до 1.21.4 и на 26.3, а также Forge 1.20.1 — мод лаунчер ставит сам"
+        title={section==='themes'?'Темы лаунчера':section==='orders'?'Индивидуальные 3D-модели':'Косметика'}
+        subtitle={section==='themes'?'Примеряйте темы перед покупкой. С Plus доступны все темы.':section==='orders'?'Опишите идею, получите цену от модельера и подтвердите заказ в HC.':'Видна игрокам Hytpotchi в сборках Fabric и Quilt на 1.16.5, на всех версиях от 1.18.2 до 1.21.4 и на 26.3, а также Forge 1.20.1 — мод лаунчер ставит сам'}
       >
-        <button className="btn ghost" onClick={() => setOrderOpen(true)}>
-          <IconCrown size={16} /> Свой предмет
-        </button>
-        <button className="btn ghost" onClick={() => setHistoryOpen(true)}>
+        {section!=='orders'&&<button className="btn ghost" onClick={() => setHistoryOpen(true)}>
           <IconReceipt size={16} /> Мои покупки
-        </button>
+        </button>}
       </PageHead>
-      {orderOpen && <CustomOrderModal accountId={account.id} onClose={() => setOrderOpen(false)} />}
       {historyOpen && <PurchaseHistory accountId={account.id} catalog={catalog} sales={[...sales, ...sets]} themes={themes} onClose={() => setHistoryOpen(false)} />}
 
-      <div className="shop-layout">
+      {wallet.panel}
+      {section==='themes'?<>{error&&<p>{error}</p>}{!themes.length&&<p>Нет доступных тем</p>}
+          <ThemesShop themes={themes} owned={plus?.active ? [...owned, ...themes.map((t) => t.id)] : owned} busy={busy} paying={paying?.item ?? null} onBuy={(t) => void buy(t)} />
+      </>:section==='orders'?<CustomOrders key={account.id} accountId={account.id} purchases={()=>setHistoryOpen(true)}/>:<div className="shop-layout">
         <section className="skin-stage shop-stage">
           <div className="skin-stage-preview">
             <SkinViewer3D wardrobe
@@ -425,11 +435,11 @@ export function Cosmetics() {
                 </button>
               ) : paying?.item === current.id ? (
                 <div className="shop-paying">
-                  <span className="muted small">{paying.to ? `Ждём оплату подарка для ${paying.to}…` : 'Ждём оплату в браузере…'}</span>
+                  <span className="muted small">{!paying.url?'Проверяем покупку…':paying.to ? `Ждём оплату подарка для ${paying.to}…` : 'Ждём оплату в браузере…'}</span>
                   <div className="row">
-                    <button className="btn ghost sm" onClick={() => openExternal(paying.url)}>
+                    {paying.url&&<button className="btn ghost sm" onClick={() => openExternal(paying.url)}>
                       <IconExternal size={14} /> Открыть оплату ещё раз
-                    </button>
+                    </button>}
                     <button className="btn ghost sm" onClick={check}>
                       <IconRefresh size={14} /> Проверить
                     </button>
@@ -440,9 +450,9 @@ export function Cosmetics() {
                   className="btn primary"
                   disabled={busy || !shopOpen || paying !== null}
                   onClick={() => buy(current)}
-                  title={shopOpen ? 'Оплата картой или через СБП (LAVA)' : 'Магазин скоро откроется'}
+                  title={shopOpen ? 'Оплата монетами HytCoin' : 'Магазин скоро откроется'}
                 >
-                  <IconCrown size={16} /> {shopOpen ? `Купить за ${current.price} ₽` : 'Скоро в продаже'}
+                  <IconCrown size={16} /> {shopOpen ? `Купить за ${current.price} HC` : 'Скоро в продаже'}
                 </button>
               )}
               {!owns && current.plusOnly && <span className="muted small">Эксклюзив месяца: его получают подписчики Plus, купить нельзя</span>}
@@ -479,7 +489,7 @@ export function Cosmetics() {
                         className="btn primary sm"
                         disabled={busy || paying !== null || !/^[A-Za-z0-9_]{3,16}$/.test(giftTo) || giftTo.toLowerCase() === account.username.toLowerCase()}
                       >
-                        <IconGift size={14} /> Подарить за {current.price} ₽
+                        <IconGift size={14} /> Подарить за {current.price} HC
                       </button>
                       <button type="button" className="btn ghost sm" onClick={() => setGiftTo(null)}>
                         Отмена
@@ -502,6 +512,12 @@ export function Cosmetics() {
         </section>
 
         <section className="shop-catalog">
+          <div className="hc-search">
+            <label><Search size={16}/><input aria-label="Поиск косметики" type="search" value={query} onChange={e=>search(e.target.value)} placeholder="Найти предмет"/><small>{shown.length}</small></label>
+            <label><SlidersHorizontal size={15}/><select aria-label="Порядок товаров" value={sort} onChange={e=>sortBy(e.target.value)}>
+              <option value="default">По умолчанию</option><option value="asc">Сначала дешевле</option><option value="desc">Сначала дороже</option><option value="name">По названию</option>
+            </select></label>
+          </div>
           <div className="chips" role="tablist" aria-label="Фильтр">
             {FILTERS.map((f) => (
               <button
@@ -538,8 +554,8 @@ export function Cosmetics() {
                 ) : waiting ? (
                   <span className="muted small">Ждём оплату…</span>
                 ) : (
-                  <button className="btn primary sm" disabled={busy || !shopOpen || paying !== null} onClick={() => buyBundle(sale)}>
-                    Набор ({left.length}) за {sum} ₽
+                  <button className="btn primary sm" disabled={busy || !shopOpen || paying !== null} onClick={() => buyBundle(sale,sum)}>
+                    Набор ({left.length}) за {sum} HC
                   </button>
                 )}
               </div>
@@ -561,8 +577,8 @@ export function Cosmetics() {
                 {paying?.item === set.bundle ? (
                   <span className="muted small">Ждём оплату…</span>
                 ) : (
-                  <button className="btn primary sm" disabled={busy || !shopOpen || paying !== null} onClick={() => buyBundle(set)}>
-                    Купить за {sum} ₽ {sum < single && <s className="old-price">{single}</s>}
+                  <button className="btn primary sm" disabled={busy || !shopOpen || paying !== null} onClick={() => buyBundle(set,sum)}>
+                    Купить за {sum} HC {sum < single && <s className="old-price">{single}</s>}
                   </button>
                 )}
               </div>
@@ -570,7 +586,7 @@ export function Cosmetics() {
           })}
           {error && <div className="shared-status error">{error}</div>}
           {!error && shown.length === 0 && (
-            <p className="muted small">{filter === 'mine' ? 'Тут появится купленное и надетое' : 'Пусто'}</p>
+            <p className="muted small">{query?'Ничего не найдено. Измените запрос или категорию.':filter === 'mine' ? 'Тут появится купленное и надетое' : 'Пусто'}</p>
           )}
           <div className="shop-grid">
             {shown.map((c) => {
@@ -586,7 +602,7 @@ export function Cosmetics() {
                   <CosmeticThumb item={c} colors={swatch(c)} />
                   <span className="shop-card-name">{c.name}</span>
                   <span className={`shop-card-price ${has(c) ? 'owned' : ''}`}>
-                    <Price c={c} owned={owned.includes(c.id)} />
+                    {!has(c)&&!c.plusOnly&&c.price>0&&<Coin/>}<Price c={c} owned={owned.includes(c.id)} />
                   </span>
                   {c.saleUntil && !has(c) && <span className="shop-card-until">{leftText(c.saleUntil)}</span>}
                   {on && (
@@ -598,9 +614,9 @@ export function Cosmetics() {
               )
             })}
           </div>
-          <ThemesShop themes={themes} owned={plus?.active ? [...owned, ...themes.map((t) => t.id)] : owned} busy={busy} paying={paying?.item ?? null} onBuy={(t) => void buy(t)} />
+
         </section>
-      </div>
+      </div>}
     </div>
   )
 }
@@ -639,6 +655,7 @@ function PurchaseHistory({
   useEffect(load, [load])
 
   const name = (p: Purchase) => {
+    if(p.item==='coins')return 'Пополнение кошелька HytCoin'
     if (p.item === PLUS_ITEM) return 'Hytpotchi Plus · 30 дней'
     const bundle = sales.find((s) => s.bundle === p.item)
     if (bundle) return `Набор «${bundle.name}»`
@@ -687,7 +704,7 @@ function PurchaseHistory({
                   </strong>
                   <span className="muted small">
                     {when(p.created)}
-                    {!p.from && ` · ${p.sum} ₽`}
+                    {!p.from && ` · ${p.sum} ${p.coins?'HC':'₽'}`}
                     {p.to && ` · подарок для ${p.to}`}
                     {p.from && ` · подарок от ${p.from}`}
                   </span>
@@ -721,9 +738,9 @@ function Price({ c, owned }: { c: CosmeticDef; owned: boolean }) {
   if (c.basePrice && c.basePrice > c.price) {
     return (
       <>
-        <s className="old-price">{c.basePrice}</s> {c.price} ₽
+        <s className="old-price">{c.basePrice}</s> {c.price} HC
       </>
     )
   }
-  return <>{c.price} ₽</>
+  return <>{c.price} HC</>
 }

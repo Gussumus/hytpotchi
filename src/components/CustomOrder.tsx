@@ -2,11 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../lib/ipc'
 import { useStore } from '../store'
 import { ORDER_PRICES, ORDER_STEPS, ORDER_TERMS, ORDER_TYPES, orderDate, orderStep, orderTypeLabel, TERMS_VERSION, type CustomOrder } from '../lib/orders'
-import { Modal } from './Modal'
+import { ShopArt } from './ShopArt'
+import { Box,History,RefreshCw } from 'lucide-react'
 import '../styles-orders.css'
 
 /** «Свой предмет»: плашка с условиями, заявка и ход текущего заказа */
-export function CustomOrderModal({ accountId, onClose }: { accountId: string; onClose: () => void }) {
+export function CustomOrders({accountId,purchases}:{accountId:string;purchases:()=>void}){
   const toast = useStore((s) => s.toast)
   const [orders, setOrders] = useState<CustomOrder[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -31,6 +32,7 @@ export function CustomOrderModal({ accountId, onClose }: { accountId: string; on
     setBusy(true)
     try {
       await api.referral(accountId, action, body)
+      window.dispatchEvent(new Event('wallet-change'))
       toast('success', done)
     } catch (e) {
       toast('error', (e as Error).message)
@@ -43,7 +45,11 @@ export function CustomOrderModal({ accountId, onClose }: { accountId: string; on
   const past = orders?.filter((o) => o !== open) ?? []
 
   return (
-    <Modal title="Свой предмет" subtitle="Личный заказ 3D-косметики" onClose={onClose}>
+    <div className="hc-orders">
+      <section>
+        <div className="hc-order-title"><Box size={18}/><strong>{open?'Текущая заявка':'Новая заявка'}</strong>
+          <button className="btn ghost sm" disabled={busy} onClick={()=>void load()}><RefreshCw size={14}/> Обновить</button>
+        </div>
       {error ? (
         <p className="muted">{error}</p>
       ) : !orders ? (
@@ -52,7 +58,7 @@ export function CustomOrderModal({ accountId, onClose }: { accountId: string; on
         <OpenOrder
           order={open}
           busy={busy}
-          onAccept={() => void act('orders/accept', { id: open.id, price: open.price }, 'Цена подтверждена')}
+          onAccept={() => void act('orders/accept', { id: open.id, price: open.price, coins:true }, 'Заказ оплачен')}
           onCancel={() => void act('orders/cancel', { id: open.id }, 'Заказ отменён')}
           onRefresh={() => void load()}
         />
@@ -68,45 +74,14 @@ export function CustomOrderModal({ accountId, onClose }: { accountId: string; on
             )
           }}
         >
-          <div className="order-terms" role="note">
-            <strong>Соглашение о заказе</strong>
-            <ul>
-              {ORDER_TERMS.map((t) => (
-                <li key={t}>{t}</li>
-              ))}
-            </ul>
-            <p>Отправляя заявку, вы соглашаетесь с этими условиями.</p>
+
+          <div className="hc-types" aria-label="Что заказываете" role="group">
+            {ORDER_TYPES.map(t=><button type="button" key={t.id} aria-pressed={type===t.id} onClick={()=>setType(t.id)}>
+              <ShopArt kind={t.id}/>{t.id==='float'?'Над головой':t.label}
+            </button>)}
           </div>
-          <table className="order-prices">
-            <thead>
-              <tr>
-                <th>Что</th>
-                <th>Обычный</th>
-                <th>Эксклюзив</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ORDER_PRICES.map((p) => (
-                <tr key={p.id}>
-                  <td>{p.label}</td>
-                  <td>{p.price} ₽</td>
-                  <td>{p.exclusive} ₽</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
           <label className="field">
-            <span>Что заказываете</span>
-            <select value={type} onChange={(e) => setType(e.target.value)}>
-              {ORDER_TYPES.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Описание</span>
+            <span>Описание <small>{desc.length} / 1500</small></span>
             <textarea rows={4} maxLength={1500} value={desc} placeholder="Как должно выглядеть, какие цвета, что важно" onChange={(e) => setDesc(e.target.value)} />
           </label>
           <label className="field">
@@ -117,24 +92,36 @@ export function CustomOrderModal({ accountId, onClose }: { accountId: string; on
             <input type="checkbox" checked={exclusive} onChange={(e) => setExclusive(e.target.checked)} />
             Эксклюзив: только у меня
           </label>
-          <span className="muted small">Отправляя заявку, вы принимаете условия выше.</span>
+          <span className="muted small">Отправляя заявку, вы принимаете условия заказа.</span>
           <button className="btn primary" type="submit" disabled={busy || desc.trim().length < 10}>
             {busy ? 'Отправляем…' : 'Отправить заявку'}
           </button>
         </form>
       )}
-      {past.length > 0 && (
+      </section>
+      <aside>
+        <div className="hc-order-title"><History size={18}/><strong>История заявок · {past.length}</strong>
+          <button className="btn ghost sm" onClick={purchases}>Мои покупки</button>
+        </div>
         <div className="order-past">
-          <strong>Прошлые заказы</strong>
+          {orders&&!past.length&&<small>Здесь появятся выполненные и отменённые заказы.</small>}
           {past.map((o) => (
             <div key={o.id} className="muted small">
-              {orderDate(o.created)} · {orderTypeLabel(o.type)} · {o.status === 'done' ? 'выдан' : 'отменён'}
-              {o.refund ? (o.refunded ? ` · вернули ${o.refund} ₽` : ` · вернём ${o.refund} ₽`) : ''}
+              <strong>{o.desc}</strong><br/>{orderDate(o.created)} · {orderTypeLabel(o.type)} · {o.status === 'done' ? 'выдан' : 'отменён'}
+              {o.refund ? (o.refunded ? ` · вернули ${o.refund} HC` : ` · вернём ${o.refund} HC`) : ''}
             </div>
           ))}
         </div>
-      )}
-    </Modal>
+        <h3>Стоимость <small>HytCoin</small></h3>
+        <table className="order-prices">
+          <thead><tr><th>Предмет</th><th>Обычный</th><th>Эксклюзив</th></tr></thead>
+          <tbody>{ORDER_PRICES.map(p=><tr key={p.id} className={p.id===type?'hc-chosen':''}><td>{p.label}</td><td className={!exclusive?'hc-cost':''}>{p.price}</td><td className={exclusive?'hc-cost':''}>{p.exclusive}</td></tr>)}</tbody>
+        </table>
+        <div className="order-terms" role="note"><strong>Условия заказа</strong>
+          <ul>{ORDER_TERMS.map(t=><li key={t}>{t}</li>)}</ul>
+        </div>
+      </aside>
+    </div>
   )
 }
 
@@ -166,23 +153,23 @@ function OpenOrder({
         <strong>
           {orderTypeLabel(order.type)}
           {order.exclusive ? ' · эксклюзив' : ''}
-          {order.price ? ` · ${order.price} ₽` : ''}
+          {order.price ? ` · ${order.price} HC` : ''}
         </strong>
       </p>
       <p className="muted small order-desc">{order.desc}</p>
       {order.status === 'new' && <p>Ждите цену и срок: мы посмотрим заявку.</p>}
-      {order.status === 'priced' && <p>Цена: {order.price} ₽, срок — 14 дней с оплаты.</p>}
-      {order.status === 'agreed' && <p>Напишите в поддержку («Написать админу») — администратор скажет, как оплатить {order.price} ₽.</p>}
+      {order.status === 'priced' && <p>Цена: {order.price} HC, срок — 14 дней с оплаты.</p>}
+      {order.status === 'agreed' && <p>Можно оплатить из кошелька.</p>}
       {order.status === 'work' && order.deadline && <p>Модельер работает. Срок — до {orderDate(order.deadline)}.</p>}
       {order.status === 'review' && <p>Черновик готов. Картинку пришлём в поддержку — там же напишите, если нужна правка.</p>}
       {(order.status === 'work' || order.status === 'review') && order.price > order.paid && (
-        <p>Нужна доплата за правку: {order.price - order.paid} ₽ — через администратора.</p>
+        <p>Нужна доплата за правку: {order.price - order.paid} HC.</p>
       )}
       {order.note && <p className="order-note">{order.note}</p>}
       <div className="row">
-        {order.status === 'priced' && (
+        {(['priced','agreed','work','review'].includes(order.status)&&order.price>order.paid) && (
           <button className="btn primary" disabled={busy} onClick={onAccept}>
-            Согласен, {order.price} ₽
+            Списать {order.price-order.paid} HC
           </button>
         )}
         {order.mayCancel &&

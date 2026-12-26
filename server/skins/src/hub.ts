@@ -45,7 +45,9 @@ import { Referrals, RefError } from './referral.ts'
 import { Smm, SmmError } from './smm.ts'
 import { Ratings, RateError } from './rate.ts'
 import { Shots, ShotError } from './shots.ts'
-import { recordGame, social } from './profile-social.ts'
+import { cleanArt,giftItems } from './profile-custom.ts'
+import { calendar,type Season } from './season.ts'
+import { checkIn, recordGame, social } from './profile-social.ts'
 
 /** Сколько прошлых обращений показывать игроку */
 const MAX_HISTORY = 20
@@ -65,6 +67,7 @@ import { PayClaims } from './payclaim.ts'
 import { Chat, CHAT_PREFIX, ChatError } from './chat.ts'
 import { MAX_PACK as MAX_SHARE, Packs, PacksError } from './packs.ts'
 import { PollError, Polls } from './polls.ts'
+import { changeWallet,coinHistory,type WalletRequest } from './wallet.ts'
 import { PlusIndex } from './plusindex.ts'
 
 export interface StorageLike {
@@ -958,6 +961,57 @@ export class Hub {
       case 'plus/index/import':
         return await this.plusIndex.import(body.entries)
       // Столб оплаты (payclaim.ts): начисляет только застолбивший первым
+      case 'profile/custom':
+      case 'profile/items':
+      case 'profile/grant': {
+        const user=await this.userByNick(cleanNick(body.nick))
+        if(!user||banActive(user.ban,this.now()))throw new HttpError(404,'Игрок недоступен')
+        if(op==='profile/custom'){
+          if(body.art===null){
+            await this.storage.delete('profile-art:'+user.id)
+            return {art:null}
+          }
+          let art
+          try{art=cleanArt(body.art)}catch{throw new HttpError(400,'Проверьте оформление профиля')}
+          await this.storage.put('profile-art:'+user.id,art)
+          return {art}
+        }
+        const key='season:'+user.id
+        const s=calendar(this.now(),await this.storage.get<Season>(key))
+        const added:string[]=[]
+        if(op==='profile/grant'){
+          if(body.uid!==user.id||!Array.isArray(body.items)||!body.items.length||body.items.length>giftItems.length||
+            body.items.some(id=>!giftItems.some(item=>item.id===id)))throw new HttpError(400,'Проверьте получателя и предметы')
+          for(const item of giftItems)if(body.items.includes(item.id)&&!s.owned.includes(item.id)){
+            s.owned.push(item.id)
+            added.push(item.name)
+          }
+          if(added.length){
+            await this.storage.put(key,s)
+            await this.inbox.add(user.id,'gift','В коллекцию профиля добавлены: '+added.join(', '),String(body.by))
+          }
+        }
+        return {nick:user.nick,uid:user.id,owned:s.owned,added}
+      }
+      case 'money/coins':
+      case 'money/adjust': {
+        const target=body.nick?await this.userByNick(cleanNick(body.nick)):undefined
+        if(body.nick&&!target)throw new HttpError(404,'Игрок не найден')
+        if(op==='money/adjust'){
+          const {delta,attempt,reason,by,expected}=body
+          if(!target||target.id!==body.uid||typeof by!=='string'||!by||
+            typeof delta!=='number'||!Number.isSafeInteger(delta)||!delta||
+            typeof expected!=='number'||!Number.isSafeInteger(expected)||
+            typeof attempt!=='string'||!/^[a-f0-9-]{36}$/.test(attempt)||
+            typeof reason!=='string'||reason.trim().length<3||reason.length>180)throw new HttpError(400,'Проверьте игрока, сумму и причину')
+          const result=await changeWallet(this.storage,{uid:target.id,id:'admin-'+attempt,action:delta>0?'credit':'spend',
+            item:delta>0?'Выдача HC':'Списание HC',sum:Math.abs(delta),by,reason:reason.trim(),expected})
+          if(result.error)throw new HttpError(409,result.error)
+        }
+        return {...await coinHistory(this.storage,target?.id,body.before),nick:target?.nick,uid:target?.id}
+      }
+      case 'pay/wallet':
+        return changeWallet(this.storage,body as WalletRequest)
       case 'pay/checkout':
         return this.payClaims.checkout(String(body.key),String(body.cart),body.result as {paymentId:string;url:string}|undefined)
       case 'pay/claim':
@@ -1529,6 +1583,7 @@ export class Hub {
       prev.relay?.hostId !== next.relay?.hostId
     const stored = await this.storage.get<Presence>(`p:${me.id}`)
     if (changed || !stored || next.lastSeen - stored.lastSeen > PERSIST_MS) {
+      await checkIn(this.storage,me.id,next.lastSeen)
       if(prev?.activity && this.visible(prev))await recordGame(this.storage,me.id,prev.activity,next.lastSeen)
       await this.storage.put(`p:${me.id}`, next)
     }
@@ -1944,6 +1999,7 @@ export class Hub {
         case '/api/orders/create':
           return json({ order: await this.orders.create(me, body) })
         case '/api/orders/accept':
+          if(body.coins===true)return json({order:await this.orders.pay(me.id,body.id,body.price)})
           return json({ order: await this.orders.accept(me.id, body.id, body.price) })
         case '/api/orders/cancel':
           return json({ order: await this.orders.cancel(me.id, body.id) })

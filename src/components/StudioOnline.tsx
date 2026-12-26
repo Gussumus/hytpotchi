@@ -4,7 +4,8 @@ import {useEffect,useState,useRef} from 'react'
 import {api,openExternal,on,isTauri,type PackReview} from '../lib/ipc'
 import type {Instance,StudioProject} from '../lib/types'
 import {RepairModal} from './InstanceTools'
-import {rememberTab,useStore} from '../store'
+import { useWallet } from './Wallet'
+import {rememberTab,useStore,activeAccount} from '../store'
 import {archiveDependencyProblem,archiveProfile,canRepairPack,profileTitle,publicationError,unsupportedProfile,type MarketStand} from '../lib/creatorMarket'
 import './StudioAdvanced.css'
 
@@ -110,6 +111,8 @@ function PublicationSteps({step,free=false}:{step:number;free?:boolean}){
 }
 
 export function StudioOnline({inst,project,view}:{inst?:Instance;project?:StudioProject;view?:'catalog'|'review'}){
+ const account=useStore(activeAccount)
+ const wallet=useWallet(view?undefined:account?.id)
  const navigate=useStore(s=>s.setScreen)
  const openCatalog=()=>{rememberTab('hyt.catalogSource','community');navigate('content')}
  const openReview=()=>{rememberTab('hyt.adminTab','creator');navigate('admin')}
@@ -274,6 +277,7 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
  const send=(body:Record<string,unknown>)=>run(async()=>{
    const r=await api.creator<{url?:string;state?:string;code?:string}>(body)
    if(r.code)setCoupon(r.code)
+   if(body.action==='pay')window.dispatchEvent(new Event('wallet-change'))
    if(r.url&&body.action==='pay'&&r.url.startsWith('https://'))await openExternal(r.url)
    notify(r.state?states[r.state]:'Сохранено')
  })
@@ -357,6 +361,7 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
    </section>}
  </div>
  return <section className="sa-panel studio-market">
+   {wallet.panel}
    <div className="sa-line studio-heading"><strong>{view==='review'?'Заявки на сборки':view==='catalog'?'Сборки сообщества':'Creator Market'}</strong>
      <button className="btn ghost sm" disabled={busy} onClick={()=>void run(async()=>{})}>Обновить</button>
      {busy&&!progress&&'Подключение…'}
@@ -440,7 +445,7 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
            <option value="">Новая публикация</option>
            {data.mine.filter(p=>p.state==='live').map(p=><option key={p.id} value={p.id}>Обновить {p.name} бесплатно</option>)}
          </select>
-         <p>{previous?'Обновление бесплатно':data.base?data.rate?'Предварительно от '+data.base+' ₽ + '+data.rate+' ₽ за МБ. Цена подтверждается отдельно.':'Публикация стоит '+data.base+' ₽ после одобрения. Размер архива не влияет на цену.':'Тариф пока не задан'}</p>
+         <p>{previous?'Обновление бесплатно':data.base?data.rate?'Предварительно от '+data.base+' HC + '+data.rate+' HC за МБ. Цена подтверждается отдельно.':'Публикация стоит '+data.base+' HC после одобрения. Размер архива не влияет на цену.':'Тариф пока не задан'}</p>
          {data.uploadsEnabled===false&&<p role="status">Приём сборок пока закрыт. Профиль и каталог доступны.</p>}
          <button className="btn ghost sm" disabled={busy||reading} onClick={()=>{
            if(!cached||confirm('Заменить сохранённую копию новым экспортом?'))void run(prepare)
@@ -515,13 +520,13 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
        {data.mine.map(r=><article className="sa-panel" key={r.id}>
          <strong>{r.name} · {r.version} · {r.cancelRequested?'Ожидаем закрытия счёта':states[r.state]}</strong>
          {['review','quote','pending','live'].includes(r.state)&&<PublicationSteps step={r.state==='review'?3:r.state==='live'?6:4} free={r.state==='live' && !r.paidAt}/>}
-         <small>Начали скачивание {r.starts??0} · Установок {r.downloads??0} · {r.paidAt?'Оплачено '+r.price+' ₽':''}</small>
+         <small>Начали скачивание {r.starts??0} · Установок {r.downloads??0} · {r.paidAt?'Оплачено '+r.price+' HC':''}</small>
          {r.state==='quote'&&<form onSubmit={e=>{e.preventDefault();void send({action:'redeem',id:r.id,code:new FormData(e.currentTarget).get('code')})}}><input name="code" required placeholder="Код бесплатной публикации"/><button className="btn ghost sm">Применить код</button></form>}
          {r.state==='review'&&<p>Заявка отправлена. Дождитесь решения владельца.</p>}
          {r.state==='quote'&&<p>Одобрено. После оплаты сборку увидят игроки.</p>}
          {r.state==='live'&&<button className="btn ghost sm" onClick={openCatalog}>Посмотреть в каталоге</button>}
          {r.reason&&<span>{r.reason}</span>}<CheckReport report={r.report}/>
-         {r.state==='quote'&&<button className="btn primary sm" onClick={()=>void send({action:'pay',id:r.id,confirm:r.price})}>{isTauri?'Подтвердить цену и перейти к оплате':'Демо · подтвердить оплату'} · {r.price} ₽</button>}
+         {r.state==='quote'&&<button className="btn primary sm" onClick={()=>void send({action:'pay',coins:true,demoId:!isTauri?account?.id:undefined,id:r.id,confirm:r.price})}>{isTauri?'Списать с баланса':'Демо · подтвердить оплату'} · {r.price} HC</button>}
          {(r.state==='quote'||r.state==='pending')&&!r.cancelRequested&&<button className="btn ghost sm" onClick={()=>{
            if(confirm(r.state==='quote'?'Снять заявку на публикацию? Для повторной подачи потребуется проверка.':'Отменить публикацию? Закройте страницу оплаты. Заявка снимется после закрытия неоплаченного счёта. Если платёж пройдёт, сборка будет опубликована.'))
              void send({action:'cancelPayment',id:r.id})

@@ -1,0 +1,50 @@
+.app .hc-shop .page-head:after{background:linear-gradient(90deg,var(--bg) 8%,transparent 90%),var(--hc-scene) center 51%/cover;image-rendering:auto;opacity:.54}
+.hc-shop .page-head .page-head-main p{line-height:1.45}
+.hc-shop .shop-grid{gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr))}
+.hc-shop .shop-card{border-radius:16px;padding:9px;gap:6px;transition:border-color .15s,background .15s}
+.hc-shop .shop-card.selected,.hc-shop .theme-card.on{box-shadow:none;background:rgba(var(--mint-rgb),.07);border-color:var(--mint)}
+.hc-shop .shop-card-name{padding:0 3px;overflow-wrap:anywhere}
+.hc-shop .shop-card-price{display:flex;align-items:center;gap:5px;margin-top:auto;padding:2px 3px}
+.hc-shop .shop-card-price img{width:16px;height:16px}
+.hc-shop .shop-thumb{height:113px;border-radius:11px}
+.hc-search,.hc-search label{display:flex;align-items:center;gap:10px}
+.hc-search{flex-wrap:wrap;margin-bottom:12px}
+.hc-search label{min-width:0;background:var(--glass);border-radius:12px;border:1px solid var(--glass-edge);padding:0 12px;color:var(--muted)}
+.hc-search label:first-child{flex:1;min-width:160px}
+.hc-search input,.hc-search select{width:auto;min-width:0;flex:1;height:38px;border:none;background:transparent;color:var(--text);font:inherit;padding:0}
+.hc-search option{background:var(--bg)}
+.hc-search label:focus-within{border-color:var(--mint)}
+.hc-shop .themes-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px}
+.hc-shop .theme-card{padding:14px;border-radius:18px;gap:13px}
+.hc-shop .theme-card .btn{width:100%;margin-top:auto;justify-content:center}
+.hc-shop .theme-swatch{border-radius:12px;padding:14px;gap:10px;max-height:210px}
+.hc-shop .theme-card-body strong{font-size:16px}
+.hc-shop .plus-screen .plus-modal{max-width:none;gap:16px}
+.hc-shop .plus-status,.hc-shop .plus-box{padding:18px;border-radius:16px}
+.hc-shop .plus-perks{grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:10px}
+.hc-shop .plus-perks li{align-content:start;flex-direction:column;align-items:flex-start;padding:15px;background:var(--glass);border:1px solid var(--glass-edge);border-radius:14px;line-height:1.5;font-size:13px}
+.hc-shop .plus-perks svg{width:19px;height:19px}
+.hc-shop .hc-orders .order-form{gap:14px}
+.hc-types{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.hc-types button{position:relative;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;min-height:96px;font:inherit;font-weight:600;font-size:12px;color:var(--text);background:var(--glass);border:1px solid var(--glass-edge);border-radius:13px;cursor:pointer}
+.hc-types button:hover{border-color:var(--muted)}
+.hc-types button[aria-pressed=true]{border-color:var(--mint);color:var(--mint);background:rgba(var(--mint-rgb),.07)}
+.hc-types img{width:72px;height:66px;object-fit:contain;image-rendering:auto}
+.hc-types button:is(:first-child,:nth-child(2)){background-image:radial-gradient(ellipse at 50% 40%,#91aba955,transparent 71%)}
+.hc-types button:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.hc-orders h3,.hc-orders .field>span{display:flex;justify-content:space-between;align-items:center}
+.hc-orders small{color:var(--muted);font-weight:500;font-size:12px}
+.hc-orders .order-prices{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}
+.hc-orders .order-prices :is(td,th){padding:11px 6px;border-bottom:1px solid var(--glass-edge);text-align:right}
+.hc-orders .order-prices :is(td,th):first-child{text-align:left}
+.hc-orders .order-prices th{font-size:12px;color:var(--muted)}
+.hc-orders .hc-cost{color:var(--mint);font-weight:700}
+.hc-orders .order-terms{line-height:1.55}
+.hc-orders .order-past{padding:12px;background:var(--glass);border-radius:12px}
+.hc-wallet .hc-row small{overflow-wrap:anywhere}
+.hc-wallet .hc-row b{white-space:nowrap}
+.hc-log>div:nth-child(2){line-height:1.45}
+.hc-log small{font-size:11px}
+.hc-log>div:last-child{font-variant-numeric:tabular-nums}
+.hc-admin .hc-controls button{white-space:nowrap}
+@media(max-width:620px){.hc-types{grid-template-columns:repeat(2,minmax(0,1fr))}.hc-orders>section,.hc-orders>aside{padding:12px}.hc-order-title{flex-wrap:wrap}}

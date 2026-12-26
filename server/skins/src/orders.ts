@@ -6,6 +6,7 @@
  * → review (проверка черновика) → done (выдано); из любого, кроме done, — cancelled.
  * Оплата — вручную через администратора: он только отмечает, что деньги пришли.
  */
+import { changeWallet } from './wallet.ts'
 import type { StorageLike } from './hub.ts'
 
 /** Версия условий, которые игрок принимает, отправляя заявку (текст — в лаунчере, src/lib/orders.ts) */
@@ -25,6 +26,7 @@ export type OrderType = (typeof ORDER_TYPES)[number]
 export type OrderStatus = 'new' | 'priced' | 'agreed' | 'work' | 'review' | 'done' | 'cancelled'
 
 export interface Order {
+  coinPayments?:{id:string;sum:number}[]
   id: string
   userId: string
   /** Ник на момент заявки; актуальный подставляет хаб */
@@ -97,7 +99,37 @@ export class Orders {
     return o
   }
 
+  async pay(userId:string,id:unknown,price:unknown){
+    const db=this.storage as StorageLike&{transaction?<T>(fn:(tx:StorageLike)=>Promise<T>):Promise<T>}
+    const run=async(tx:StorageLike)=>{
+      const orders=new Orders(tx,this.now)
+      const o=await orders.own(userId,id)
+      if(!['priced','agreed','work','review'].includes(o.status)||o.price!==price||o.price<=o.paid)throw new OrderError('Обновите заказ перед оплатой')
+      if(o.paid&&!o.coinPayments)throw new OrderError('Старый заказ — обратитесь в поддержку')
+      const sum=o.price-o.paid
+      const payment='model-'+o.id+'-'+o.price
+      const result=await changeWallet(tx,{uid:userId,id:payment,action:'spend',item:'Заказ модели',sum})
+      if(result.error)throw new OrderError(result.error)
+      if(o.status==='priced'||o.status==='agreed'){
+        o.status='work'
+        o.paidAt=this.now()
+        o.deadline=o.paidAt+DEADLINE_DAYS*DAY
+      }
+      o.paid=o.price
+      o.coinPayments=[...(o.coinPayments??[]),{id:payment,sum}]
+      return orders.save(o)
+    }
+    return db.transaction?db.transaction(run):run(db)
+  }
+
   private async save(o: Order) {
+    if(o.status==='cancelled'&&o.coinPayments&&!o.refunded){
+      for(const row of o.coinPayments){
+        const result=await changeWallet(this.storage,{uid:o.userId,action:'reverse',id:row.id,item:'Заказ модели',sum:row.sum})
+        if(result.error)throw new OrderError(result.error)
+      }
+      o.refunded=true
+    }
     o.updated = this.now()
     await this.storage.put(key(o.id), o)
     return o
@@ -161,7 +193,9 @@ export class Orders {
     return this.save(o)
   }
 
-  async cancel(userId: string, id: unknown) {
+  async cancel(userId: string, id: unknown):Promise<Order> {
+    const db=this.storage as StorageLike&{transaction?<T>(fn:(tx:StorageLike)=>Promise<T>):Promise<T>}
+    if(db.transaction)return db.transaction<Order>(tx=>new Orders(tx,this.now).cancel(userId,id))
     const o = await this.own(userId, id)
     if (!playerMayCancel(o, this.now())) throw new OrderError('Этот заказ уже не отменить: черновик готов')
     o.status = 'cancelled'
@@ -173,7 +207,9 @@ export class Orders {
    * Действия администратора: price {price} | paid | review | revise {ours?} | note {note} |
    * cancel | refunded
    */
-  async staff(id: unknown, action: unknown, body: Record<string, unknown>) {
+  async staff(id: unknown, action: unknown, body: Record<string, unknown>):Promise<Order> {
+    const db=this.storage as StorageLike&{transaction?<T>(fn:(tx:StorageLike)=>Promise<T>):Promise<T>}
+    if(action==='cancel'&&db.transaction)return db.transaction<Order>(tx=>new Orders(tx,this.now).staff(id,action,body))
     const o = await this.get(id)
     const need = (ok: boolean) => {
       if (!ok) throw new OrderError('На этом шаге так нельзя — обновите список')

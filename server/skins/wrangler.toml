@@ -73,6 +73,7 @@ service = "hytpotchi-creator-check"
 CREATOR_BASE_RUB = "199"
 CREATOR_MB_RUB = "0"
 CREATOR_PAYMENTS = "enabled"
+COIN_STORE = "enabled"
 # Only deploy this configuration on Workers Free. Account-wide allowance is shared.
 AI_PROVIDER = "workers-free"
 AI_DAILY_NEURONS = "9000"
