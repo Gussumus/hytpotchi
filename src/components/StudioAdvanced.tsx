@@ -117,7 +117,7 @@ export function StudioAdvanced({inst,project,onClose}:Props) {
       <h2>{inst.name}</h2><span className="tag strong">Продвинутый режим</span>
       <span className="muted">{inst.gameVersion} · {inst.loader??'Vanilla'}</span>
     </div>
-    <div className="sa-line">
+    <div className="sa-line studio-tabs">
       {tabs.map(t=><button key={t} disabled={busy||dirty} className={'btn sm '+(tab===t?'primary':'ghost')} onClick={()=>switchTab(t)}>{t}</button>)}
       {busy && <span role="status">Работаем…</span>}
       {doc && <>

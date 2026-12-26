@@ -38,7 +38,7 @@ export default function App() {
   }, [init])
 
   return (
-    <div className="app">
+    <div className="app" data-page={screen}>
       <AppBackground />
       <Titlebar />
       <UpdateBar />

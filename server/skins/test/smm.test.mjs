@@ -319,6 +319,72 @@ acc[1].created -= 31 * 86_400_000
 hubStore.set(acc[0], acc[1])
 assert.equal((await call('/api/promo/enter', { code: 'STREAM2' }, oldUser)).status, 409)
 
+// STARLOCS is the only promotional bundle; use a test-only catalog item, never a production grant.
+{
+  const { owned } = await import('../src/shop.ts')
+  const { plusRecord, extendPlus } = await import('../src/plus.ts')
+  const paidUser = await register('PromoPaid')
+  const firstUser = await register('PromoFirst')
+  const invalidUser = await register('PromoInvalid')
+  const foreignUser = await register('PromoForeign')
+  const retryUser = await register('PromoRetry')
+  const day = 86_400_000
+  assert.equal((await admin('smm/blogger/set', { nick: 'Streamer', code: 'STARLOCS' }, boss)).status, 200)
+  // Missing cosmetic config must not consume the code.
+  assert.equal((await call('/api/promo/enter', { code: 'STARLOCS' }, firstUser)).status, 503)
+  assert.equal((await call('/api/promo/me', {}, firstUser)).body.canEnter, true)
+  const originalCatalog = await env.SKINS.get('models:index')
+  await env.SKINS.put('models:index', JSON.stringify([{ id: 'end_hatt', name: 'Dragon head test model', slot: 'head', price: 99, rev: 1, meshes: [], files: [], by: 'test', at: Date.now() }]))
+  assert.equal((await call('/api/promo/enter', { code: 'STARLOCS' })).status, 401)
+  assert.equal((await call('/api/promo/enter', { code: 'NOPE', rewardItem: 'horns' }, invalidUser)).status, 404)
+  assert.equal((await call('/api/promo/enter', { code: 'STARLOCS' }, blogger)).status, 400)
+  assert.equal((await call('/api/promo/enter', { code: 'STARLOCS' }, oldUser)).status, 409)
+  const before = Date.now()
+  assert.equal((await call('/api/promo/enter', { code: ' starlocs ', rewardItem: 'crown' }, firstUser)).status, 200)
+  assert.deepEqual(await owned(env, 'PromoFirst'), ['end_hatt'])
+  const first = await plusRecord(env, 'PromoFirst')
+  assert.ok(first.until >= before + day && first.until <= Date.now() + day)
+  assert.equal(first.paidUntil, 0)
+  assert.equal(first.history.length, 1)
+  assert.equal(first.history[0].days, 1)
+  assert.equal(first.history[0].by, 'STARLOCS')
+  assert.equal((await call('/api/promo/enter', { code: 'STARLOCS' }, firstUser)).status, 409)
+  await Promise.all([call('/api/promo/me', {}, firstUser), call('/api/promo/me', {}, firstUser)])
+  assert.equal((await plusRecord(env, 'PromoFirst')).until, first.until)
+  assert.deepEqual(await owned(env, 'PromoFirst'), ['end_hatt'])
+  // Active subscribers keep their paid time; promotional day extends existing active access.
+  const paid = await extendPlus(env, 'PromoPaid', 5, { kind:'admin', by:'test' })
+  assert.equal((await call('/api/promo/enter', { code: 'STARLOCS' }, paidUser)).status, 200)
+  const after = await plusRecord(env, 'PromoPaid')
+  assert.equal(after.until, paid.until + day)
+  assert.equal(after.paidUntil, paid.paidUntil)
+  // Simulate transient failure after valid promo attribution but before the Plus write.
+  const put = env.SKINS.put
+  env.SKINS.put = async (key, val) => { if (key === 'plus:promoretry') throw new Error('test-only write failure'); return put(key, val) }
+  assert.equal((await call('/api/promo/enter', { code: 'STARLOCS' }, retryUser)).status, 200)
+  assert.deepEqual(await owned(env, 'PromoRetry'), ['end_hatt'])
+  assert.equal((await plusRecord(env, 'PromoRetry')).until, 0)
+  env.SKINS.put = put
+  const account = [...hubStore.values()].find((v) => v?.nick === 'PromoRetry' && v.promoReward)
+  const leaseKey = `smm:prize:${account.id}`
+  assert.ok(hubStore.get(leaseKey)?.lease)
+  hubStore.set(leaseKey, { ...hubStore.get(leaseKey), until: 0 })
+  await call('/api/promo/me', {}, retryUser)
+  assert.equal((await plusRecord(env, 'PromoRetry')).history.length, 1)
+  assert.equal(hubStore.get(leaseKey).done, true)
+  // Existing activations aren't backfilled, and ordinary codes cannot be supplied a reward item.
+  await call('/api/promo/me', {}, viewer)
+  assert.equal((await plusRecord(env, 'Viewer')).history.length, 0)
+  assert.equal((await admin('smm/blogger/set', { nick: 'Streamer', code: 'STREAM2' }, boss)).status, 200)
+  assert.equal((await call('/api/promo/enter', { code: 'STREAM2', rewardItem: 'horns' }, foreignUser)).status, 200)
+  assert.deepEqual(await owned(env, 'PromoForeign'), [])
+  assert.equal((await plusRecord(env, 'PromoForeign')).history.length, 0)
+  if (originalCatalog === null) await env.SKINS.delete('models:index')
+  else await env.SKINS.put('models:index', originalCatalog)
+  await (await import('../src/cosmetics-custom.ts')).exclusiveIds(env)
+  console.log('STARLOCS: verified reward, active Plus, retries and ordinary codes')
+}
+
 // ---------- Оценка обновления (ROADMAP 30) ----------
 assert.equal((await call('/api/rate/vote', { version: '2.9.0', vote: 'up' })).status, 401, 'только с аккаунтом')
 assert.equal((await call('/api/rate/vote', { version: 'x', vote: 'up' }, viewer)).status, 400)

@@ -101,7 +101,7 @@ import { BG_PART, BG_TYPES, MAX_BG, type Designer, type Theme } from './themes.t
 import { cleanFilter, filterRows, toCsv, totals, type LedgerRow } from './money.ts'
 import { cancelRefund, finishRefund, owned, paymentRecord, paymentsOf, setOwned, settle, ShopError, startRefund, type ShopEnv } from './shop.ts'
 import { publishPost } from './smm-publish.ts'
-import { plusAdminCard, plusAdminConfig, plusAdminGrant, plusAdminList, PlusError, plusOf, validAnimatedCape, validCapePng } from './plus.ts'
+import { plusAdminAdjust, plusAdminCard, plusAdminConfig, plusAdminGrant, plusAdminList, PlusError, plusOf, validAnimatedCape, validCapePng } from './plus.ts'
 import { autoShare } from './smm-auto.ts'
 import { BadgeError, badgesOf, setManual } from './badges.ts'
 import type { Channel, ChannelConfig, Post } from './smm.ts'
@@ -1246,6 +1246,14 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         const plusRows = rows.filter((x) => x.item === 'plus_30d')
         const t = totals(plusRows, plusRows)
         return json({ ...r, income: { month: t.month.net, year: t.year.net, count: t.month.count } })
+      }
+      case 'plus/adjust': {
+        const nick = String(body.nick ?? '').trim()
+        if (!NAME_RE.test(nick)) return json({ error: 'Некорректный ник' }, 400)
+        const rec = await plusAdminAdjust(env, nick, body.days, body.expected, role.nick)
+        const text = body.days === 0 ? 'Администратор отключил Plus' : 'Новый остаток Plus — ' + body.days + ' дн.'
+        await hubAdmin(env, 'notify', { nick, kind: 'gift', text }).catch(() => {})
+        return json({ nick, until: rec.until })
       }
       case 'plus/grant': {
         const target = String(body.nick ?? '').trim()

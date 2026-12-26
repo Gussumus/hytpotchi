@@ -1,0 +1,44 @@
+.studio-tools,.studio-tabs,.studio-stats,.plus-change,.screen.wizard .wizard-steps {
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  background:color-mix(in srgb,var(--bg) 82%,transparent);
+  border:1px solid var(--glass-edge);border-radius:16px;padding:12px;
+}
+.studio-home .studio-tools {margin-bottom:14px}
+.studio-tools strong {margin-right:auto}
+.studio-tools input {flex:1 1 190px}
+.studio-tools :is(input,select),.plus-change input {
+  background:var(--glass);border:1px solid var(--glass-edge);border-radius:10px;
+  padding:10px;color:var(--text);min-width:0;font:inherit;font-size:13px;
+}
+.studio-tools option {background:var(--bg)}
+.studio-home .studio-source>svg {
+  width:44px;height:44px;padding:10px;border-radius:13px;
+  background:color-mix(in srgb,var(--mint) 12%,transparent)
+}
+.studio-home .studio-source,.studio-home .studio-card,.sa .sa-panel,.screen.wizard .wizard-group {
+  background:linear-gradient(115deg,color-mix(in srgb,var(--mint) 6%,transparent),transparent 55%),var(--glass);
+  border:1px solid var(--glass-edge);border-radius:18px;padding:16px;
+}
+.studio-home .studio-card:hover,.studio-home .studio-source:enabled:hover,.sa article.sa-panel:focus-within {
+  border-color:var(--mint)
+}
+.studio-home .studio-card .studio-art {border-radius:14px;overflow:hidden}
+.sa .studio-market {overflow:visible;padding:0;border:none;background:none}
+.sa .studio-market .sa-line {flex-wrap:wrap}
+.sa .studio-heading {padding:5px 0;gap:12px}
+.sa .studio-heading strong {font-size:18px;letter-spacing:-.4px;margin-right:auto}
+.sa .studio-market details>summary {padding:6px 0;color:var(--mint);font-weight:600}
+.sa .studio-market details>article {margin-top:12px}
+.sa .studio-stats {display:grid;grid-template-columns:repeat(auto-fit,minmax(98px,1fr));padding:0;background:none;border:none}
+.studio-stats>div {display:grid;gap:6px;background:var(--glass);border:1px solid var(--glass-edge);border-radius:14px;padding:12px}
+.studio-stats>div:first-child,.studio-tabs .primary,.screen.wizard .wizard-steps .on {
+  box-shadow:inset 0 0 0 1px var(--mint)
+}
+.studio-stats strong {font-size:20px;font-variant-numeric:tabular-nums;color:var(--mint)}
+.sa .studio-market progress {width:100%;height:8px;accent-color:var(--mint)}
+.screen.wizard .wizard-steps li {padding:8px 12px;border-radius:12px;flex:1 0 auto}
+.screen.wizard .wizard-steps .on {background:color-mix(in srgb,var(--mint) 10%,transparent)}
+.plus-change {align-items:stretch;flex-direction:column;margin:12px 0;border-color:var(--mint);scroll-margin:20px}
+.plus-change input {width:80px}
+.plus-change .danger {background:#a63446;color:white}
+.plus-admin .purchases li {flex-wrap:wrap}

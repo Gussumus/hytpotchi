@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Account } from '../lib/types'
 import { hashString, ACCENTS } from '../lib/format'
+import { useLocalArt } from '../lib/localArt'
 
 /** Голова из PNG-скина: лицо + второй слой (шлем/волосы) */
 function SkinHead({ src, size }: { src: string; size: number }) {
@@ -23,12 +24,16 @@ function SkinHead({ src, size }: { src: string; size: number }) {
 /** Аватар игрока: голова скина Microsoft, офлайн-скин из библиотеки или цветная буква */
 export function Avatar({ account, size = 32 }: { account: Account | null; size?: number }) {
   const [failed, setFailed] = useState(false)
+  const [photo] = useLocalArt('avatar', account?.id)
   if (!account) {
     return (
       <div className="avatar avatar-empty" style={{ width: size, height: size }}>
         ?
       </div>
     )
+  }
+  if (photo?.startsWith('data:image/')) {
+    return <img className="avatar" style={{ imageRendering: 'auto' }} width={size} height={size} alt="" src={photo} />
   }
   if (account.offlineSkin) {
     return <SkinHead src={account.offlineSkin} size={size} />

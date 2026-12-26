@@ -105,10 +105,15 @@ function Projects() {
     })
   }
 
+  const [query, search] = useState('')
+  const [sort, order] = useState('recent')
   const rows = (projects ?? []).flatMap((project) => {
     const inst = instances.find((i) => i.id === project.instanceId)
     return inst ? [{ project, inst }] : []
   })
+  const visible = rows.filter(({inst,project}) =>
+    [inst.name,inst.gameVersion,loaderName(inst.loader),project.description].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+  ).sort((a,b)=>sort==='recent' ? Date.parse(b.project.updatedAt)-Date.parse(a.project.updatedAt) : a.inst.name.localeCompare(b.inst.name,'ru'))
   const free = instances.filter((i) => !projects?.some((p) => p.instanceId === i.id))
   const edited = rows.find((r) => r.inst.id === editing)
   const active = rows.find((r) => r.inst.id === advanced)
@@ -116,7 +121,7 @@ function Projects() {
   if (active) return <StudioAdvanced {...active} onClose={() => { setAdvanced(null); void reload() }} />
 
   return (
-    <div className="screen">
+    <div className="screen studio-home">
       <PageHead icon={<IconStudio size={22} />} title="Modpack Studio" subtitle="Создавайте сборки бесплатно. Проекты хранятся на этом компьютере.">
         <button className="btn ghost sm" onClick={()=>setMarket(true)}>Creator Market</button>
         <button className="btn primary" onClick={startWizard}>
@@ -158,8 +163,17 @@ function Projects() {
           Создайте новый проект или возьмите готовую сборку: она останется на месте и будет работать как раньше.
         </EmptyState>
       )}
+      {!!rows.length && <div className="studio-tools">
+        <strong>Мои проекты · {visible.length} / {rows.length}</strong>
+        <input type="search" aria-label="Поиск проектов" placeholder="Название, версия или загрузчик" value={query} onChange={e=>search(e.target.value)}/>
+        <select aria-label="Порядок проектов" value={sort} onChange={e=>order(e.target.value)}>
+          <option value="recent">Сначала недавние</option><option value="name">По названию</option>
+        </select>
+        {!!query && <button className="btn ghost sm" onClick={()=>search('')}>Сбросить</button>}
+      </div>}
+      {!!rows.length && !visible.length && <p className="muted">По запросу ничего не нашлось.</p>}
       <div className="studio-list">
-        {rows.map(({ project, inst }) => (
+        {visible.map(({ project, inst }) => (
           <article key={inst.id} className="studio-card">
             <div className="studio-art">
               <InstanceArt inst={inst} cols={14} rows={14} />

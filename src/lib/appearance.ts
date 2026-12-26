@@ -1,4 +1,5 @@
 import { convertFileSrc } from '@tauri-apps/api/core'
+import { scenes } from './localArt'
 import type { Screen } from '../store'
 
 /** Свой фон, сохранённый бэкендом в <данные>/backgrounds */
@@ -81,6 +82,7 @@ export const PRESETS: Preset[] = [
     name: 'Стандартный',
     css: 'radial-gradient(900px 500px at 85% -10%, rgba(61,220,132,.09), transparent 60%), radial-gradient(700px 500px at -10% 110%, rgba(79,140,255,.07), transparent 60%), #0a0c10',
   },
+  ...scenes.map(({ id, name, url }) => ({ id, name, css: `url("${url}") 68% center / cover no-repeat` })),
   {
     id: 'accent',
     name: 'Под акцент',

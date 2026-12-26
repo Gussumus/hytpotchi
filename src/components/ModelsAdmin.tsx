@@ -6,6 +6,8 @@ import type { CosmeticDef, CosmeticMeshPart } from '../lib/types'
 import { buildCosmetic, DEFAULT_SETTINGS, loadModel, naturalScale, type ImportResult, type ImportSettings, type LoadedModel } from '../lib/meshImport'
 import { ConfirmButton, Empty, Failed, Loading, PanelHead, RefreshButton } from './AdminUi'
 import { SkinViewer3D } from './SkinViewer3D'
+import { ModelTransform } from './ModelTransform'
+import { Crown, Ear, Glasses, Backpack, Spline, Orbit } from 'lucide-react'
 import { IconCheck, IconPackage, IconPencil, IconPlus, IconSend, IconShirt, IconTrash, IconUpload, IconX } from './Icons'
 import '../styles-models.css'
 
@@ -126,6 +128,12 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
   const [catalog, setCatalog] = useState<CosmeticDef[]>([])
   const [draft, setDraft] = useState<Draft | null>(null)
   const [model, setModel] = useState<LoadedModel | null>(null)
+  const [placement, setPlacement] = useState<Preset | null>(null)
+  const formRef = useRef<HTMLFormElement>(null)
+  const editing = !!draft
+  useEffect(() => {
+    if (editing) formRef.current?.scrollIntoView({ block: 'start' })
+  }, [editing])
   const [reading, setReading] = useState(false)
   const [result, setResult] = useState<ImportResult | null>(null)
   const [building, setBuilding] = useState(false)
@@ -171,6 +179,7 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
   useEffect(() => {
     if (!model || !draft) {
       setResult(null)
+      setBuilding(false)
       return
     }
     let cancelled = false
@@ -188,7 +197,7 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
           setBuildError(e.message)
         })
         .finally(() => !cancelled && setBuilding(false))
-    }, 350)
+    }, 140)
     return () => {
       cancelled = true
       window.clearTimeout(timer)
@@ -197,6 +206,7 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
   }, [model, settingsKey])
 
   function startNew() {
+    setPlacement(null)
     setDraft({ id: '', name: '', slot: 'head', spot: 'auto', price: 0, settings: { ...DEFAULT_SETTINGS, ...PRESETS[0].set }, existing: null })
     setAsDraft(false)
     setModel(null)
@@ -205,6 +215,7 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
   }
 
   function startEdit(m: StoredModel) {
+    setPlacement(null)
     const part = m.meshes[0]
     setDraft({
       id: m.id,
@@ -234,9 +245,10 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
       const m = await loadModel([...list])
       setModel(m)
       // Посадка и размер — по имени файла и размеру модели (потом можно поправить)
-      const preset = presetFor(m.name)
+      const preset = placement ?? presetFor(m.name)
       const placed = {
         ...draft,
+        name: draft.name || m.name.replace(/\.(glb|gltf)$/i, '').replace(/[_-]+/g,' ').slice(0,40),
         slot: preset.slot,
         ...(preset.spot && { spot: preset.spot }),
         settings: { ...applyPreset(preset, draft.settings, m), excludeNodes: [] },
@@ -282,7 +294,7 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
               : ''
 
   async function save() {
-    if (!draft || problem) return
+    if (!draft || problem || reading || saving) return
     setSaving(true)
     try {
       const payload = result
@@ -371,12 +383,6 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
 
   const s = draft?.settings
   const setS = (patch: Partial<ImportSettings>) => draft && setDraft({ ...draft, settings: { ...draft.settings, ...patch } })
-  const vec = (key: 'at' | 'rotate' | 'anchor', k: number, v: number) => {
-    if (!s) return
-    const next = [...s[key]] as V3
-    next[k] = v
-    setS({ [key]: next })
-  }
 
   return (
     <section className="settings-block">
@@ -397,6 +403,7 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
 
       {draft && s && (
         <form
+          ref={formRef}
           className="admin-form models-form"
           onSubmit={(e) => {
             e.preventDefault()
@@ -405,9 +412,32 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
         >
           <div className="admin-form-title admin-form-wide">{draft.existing ? `Изменить «${draft.existing.name}»` : 'Новая модель'}</div>
 
+          {(!draft.existing || model) && (
+          <div className="field admin-form-wide">
+            <span>Куда надеть</span>
+            <div className="models-presets">
+              {PRESETS.map((p,i) => {
+                const Glyph=[Crown,Ear,Glasses,Backpack,Spline,Orbit][i]
+                return (
+                <button
+                  type="button"
+                  key={p.id}
+                  className={`btn ghost sm ${draft.slot === p.slot && s.bone === p.set.bone && s.at[1] === p.set.at[1] ? 'on' : ''}`}
+                  onClick={() => {
+                    setPlacement(p)
+                    setDraft({ ...draft, slot: p.slot, spot: p.spot ?? 'auto', settings: applyPreset(p, s, model) })
+                  }}
+                >
+                  <Glyph size={19}/>{p.label}
+                </button>
+              )})}
+            </div>
+          </div>
+
+          )}
           <div className="models-preview admin-form-wide">
             <div className="models-stage">
-              <SkinViewer3D src={null} slim={false} cosmetics={preview} meshLoader={result?.preview.load} height={300} />
+              <SkinViewer3D modelEditor src={null} slim={false} cosmetics={preview} meshLoader={result?.preview.load} height={285} />
               {(reading || building) && (
                 <span className="models-stage-busy">
                   <span className="spinner xs" /> {reading ? 'Читаем файл…' : 'Собираем…'}
@@ -426,8 +456,9 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
                 hidden
                 onChange={(e) => void pickFiles(e.target.files)}
               />
-              <button type="button" className="btn sm" disabled={reading} onClick={() => fileInput.current?.click()}>
-                <IconUpload size={15} /> {model ? 'Другой файл' : 'Выбрать файл'}
+              <button type="button" className="models-pick" disabled={reading || saving} onClick={() => fileInput.current?.click()}>
+                <IconUpload size={19} /> <span>{model ? 'Заменить файл' : 'Выбрать GLB или glTF'}
+                <small>Для glTF выбери вместе модель, BIN и текстуры</small></span>
               </button>
               {model && <span className="muted small models-file-name">{model.name}</span>}
               {result && (
@@ -437,6 +468,15 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
                 </span>
               )}
               {buildError && <Failed error={buildError} />}
+              {(!draft.existing || model) && <>
+                <ModelTransform settings={s} update={setS} />
+                <label className="model-size">
+                  {s.fit.axis === 'scale' ? 'Множитель' : 'Размер, px'}
+                  <input type="range" min="0.1" max="64" step="0.1" value={s.fit.size}
+                    onChange={e=>setS({fit:{...s.fit,size:e.target.valueAsNumber}})}/>
+                  <output>{s.fit.size}</output>
+                </label>
+              </>}
             </div>
           </div>
 
@@ -492,22 +532,6 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
             <div className="muted small admin-form-wide">Сохраним с новыми названием, ценой и местом. Чтобы поменять саму модель или её посадку — выберите файл заново.</div>
           ) : (
           <>
-          <div className="field admin-form-wide">
-            <span>Куда надеть</span>
-            <div className="models-presets">
-              {PRESETS.map((p) => (
-                <button
-                  type="button"
-                  key={p.id}
-                  className={`btn ghost sm ${draft.slot === p.slot && s.bone === p.set.bone && s.at[1] === p.set.at[1] ? 'on' : ''}`}
-                  onClick={() => setDraft({ ...draft, slot: p.slot, spot: p.spot ?? 'auto', settings: applyPreset(p, s, model) })}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
           <label className="field">
             <span>Слот в магазине</span>
             <select value={draft.slot} onChange={(e) => setDraft({ ...draft, slot: e.target.value })}>
@@ -540,30 +564,6 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
                 <option value="scale">множитель</option>
               </select>
               <input type="number" step={0.1} min={0.1} max={64} value={s.fit.size} onChange={(e) => setS({ fit: { ...s.fit, size: Number(e.target.value) || 1 } })} />
-            </div>
-          </div>
-          <div className="field">
-            <span>Сдвиг: x · y (вниз +) · z (назад +)</span>
-            <div className="models-row">
-              {[0, 1, 2].map((k) => (
-                <input key={k} type="number" step={0.1} min={-32} max={32} value={s.at[k]} aria-label={'xyz'[k]} onChange={(e) => vec('at', k, Number(e.target.value) || 0)} />
-              ))}
-            </div>
-          </div>
-          <div className="field">
-            <span>Поворот модели, °: x · y · z</span>
-            <div className="models-row">
-              {[0, 1, 2].map((k) => (
-                <input key={k} type="number" step={15} min={-360} max={360} value={s.rotate[k]} aria-label={'xyz'[k]} onChange={(e) => vec('rotate', k, Number(e.target.value) || 0)} />
-              ))}
-            </div>
-          </div>
-          <div className="field">
-            <span>Точка посадки, доли габарита: x · y · z</span>
-            <div className="models-row">
-              {[0, 1, 2].map((k) => (
-                <input key={k} type="number" step={0.1} min={0} max={1} value={s.anchor[k]} aria-label={'xyz'[k]} onChange={(e) => vec('anchor', k, Number(e.target.value) || 0)} />
-              ))}
             </div>
           </div>
           <label className="field">
@@ -623,7 +623,7 @@ export function ModelsAdmin({ accountId, staff }: { accountId: string; staff: bo
             >
               Отмена
             </button>
-            <button className="btn primary sm" type="submit" disabled={saving || !!problem}>
+            <button className="btn primary sm" type="submit" disabled={reading || saving || !!problem}>
               {saving ? <span className="spinner xs dark" /> : <IconCheck size={15} />}
               Сохранить
             </button>

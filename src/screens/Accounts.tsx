@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useStore } from '../store'
 import { api } from '../lib/ipc'
 import type { Account } from '../lib/types'
-import { Avatar } from '../components/Avatar'
+import { AvatarEditor } from '../components/AvatarEditor'
 import { IconAlert, IconCheck, IconMicrosoft, IconTrash, IconUser } from '../components/Icons'
 import { PageHead } from '../components/PageHead'
 import { MicrosoftHytpotchi } from '../components/MicrosoftHytpotchi'
@@ -48,7 +48,7 @@ export function Accounts() {
         {accounts.map((a) => (
           <div key={a.id} className={`account-card ${a.active ? 'on' : ''} ${a.kind}`}>
             <div className="account-row">
-              <Avatar account={a} size={44} />
+              <AvatarEditor account={a} />
               <div className="account-row-text">
                 <strong>{a.username}</strong>
                 <span className={`small ${a.kind === 'offline' ? 'warn' : 'muted'}`}>

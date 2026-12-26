@@ -1,5 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { StudioOnline } from '../components/StudioOnline'
+import { Pin, PinOff, ChevronUp, ListFilter, LayoutGrid } from 'lucide-react'
+import '../styles-console.css'
 import { activeAccount, rememberTab, savedTab, useStore, type AdminRole } from '../store'
 import { api } from '../lib/ipc'
 import type { CosmeticDef } from '../lib/types'
@@ -146,7 +148,39 @@ const GROUPS: { title: string; tabs: { id: Tab; label: string; icon: ReactNode }
   },
 ]
 const TAB_IDS: Tab[] = ['overview', ...GROUPS.flatMap((g) => g.tabs.map((t) => t.id))]
-const TAB_LABEL = Object.fromEntries(GROUPS.flatMap((g) => g.tabs.map((t) => [t.id, t.label]))) as Record<Tab, string>
+const TAB_LABEL = { overview: 'Сводка', ...Object.fromEntries(GROUPS.flatMap((g) => g.tabs.map((t) => [t.id, t.label]))) } as Record<Tab, string>
+const KEYWORDS: Partial<Record<Tab,string>> = {
+  support:'сообщения чат обращения', players:'профиль ник бан покупки подарки',
+  moderation:'жалобы скриншоты', crashes:'ошибки логи', creator:'studio модпаки',
+  orders:'косметика на заказ', money:'оплата возврат выручка csv', payouts:'начисления бухгалтерия',
+  sales:'скидки праздники рефералы расписание', models:'косметика glb gltf черновики модельеры',
+  themes:'дизайн фон', plus:'подписка плюс', smm:'смм посты каналы', promo:'промокоды блогеры',
+  announce:'очередь опросы новости', telegram:'телеграм бот', stats:'аналитика рейтинг отзывы продажи',
+  journal:'история аудит действия', admins:'роли доступ права админы', server:'система',
+}
+const normalized = (s:string) => s.toLowerCase().replaceAll('ё','е').trim()
+
+function SectionLinks() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [sections,setSections] = useState<HTMLElement[]>([])
+  useEffect(()=>{
+    const body=ref.current?.parentElement
+    if(!body)return
+    const scan=()=>{
+      const heads=Array.from(body.querySelectorAll<HTMLElement>('.settings-block > .admin-panel-head h3, .settings-block > .settings-title h3'))
+      setSections(old=>old.length===heads.length && old.every((h,i)=>h===heads[i]) ? old : heads)
+    }
+    scan()
+    const observer=new MutationObserver(scan)
+    observer.observe(body,{childList:true,subtree:true})
+    return ()=>observer.disconnect()
+  },[])
+  return <div ref={ref} className="console-jumps">
+    {sections.length>1 && sections.map((head,i)=><button type="button" key={i} onClick={()=>head.closest('.settings-block')?.scrollIntoView({block:'start'})}>
+      {head.textContent}
+    </button>)}
+  </div>
+}
 
 const ROLES: Record<AdminRole, { label: string; icon: ReactNode; strong?: boolean }> = {
   owner: { label: 'владелец', icon: <IconCrown size={13} />, strong: true },
@@ -178,7 +212,40 @@ export function Admin() {
   // Последний открытый раздел — запоминаем, как вкладки сборки и каталога
   const [picked, setPicked] = useState<Tab>(() => savedTab<Tab>('hyt.adminTab', TAB_IDS, 'overview'))
   const tab: Tab = allowed.includes(picked) ? picked : (allowed[0] ?? 'support')
+  const screen=useRef<HTMLDivElement>(null)
+  const search=useRef<HTMLInputElement>(null)
+  const [query,setQuery]=useState('')
+  const [waiting,showWaiting]=useState(false)
+  const [dense,setDense]=useState(false)
+  const pinKey='hyt.admin.pins.'+account?.id
+  const [pins,setPins]=useState<Tab[]>([])
+  useEffect(()=>{
+    try {
+      const saved=JSON.parse(localStorage.getItem(pinKey) || '[]')
+      setPins(TAB_IDS.filter(id=>Array.isArray(saved)&&saved.includes(id)))
+    } catch {setPins([])}
+  },[pinKey])
+  useEffect(()=>{
+    function focusSearch(e:KeyboardEvent){
+      if(e.ctrlKey && e.code==='Slash' && search.current && !document.querySelector('[aria-modal=true]')){
+        e.preventDefault()
+        search.current.focus()
+        search.current.select()
+      }
+    }
+    window.addEventListener('keydown',focusSearch)
+    return ()=>window.removeEventListener('keydown',focusSearch)
+  },[])
+  function togglePin(){
+    const next=pins.includes(tab)?pins.filter(id=>id!==tab):[...pins,tab]
+    setPins(next)
+    try {localStorage.setItem(pinKey,JSON.stringify(next))} catch { /* session only */ }
+  }
   const setTab = (t: Tab) => {
+    if (!allowed.includes(t)) return
+    setQuery('')
+    showWaiting(false)
+    screen.current?.scrollTo({top:0,behavior:'instant'})
     setPicked(t)
     rememberTab('hyt.adminTab', t)
   }
@@ -188,6 +255,13 @@ export function Admin() {
   const staff = admin?.role === 'owner' || admin?.role === 'admin'
   // Ник, который надо открыть во вкладке «Игроки» (переход из поддержки)
   const [playerNick, setPlayerNick] = useState<{ nick: string } | null>(null)
+  const term=normalized(query)
+  const match=(id:Tab,group='')=>(!waiting||pending(id)>0) && normalized([TAB_LABEL[id],group,KEYWORDS[id],id].join(' ')).includes(term)
+  const shown=groups.map(g=>({...g,tabs:g.tabs.filter(t=>match(t.id,g.title))})).filter(g=>g.tabs.length)
+  const overviewVisible=withOverview&&match('overview')
+  const first=overviewVisible?'overview':shown[0]?.tabs[0]?.id
+  const pinned=available.filter(id=>pins.includes(id))
+  const total=available.reduce((sum,id)=>sum+pending(id),0)
 
   if (!account || !admin) {
     return (
@@ -203,10 +277,10 @@ export function Admin() {
   }
 
   return (
-    <div className="screen admin-screen">
+    <div ref={screen} className={`screen admin-screen ${dense?'console-dense':''}`} data-admin-tab={tab}>
       <PageHead
         icon={<IconShield size={20} />}
-        title="Админ"
+        title={TAB_LABEL[tab]}
         subtitle={
           <span className="admin-who">
             {account.username}
@@ -216,16 +290,31 @@ export function Admin() {
             </span>
           </span>
         }
-      />
+      >
+        {tab!=='overview' && <button className="btn ghost sm" aria-pressed={pins.includes(tab)} onClick={togglePin}>
+          {pins.includes(tab)?<PinOff size={15}/>:<Pin size={15}/>}{pins.includes(tab)?'Открепить':'Закрепить'}
+        </button>}
+        <button className="btn ghost sm" aria-pressed={dense} onClick={()=>setDense(!dense)}><LayoutGrid size={15}/>Компактно</button>
+      </PageHead>
       <div className="admin-layout">
         <nav className="admin-side" aria-label="Разделы админки">
-          {withOverview && (
+          <div className="console-tools">
+            <label><IconSearch size={15}/><input ref={search} type="search" aria-label="Поиск разделов" placeholder="Найти раздел" title="Ctrl + /" value={query} onChange={e=>setQuery(e.target.value)}
+              onKeyDown={e=>{
+                if(e.key==='Escape'){setQuery('');showWaiting(false)}
+                if(e.key==='Enter'&&first)setTab(first)
+              }}/></label>
+            {withOverview && <button aria-pressed={waiting} onClick={()=>showWaiting(!waiting)}><ListFilter size={15}/>Ждут разбора <b>{total}</b></button>}
+          </div>
+          {!first && <button className="btn ghost sm" onClick={()=>{setQuery('');showWaiting(false)}}>Сбросить фильтры</button>}
+          {overviewVisible && (
             <button className={`admin-side-item ${tab === 'overview' ? 'on' : ''}`} aria-current={tab === 'overview'} onClick={() => setTab('overview')}>
               <IconHome size={15} />
               <span>Сводка</span>
             </button>
           )}
-          {groups.map((g) => (
+          {!term&&!waiting&&pinned.length>0&&<div className="console-pins">{pinned.map(id=><button key={id} onClick={()=>setTab(id)}><Pin size={12}/>{TAB_LABEL[id]}</button>)}</div>}
+          {shown.map((g) => (
             <div key={g.title} className="admin-side-group">
               {groups.length > 1 && <span className="admin-side-title">{g.title}</span>}
               {g.tabs.map((t) => {
@@ -245,7 +334,8 @@ export function Admin() {
             </div>
           ))}
         </nav>
-      <div className="admin-body" key={tab}>
+      <div className="admin-body" key={account.id+':'+admin.role+':'+tab}>
+        <SectionLinks/>
         {tab==='creator'&&admin.owner&&<div className="sa"><StudioOnline view="review"/></div>}
         {tab === 'overview' && <Overview admin={admin} nick={account.username} allowed={available} open={setTab} />}
         {tab === 'support' && (
@@ -300,6 +390,7 @@ export function Admin() {
         {tab === 'server' && <ServerAdmin accountId={account.id} />}
         {tab === 'journal' && <JournalAdmin accountId={account.id} />}
         {tab === 'telegram' && <TelegramAdmin accountId={account.id} owner={admin.owner} />}
+        <button className="console-up" onClick={()=>screen.current?.scrollTo({top:0})}><ChevronUp size={14}/>К началу</button>
       </div>
       </div>
     </div>
@@ -322,12 +413,12 @@ function Overview({
   const hello = hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер'
   const queues = (
     [
-      { tab: 'support', count: admin.unread, title: 'Обращения', hint: 'новых сообщений от игроков', icon: <IconInbox size={18} /> },
+      { tab: 'support', count: admin.unread, title: 'Обращения', hint: 'Новые сообщения игроков', icon: <IconInbox size={18} /> },
       { tab: 'smm', count: admin.smmReview, title: 'Посты SMM', hint: 'ждут одобрения', icon: <IconMegaphone size={18} /> },
       { tab: 'models', count: admin.review, title: '3D-модели', hint: 'ждут рассмотрения', icon: <IconPackage size={18} /> },
-      { tab: 'moderation', count: admin.reports, title: 'Жалобы', hint: 'на скриншоты ждут решения', icon: <IconShield size={18} /> },
+      { tab: 'moderation', count: admin.reports, title: 'Жалобы', hint: 'Проверка скриншотов', icon: <IconShield size={18} /> },
     ] as { tab: Tab; count: number; title: string; hint: string; icon: ReactNode }[]
-  ).filter((q) => allowed.includes(q.tab))
+  ).filter((q) => allowed.includes(q.tab)).sort((a,b)=>b.count-a.count)
   const todo = queues.reduce((n, q) => n + q.count, 0)
   const shortcuts = (
     [
@@ -346,17 +437,18 @@ function Overview({
           <h2>
             {hello}, {nick}
           </h2>
-          <p className="muted">{todo > 0 ? `Ждёт разбора: ${todo}. Начните с того, что сверху.` : 'Всё разобрано — новых обращений, постов и моделей нет.'}</p>
+          <p className="muted">{todo > 0 ? 'Больше всего задач в разделе «'+TAB_LABEL[queues[0].tab]+'»' : 'В очередях нет новых задач'}</p>
         </div>
-        <span className={`admin-hero-state ${todo > 0 ? 'busy' : 'calm'}`}>{todo > 0 ? todo : <IconCheck size={20} />}</span>
+        <span className={`admin-hero-state ${todo > 0 ? 'busy' : 'calm'}`} aria-label={`Всего задач: ${todo}`}>{todo > 0 ? todo : <IconCheck size={20} />}</span>
       </section>
       <div className="admin-queues">
         {queues.map((q) => (
-          <button key={q.tab} className={`admin-queue ${q.count > 0 ? 'hot' : ''}`} onClick={() => open(q.tab)}>
+          <button key={q.tab} data-queue={q.tab} className={`admin-queue ${q.count > 0 ? 'hot' : ''}`} onClick={() => open(q.tab)}>
             <span className="admin-queue-icon">{q.icon}</span>
             <span className="admin-queue-text">
               <strong>{q.title}</strong>
-              <span className="muted small">{q.count > 0 ? `${q.count} ${q.hint}` : 'всё разобрано'}</span>
+              <span className="muted small">{q.count > 0 ? q.hint : 'всё разобрано'}</span>
+              <span className="queue-track" aria-hidden="true"><i style={{width:todo?q.count/todo*100+'%':'0%'}}/></span>
             </span>
             <span className="admin-queue-count">{q.count}</span>
             <IconChevronRight size={16} />
@@ -597,6 +689,7 @@ function SupportPanel({ accountId, staff, onOpenPlayer }: { accountId: string; s
     }
   }
 
+  const [threadQuery,findThread]=useState('')
   const threads = data?.threads ?? []
   // Обращения подписчиков Plus — сверху (сервер помечает их plus: true, ROADMAP 26)
   const live = threads
@@ -658,8 +751,10 @@ function SupportPanel({ accountId, staff, onOpenPlayer }: { accountId: string; s
       {rows.length > 0 && (
         <div className="admin-inbox">
           <div className="admin-inbox-list" aria-label="Переписки">
+            <input className="thread-filter" type="search" placeholder="Найти по нику" aria-label="Найти переписку по нику" value={threadQuery} onChange={e=>findThread(e.target.value)}/>
+            {!rows.some(t=>normalized(t.nick).includes(normalized(threadQuery)))&&<p className="muted small">Нет совпадений</p>}
             {isArchive
-              ? (archive ?? []).map((t) => (
+              ? (archive ?? []).filter(t=>normalized(t.nick).includes(normalized(threadQuery))).map((t) => (
                   <button key={t.id} className={openId === t.id ? 'on' : ''} aria-current={openId === t.id} onClick={() => void openArchived(t.id)}>
                     <Avatar nick={t.nick} />
                     <span className="admin-inbox-text">
@@ -676,7 +771,7 @@ function SupportPanel({ accountId, staff, onOpenPlayer }: { accountId: string; s
                     </span>
                   </button>
                 ))
-              : live.map((t) => (
+              : live.filter(t=>normalized(t.nick).includes(normalized(threadQuery))).map((t) => (
                   <button
                     key={t.userId}
                     className={`${openId === t.userId ? 'on' : ''} ${t.unreadAdmin ? 'unread' : ''}`}
@@ -892,6 +987,7 @@ function StatsPanel({ accountId }: { accountId: string }) {
   const { data, busy, error, load } = useAdmin<Stats>(accountId, 'stats')
   const catalog = useCatalog()
   const [period, setPeriod] = useState<keyof typeof PERIODS>('week')
+  const [hoverDay, inspect] = useState('')
 
   const toolbar = (
     <div className="row admin-toolbar">
@@ -920,7 +1016,8 @@ function StatsPanel({ accountId }: { accountId: string }) {
   const p = data[period]
   const itemName = (id: string) => catalog.find((c) => c.id === id)?.name ?? id
   const joinsTotal = Object.values(p.joins).reduce((a, b) => a + b, 0)
-  const maxSales = Math.max(1, ...data.chart.map((d) => d.sales))
+  const maxSales = Math.max(0, ...data.chart.map((d) => d.sales))
+  const detail=data.chart.find(d=>d.day===hoverDay)??data.chart.at(-1)
   const n = (v: number | null) => (v === null ? '—' : v.toLocaleString('ru-RU'))
 
   return (
@@ -946,10 +1043,13 @@ function StatsPanel({ accountId }: { accountId: string }) {
           <Tile label="Средний чек" value={p.sales.count ? rub(Math.round(p.sales.sum / p.sales.count)) : '—'} />
         </div>
         <div>
-          <div className="admin-subhead">Выручка по дням за 30 дней</div>
-          <div className="admin-chart" role="img" aria-label="Выручка по дням за 30 дней">
+          <div className="admin-subhead chart-detail">Выручка за 30 дней {detail&&<strong>{shortDay(detail.day)} · {rub(detail.sales)}</strong>}</div>
+          <div className="admin-chart" role="group" aria-label="Выручка по дням за 30 дней">
             {data.chart.map((d) => (
-              <span key={d.day} className={d.sales ? '' : 'zero'} title={`${shortDay(d.day)}: ${rub(d.sales)}`} style={{ height: `${Math.max(2, (d.sales / maxSales) * 100)}%` }} />
+              <button type="button" key={d.day} aria-label={shortDay(d.day)+' · '+rub(d.sales)} aria-pressed={detail===d}
+                onPointerEnter={()=>inspect(d.day)} onFocus={()=>inspect(d.day)} onClick={()=>inspect(d.day)}>
+                <span className={d.sales ? '' : 'zero'} style={{ height: Math.max(2,d.sales/Math.max(1,maxSales)*100)+'%' }} />
+              </button>
             ))}
           </div>
           {data.chart.length > 0 && (
@@ -1302,11 +1402,13 @@ interface PlayerPlus {
   paidUntil: number
   months: string[]
   trialPending: { from: string; at: number } | null
-  history: { from: number; to: number; days: number; kind: 'paid' | 'gift' | 'admin' | 'trial' | 'refund'; orderId?: string; by?: string }[]
+  history: { from: number; to: number; days: number; kind: 'paid' | 'gift' | 'admin' | 'trial' | 'refund' | 'adjust' | 'revoke'; orderId?: string; by?: string }[]
 }
 
 /** Строка истории Plus: что это был за период */
 function plusPeriodLabel(h: PlayerPlus['history'][number]): string {
+  if (h.kind === 'revoke') return 'отозвал ' + h.by
+  if (h.kind === 'adjust') return h.by + ' изменил остаток на ' + h.days + ' дн.'
   if (h.kind === 'paid') return `оплата, ${h.days} дн.`
   if (h.kind === 'gift') return `подарок${h.by ? ` от ${h.by}` : ''}, ${h.days} дн.`
   if (h.kind === 'admin') return `выдал ${h.by ?? 'админ'}, ${h.days} дн.`
@@ -1776,6 +1878,12 @@ function CrashesPanel({ accountId }: { accountId: string }) {
   const [open, setOpen] = useState<{ id: string; log: string } | null>(null)
   const [opening, setOpening] = useState<string | null>(null)
   const [group, setGroup] = useState<string | null>(null)
+  const [crashQuery,findCrash]=useState('')
+  const term=normalized(crashQuery)
+  const matchesCrash=(c:CrashRow)=>normalized([c.nick,c.game,c.cause,c.launcher,c.loader,c.os,c.instance,c.comment].join(' ')).includes(term)
+  const reports=all.data?.crashes.filter(matchesCrash)??[]
+  const causes=grouped.data?.groups.filter(g=>normalized([g.cause,...g.games].join(' ')).includes(term)||g.items.some(matchesCrash))??[]
+  const peak=Math.max(1,...causes.map(g=>g.count))
 
   async function show(id: string) {
     if (open?.id === id) return setOpen(null)
@@ -1813,10 +1921,14 @@ function CrashesPanel({ accountId }: { accountId: string }) {
       </PanelHead>
       {!data && <Pending busy={busy} error={error} onRetry={() => void load()} />}
       {data?.length === 0 && <Empty icon={<IconBug size={20} />} title="Отчётов пока нет" text="Хорошая новость: никто не жаловался на вылеты." />}
-      {view === 'all' && all.data && all.data.crashes.length > 0 && <div className="admin-list">{all.data.crashes.map((c) => item(c))}</div>}
-      {view === 'groups' && grouped.data && grouped.data.groups.length > 0 && (
+      {!!data?.length && <div className="console-order-filters">
+        <input type="search" aria-label="Найти вылет" placeholder="Причина, версия, ник в загруженных отчётах" value={crashQuery} onChange={e=>findCrash(e.target.value)}/>
+        <span className="muted small">{view==='groups'?causes.length:reports.length} из {data.length}</span>
+      </div>}
+      {view === 'all' && reports.length > 0 && <div className="admin-list">{reports.map((c) => item(c))}</div>}
+      {view === 'groups' && causes.length > 0 && (
         <div className="admin-list">
-          {grouped.data.groups.map((g) => {
+          {causes.map((g) => {
             const isOpen = group === g.cause
             const who = [g.players > 0 && `${g.players} ${plural(g.players, 'игрок', 'игрока', 'игроков')}`, g.anon > 0 && `${g.anon} без аккаунта`].filter(Boolean).join(' + ')
             return (
@@ -1834,6 +1946,7 @@ function CrashesPanel({ accountId }: { accountId: string }) {
                       {who}
                       {g.games.length > 0 && <> · {g.games.join(', ')}</>}
                     </span>
+                    <span className="queue-track" aria-hidden="true"><i style={{width:100*g.count/peak+'%'}}/></span>
                   </span>
                   <span className="muted small admin-crash-time">последний {date(g.last)}</span>
                 </button>
@@ -1903,6 +2016,8 @@ function AdminsPanel({ accountId, owner }: { accountId: string; owner: boolean }
   const [role, setRole] = useState<TeamRole>(owner ? 'admin' : 'support')
   const [saving, setSaving] = useState(false)
   const defs = data?.defs ?? OLD_DEFS
+  const [member,findMember]=useState('')
+  const [filterRole,chooseRole]=useState('')
   const canGrant = (d: TeamDef) => owner || d.grantBy !== 'owner'
 
   async function change(body: Record<string, unknown>, done: string) {
@@ -1923,6 +2038,8 @@ function AdminsPanel({ accountId, owner }: { accountId: string; owner: boolean }
     ? [...new Set([...data.owners, ...defs.flatMap((d) => data[d.list] ?? []).sort()])]
     : []
   const nameOf = (r: TeamRole) => defs.find((d) => d.key === r)?.name.toLowerCase() ?? r
+  const roleFilter=defs.find(d=>d.key===filterRole)
+  const filtered=people.filter(n=>normalized(n).includes(normalized(member))&&(!roleFilter||data?.[roleFilter.list]?.includes(n)))
 
   return (
     <section className="settings-block">
@@ -1934,7 +2051,15 @@ function AdminsPanel({ accountId, owner }: { accountId: string; owner: boolean }
       {!data && <Pending busy={busy} error={error} onRetry={() => void load()} />}
       {data && (
         <div className="admin-list">
-          {people.map((n) => {
+          <div className="console-order-filters">
+            <input type="search" placeholder="Найти сотрудника" aria-label="Найти сотрудника" value={member} onChange={e=>findMember(e.target.value)}/>
+            <select aria-label="Фильтр по роли" value={filterRole} onChange={e=>chooseRole(e.target.value)}>
+              <option value="">Все роли</option>
+              {defs.map(d=><option key={d.key} value={d.key}>{d.name} · {data[d.list]?.length??0}</option>)}
+            </select>
+            <span className="muted small">{filtered.length} из {people.length}</span>
+          </div>
+          {filtered.map((n) => {
             const isOwner = data.owners.includes(n)
             return (
               <div key={n} className="admin-item admin-team-row">

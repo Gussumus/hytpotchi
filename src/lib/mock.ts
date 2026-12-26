@@ -604,6 +604,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
             if(old)old.state='previous'
           }
         }else if(body.action==='pay'&&item.state==='quote'&&body.confirm===item.price)item.state='live'
+        else if(body.action==='cancelPayment'&&(item.state==='quote'||item.state==='pending'))item.state='withdrawn'
         else if(body.action==='withdraw'&&item.state==='live')item.state='withdrawn'
         else if(body.action==='block'&&owner&&item.state==='live')item.state='blocked'
         else throw Error('Действие недоступно в демо')
@@ -1879,6 +1880,11 @@ let demoPosts: DemoPost[] = [
 let demoRate: { vote: string | null; text: string } = { vote: null, text: '' }
 
 // Hytpotchi Plus в демо: подписки нет, но друг Alex подарил пробник
+const demoSubs = [
+        { nick: 'Alex', until: Date.now() + 12 * 86400000, paidUntil: Date.now() + 12 * 86400000, active: true, trialOnly: false, months: 3, periods: 3 },
+        { nick: 'Kira_mc', until: Date.now() + 2 * 86400000, paidUntil: 0, active: true, trialOnly: true, months: 0, periods: 0 },
+        { nick: 'Steve', until: Date.now() - 9 * 86400000, paidUntil: Date.now() - 9 * 86400000, active: false, trialOnly: false, months: 1, periods: 1 },
+      ]
 const demoPlusAdmin = { price: 499, discount: 20, cape: 'demo' as string | null, animatedCape: null as string | null }
 const demoPlusConfig = { monthItem: 'halo', options: ['crown', 'santa_hat'] }
 const demoPlus = {
@@ -2112,20 +2118,32 @@ function demoAdmin(action: string, body: Record<string, unknown>): unknown {
     }
     if (action === 'plus/cape') demoPlusAdmin.cape = body.data ? 'demo' : null
     if (action === 'plus/animated-cape') demoPlusAdmin.animatedCape = body.data ? 'demo' : null
-    if (action === 'plus/grant') return { nick: body.nick, until: Date.now() + Number(body.days) * 86_400_000 }
+    if (action === 'plus/grant' || action === 'plus/adjust') {
+      const nick = String(body.nick)
+      let sub = demoSubs.find(x=>x.nick.toLowerCase()===nick.toLowerCase())
+      const now = Date.now()
+      const duration = Number(body.days)*86400000
+      if(action === 'plus/grant'){
+        if(!sub) demoSubs.push(sub={nick,until:0,paidUntil:0,months:0,periods:0,active:false,trialOnly:false})
+        sub.until=Math.max(now,sub.until)+duration
+        sub.paidUntil=Math.max(now,sub.paidUntil)+duration
+        sub.trialOnly=false
+        sub.periods++
+      } else {
+        if(!sub || sub.until!==body.expected) throw Error('Обновите список')
+        sub.until=now+duration
+        if(!sub.trialOnly) sub.paidUntil=sub.until
+      }
+      sub.active=sub.until>now
+    }
     const d = new Date()
     const m = (k: number) => {
       const x = new Date(d.getFullYear(), d.getMonth() + k, 1)
       return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`
     }
-    const day = 86_400_000
     return {
-      subs: [
-        { nick: 'Alex', until: Date.now() + 12 * day, paidUntil: Date.now() + 12 * day, active: true, trialOnly: false, months: 3, periods: 3 },
-        { nick: 'Kira_mc', until: Date.now() + 2 * day, paidUntil: 0, active: true, trialOnly: true, months: 0, periods: 0 },
-        { nick: 'Steve', until: Date.now() - 9 * day, paidUntil: Date.now() - 9 * day, active: false, trialOnly: false, months: 1, periods: 1 },
-      ],
-      stats: { active: 2, renewed: 1, lapsed: 1, total: 3 },
+      subs: demoSubs,
+      stats: { active: demoSubs.filter(x=>x.active).length, renewed: demoSubs.filter(x=>x.active&&x.periods>1).length, lapsed: demoSubs.filter(x=>!x.active&&x.periods).length, total: demoSubs.length },
       config: { price: demoPlusAdmin.price, discount: demoPlusAdmin.discount, cape: demoPlusAdmin.cape, animatedCape: demoPlusAdmin.animatedCape },
       months: [
         { month: m(0), item: 'halo', winner: null, vote: null },

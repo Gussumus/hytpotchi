@@ -104,6 +104,7 @@ export interface User {
   /** Код блогера (smm.ts, ROADMAP 31): id блогера и когда введён */
   promoBy?: string
   promoAt?: number
+  promoReward?: string
 }
 
 export interface Ban {
@@ -1990,7 +1991,11 @@ export class Hub {
         case '/api/promo/me':
           return json(await this.smm.promoView(me))
         case '/api/promo/enter':
-          return json(await this.smm.enter(me, body.code))
+          return json(await this.smm.enter(me, body.code, typeof body.rewardItem === 'string' ? body.rewardItem : undefined))
+        case '/internal/promo/claim':
+          return json(await this.smm.claimPromoReward(me))
+        case '/internal/promo/finish':
+          return json(await this.smm.finishPromoReward(me, body.lease))
         case '/api/rate/me':
           return json(await this.ratings.mine(me.id, body.version))
         case '/api/rate/vote':

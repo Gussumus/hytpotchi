@@ -9,7 +9,7 @@ type Actor={id:string;nick:string;admin:boolean}
 type Data=Record<string,unknown>
 type Profile={nick:string;bio:string;score:number;pro:boolean}
 type Release={
-  tags?:string[];downloads?:number;starts?:number;paidAt?:number;rejectedAt?:number;images?:number
+  tags?:string[];downloads?:number;starts?:number;paidAt?:number;rejectedAt?:number;images?:number;cancelRequested?:boolean
   comments?:{user:string;nick:string;text:string;at:number}[]
   id:string;pack:string;owner:string;nick:string;name:string;description:string;version:string
   digest:string;size:number;price:number;time:number;state:'review'|'quote'|'pending'|'live'|'rejected'|'withdrawn'|'previous'|'blocked'
@@ -216,7 +216,8 @@ export class CreatorHub{
     if(inv.shop_id!==env.LAVA_SHOP_ID||inv.order_id!==r.order||Number(inv.amount)!==r.price)return false
     if(inv.status==='created'&&inv.url&&new URL(inv.url).protocol==='https:')r.url=inv.url
     if(inv.status==='success'){r.state='live';r.paidAt=Date.now()}
-    if(['expired','fail'].includes(inv.status))r.state='quote'
+    if(['expired','fail'].includes(inv.status))r.state=r.cancelRequested?'withdrawn':'quote'
+    if(r.state!=='pending')delete r.cancelRequested
     return true
   }
   async fetch(req:Request){
@@ -303,7 +304,7 @@ export class CreatorHub{
     const profile=profiles.get('profile:'+a.id)??{nick:a.nick,bio:'',score:0,pro:false}
     const publicView=(r:Release)=>{
       const {votes:_votes,url,order:_order,...item}=r
-      return {...item,...(r.owner===a.id&&r.state==='pending'?{url}:{})}
+      return {...item,...(r.owner===a.id&&r.state==='pending'&&!r.cancelRequested?{url}:{})}
     }
     const audit=async(what:string,id:string,reason:string)=>db.put('audit:'+crypto.randomUUID(),{by:a.id,at:Date.now(),what,id,reason})
     const rate=Number(env.CREATOR_MB_RUB??0),base=Number(env.CREATOR_BASE_RUB)
@@ -498,6 +499,11 @@ export class CreatorHub{
         }
         return fail('Ответ об оплате не получен. Проверьте статус счёта в публикациях.',503)
       }
+    }else if(d.action==='cancelPayment'&&mine&&r.state==='quote'){
+      r.state='withdrawn'
+    }else if(d.action==='cancelPayment'&&mine&&r.state==='pending'&&r.order){
+      r.cancelRequested=true
+      if(!await this.verifyInvoice(r))return fail('Не совпадают данные счёта')
     }else if(d.action==='status'&&mine&&r.state==='pending'&&r.order){
       if(!await this.verifyInvoice(r))return fail('Не совпадают данные счёта')
     }else if(d.action==='withdraw'&&mine&&r.state==='live')r.state='withdrawn'
@@ -506,6 +512,6 @@ export class CreatorHub{
       r.state='blocked';r.reason=reason
     }else return fail('Действие недоступно',403)
     await db.put('release:'+r.id,r)
-    return reply({ok:true,url:mine&&r.state==='pending'?r.url:undefined,state:r.state})
+    return reply({ok:true,url:mine&&r.state==='pending'&&!r.cancelRequested?r.url:undefined,state:r.state})
   }
 }

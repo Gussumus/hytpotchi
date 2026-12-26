@@ -297,6 +297,19 @@ assert.ok(r.stats.active >= 2)
 assert.ok(r.income.month >= 499)
 assert.equal((await call('POST', '/api/admin/plus', { token: alex, body: {} })).status, 403)
 
+{
+  const nick = 'PlusTest'
+  const { until: expected } = await (await admin('plus/grant', { nick, days: 30 })).json()
+  const adjust = days => admin('plus/adjust', { nick, expected, days })
+  assert.equal((await adjust(-1)).status, 400)
+  const { until } = await (await adjust(3)).json()
+  assert.ok(until < expected)
+  assert.equal((await adjust(0)).status, 409)
+  assert.equal((await admin('plus/adjust', { nick, expected: until, days: 0 })).status, 200)
+  const sub = (await (await admin('plus')).json()).subs.find(x => x.nick === 'plustest')
+  assert.ok(!sub.active && sub.paidUntil <= Date.now() && sub.periods === 1)
+}
+
 // Оплачено наперёд: игрок не заходил весь следующий месяц — предмет того месяца всё равно положен
 {
   const { owned } = await import(new URL('../src/shop.ts', import.meta.url).href)

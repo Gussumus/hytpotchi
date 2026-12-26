@@ -33,7 +33,7 @@ export interface PlusPeriod {
   to: number
   days: number
   /** paid — оплата, gift — подарок (кто), admin — выдал админ, trial — пробник, refund — возврат (минус дни) */
-  kind: 'paid' | 'gift' | 'admin' | 'trial' | 'refund'
+  kind: 'paid' | 'gift' | 'admin' | 'trial' | 'refund' | 'adjust' | 'revoke'
   orderId?: string
   by?: string
 }
@@ -304,7 +304,7 @@ async function grantMonthItems(env: ShopEnv, nick: string, rec: PlusRecord, c: P
 function paidMonths(rec: PlusRecord, now: number): string[] {
   const out = new Set<string>()
   for (const h of rec.history) {
-    if (h.kind !== 'paid' && h.kind !== 'gift' && h.kind !== 'admin') continue
+    if (h.kind !== 'paid' && h.kind !== 'gift' && h.kind !== 'admin' && h.kind !== 'adjust') continue
     const end = Math.min(h.to, rec.paidUntil, now)
     if (end <= h.from) continue
     const last = monthOf(end)
@@ -586,6 +586,18 @@ export async function plusAdminGrant(env: ShopEnv, nick: string, days: unknown, 
   const d = Number(days)
   if (!Number.isInteger(d) || d < 1 || d > 365) throw new PlusError('Дней: от 1 до 365')
   return extendPlus(env, nick, d, { kind: 'admin', by }, now)
+}
+
+export async function plusAdminAdjust(env: ShopEnv, nick: string, days: unknown, expected: unknown, by: string, now = Date.now()) {
+  if (typeof days !== 'number' || !Number.isInteger(days) || days < 0 || days > 365) throw new PlusError('Остаток должен быть от 0 до 365 дней')
+  const rec = await plusRecord(env, nick)
+  if (rec.until !== expected || rec.until <= now) throw new PlusError('Срок изменился. Обновите список подписчиков', 409)
+  const until = now + days * DAY
+  if (rec.paidUntil > now) rec.paidUntil = Math.min(until, rec.paidUntil + Math.max(0, until - rec.until))
+  rec.until = until
+  rec.history.push({ kind: days ? 'adjust' : 'revoke', from: now, to: until, by, days })
+  await saveRecord(env, nick, rec)
+  return rec
 }
 
 export async function plusAdminConfig(env: ShopEnv, body: Record<string, unknown>, now = Date.now()) {

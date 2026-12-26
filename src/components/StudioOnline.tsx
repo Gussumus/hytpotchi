@@ -1,3 +1,4 @@
+import '../studio-refresh.css'
 import { confirmConflicts } from '../lib/conflicts'
 import {useEffect,useState,useRef} from 'react'
 import {api,openExternal,on,isTauri,type PackReview} from '../lib/ipc'
@@ -9,7 +10,7 @@ import './StudioAdvanced.css'
 
 type Pack={id:string;pack:string;owner:string;nick:string;name:string;description:string;version:string;digest:string;size:number;rating:number;count:number;time:number;tags?:string[];images?:number;downloads?:number;comments?:{user:string;nick:string;text:string}[]}
 type Extra={prefs?:{favorites:string[];following:string[];installed:Record<string,string>};dashboard?:{authors:number;downloads:number;revenue:number;reports:{key:string;id:string;name:string;nick:string;text:string}[];payments:{order:string;nick:string;name:string;price:number;paidAt?:number;state:string}[]}}
-type Release=Pack&{starts?:number;state:string;price:number;reason?:string;report:string;url?:string;paidAt?:number}
+type Release=Pack&{starts?:number;state:string;price:number;reason?:string;report:string;url?:string;paidAt?:number;cancelRequested?:boolean}
 async function thumbnail(file:File){
  if(file.size>8*1048576||!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('Нужны PNG, WebP или JPEG до 8 МиБ')
  const image=await createImageBitmap(file)
@@ -87,6 +88,7 @@ function RunnerPanel(){
    {error&&<span>{error}</span>}
    {info&&<>
      <strong>{info.paused?'Очередь на паузе':info.ready?'Принимает задания':'Приём недоступен'} · {info.jobs.length} из {info.capacity}</strong>
+     <progress aria-label="Загрузка стенда" value={info.jobs.length} max={Math.max(info.capacity,1)}/>
      {info.profiles&&<span>Доступные версии · {info.profiles.map(profileTitle).join(', ')||'Нет готовых версий'}</span>}
      {info.blockers?.map(reason=><div role="status" key={reason}>{reason}</div>)}
      <small>Свободно {(info.free/1073741824).toFixed(1)} ГиБ · Средняя нагрузка за минуту {info.load??'—'}</small>
@@ -162,7 +164,11 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
      }).catch(()=>{})
    }
  }
+ const [needle,findRelease]=useState('')
+ const [state,chooseState]=useState('')
  const [data,set]=useState<Data&Extra>()
+ const releases=(data?.review??[]).filter(r=>(!state||state===r.state)&&
+   [r.nick,r.name,r.version,...(r.tags??[])].join(' ').toLowerCase().includes(needle.trim().toLowerCase()))
  const [section,sectionTo]=useState('all')
  const [tags,setTags]=useState('')
  const [images,setImages]=useState<string[]>([])
@@ -350,8 +356,8 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
      <button className="btn ghost sm" onClick={()=>watch(undefined)}>Перестать следить</button>
    </section>}
  </div>
- return <section className="sa-panel">
-   <div className="sa-line"><strong>{view==='review'?'Заявки на сборки':view==='catalog'?'Сборки сообщества':'Creator Market'}</strong>
+ return <section className="sa-panel studio-market">
+   <div className="sa-line studio-heading"><strong>{view==='review'?'Заявки на сборки':view==='catalog'?'Сборки сообщества':'Creator Market'}</strong>
      <button className="btn ghost sm" disabled={busy} onClick={()=>void run(async()=>{})}>Обновить</button>
      {busy&&!progress&&'Подключение…'}
    </div>
@@ -367,7 +373,7 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
    }}/>}
    {!inline&&feedback}
    {data&&<><fieldset disabled={busy||!!testing}>
-     {!view&&<div className="sa-line">
+     {!view&&<div className="sa-line studio-tabs">
        {['Каталог','Профиль','Публикации',...(data.admin?['Модерация']:[])].map(p=>
          <button className={'btn sm '+(page===p?'primary':'ghost')} key={p} onClick={()=>show(p)}>{p}</button>)}
      </div>}
@@ -507,7 +513,7 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
          <small>Один игрок учитывается один раз для каждой версии. Начала скачиваний считаются с момента обновления сервиса.</small>
        </section>}
        {data.mine.map(r=><article className="sa-panel" key={r.id}>
-         <strong>{r.name} · {r.version} · {states[r.state]}</strong>
+         <strong>{r.name} · {r.version} · {r.cancelRequested?'Ожидаем закрытия счёта':states[r.state]}</strong>
          {['review','quote','pending','live'].includes(r.state)&&<PublicationSteps step={r.state==='review'?3:r.state==='live'?6:4} free={r.state==='live' && !r.paidAt}/>}
          <small>Начали скачивание {r.starts??0} · Установок {r.downloads??0} · {r.paidAt?'Оплачено '+r.price+' ₽':''}</small>
          {r.state==='quote'&&<form onSubmit={e=>{e.preventDefault();void send({action:'redeem',id:r.id,code:new FormData(e.currentTarget).get('code')})}}><input name="code" required placeholder="Код бесплатной публикации"/><button className="btn ghost sm">Применить код</button></form>}
@@ -516,7 +522,12 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
          {r.state==='live'&&<button className="btn ghost sm" onClick={openCatalog}>Посмотреть в каталоге</button>}
          {r.reason&&<span>{r.reason}</span>}<CheckReport report={r.report}/>
          {r.state==='quote'&&<button className="btn primary sm" onClick={()=>void send({action:'pay',id:r.id,confirm:r.price})}>{isTauri?'Подтвердить цену и перейти к оплате':'Демо · подтвердить оплату'} · {r.price} ₽</button>}
+         {(r.state==='quote'||r.state==='pending')&&!r.cancelRequested&&<button className="btn ghost sm" onClick={()=>{
+           if(confirm(r.state==='quote'?'Снять заявку на публикацию? Для повторной подачи потребуется проверка.':'Отменить публикацию? Закройте страницу оплаты. Заявка снимется после закрытия неоплаченного счёта. Если платёж пройдёт, сборка будет опубликована.'))
+             void send({action:'cancelPayment',id:r.id})
+         }}>Отменить оплату</button>}
          {r.state==='pending'&&<>
+           {r.cancelRequested&&<p>Не оплачивайте старый счёт. Когда он истечёт, заявка снимется. Если оплата прошла, сборка появится в каталоге.</p>}
            {r.url?.startsWith('https://')&&<button className="btn ghost sm" onClick={()=>void openExternal(r.url!)}>Открыть счёт</button>}
            <button className="btn ghost sm" onClick={()=>void send({action:'status',id:r.id})}>Проверить оплату</button>
          </>}
@@ -524,9 +535,13 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
        </article>)}
      </>}
      {page==='Модерация'&&data.admin&&<>
-       <RunnerPanel/>
+       <div className="studio-stats">
+         {Object.entries({'На проверке':data.review.filter(r=>r.state==='review').length,'В каталоге':data.catalog.length,...(data.dashboard?{'Авторов':data.dashboard.authors,'Установок':data.dashboard.downloads,'Оплачено':data.dashboard.revenue+' ₽'}:{})}).map(([label,value])=>
+           <div key={label}><small>{label}</small><strong>{value}</strong></div>)}
+       </div>
+       <details className="sa-panel" open><summary>Состояние стенда</summary><RunnerPanel/></details>
        {data.dashboard&&<section className="sa-panel">
-         <strong>В каталоге {data.catalog.length} · Авторов {data.dashboard.authors} · Установок {data.dashboard.downloads} · Оплачено {data.dashboard.revenue} ₽</strong>
+
          <details><summary>Счета ({data.dashboard.payments.length})</summary>{data.dashboard.payments.map(x=><p key={x.order}>{x.nick} · {x.name} · {x.price} ₽ · {x.paidAt?'Оплачено':states[x.state]}</p>)}</details>
          <button className="btn ghost sm" onClick={()=>void send({action:'issueCode'})}>Создать одноразовый промокод на 30 дней</button>
          {coupon&&<input readOnly value={coupon} onFocus={e=>e.target.select()}/>}
@@ -538,9 +553,18 @@ export function StudioOnline({inst,project,view}:{inst?:Instance;project?:Studio
          <button className="btn ghost sm" onClick={openCatalog}>Открыть сборки сообщества</button>
          {view&&<button className="btn ghost sm" onClick={()=>navigate('studio')}>В Studio</button>}
        </div>
-       {data.review.filter(r=>r.state==='review').map(r=><Review key={r.id} release={r} profile={data.profiles[r.owner]} send={send}/>)}
-       <details><summary>Опубликованные и заблокированные</summary>
-       {data.review.filter(r=>r.state!=='review').map(r=><Review key={r.id} release={r} profile={data.profiles[r.owner]} send={send}/>)}</details>
+       <div className="studio-tools">
+         <input type="search" aria-label="Поиск заявок" placeholder="Сборка, автор, тег или версия" value={needle} onChange={e=>findRelease(e.target.value)}/>
+         <select aria-label="Статус заявки" value={state} onChange={e=>chooseState(e.target.value)}>
+           <option value="">Все статусы</option>
+           {Object.entries(states).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+         </select>
+         <button className="btn ghost sm" onClick={()=>{findRelease('');chooseState('')}}>Сбросить</button>
+       </div>
+       {!releases.length&&<p>{needle||state?'Нет подходящих заявок':'Заявок пока нет'}</p>}
+       {releases.filter(r=>r.state==='review').map(r=><Review key={r.id} release={r} profile={data.profiles[r.owner]} send={send}/>)}
+       <details open={!!needle||!!state}><summary>Остальные заявки · {releases.filter(r=>r.state!=='review').length}</summary>
+       {releases.filter(r=>r.state!=='review').map(r=><Review key={r.id} release={r} profile={data.profiles[r.owner]} send={send}/>)}</details>
      </>}
    </fieldset>}</>}
  </section>
@@ -553,7 +577,7 @@ function Review({release:r,profile,send}:{release:Release;profile:Profile;send:(
  const [pro,setPro]=useState(profile?.pro??false)
  const id=r.id
  return <article className="sa-panel">
-   <strong>{r.name} · {r.version} · {r.nick} · {states[r.state]}</strong>
+   <div className="sa-line studio-heading"><strong>{r.name}</strong><span>v{r.version} · {r.nick}</span><span className="tag strong">{states[r.state]}</span></div>
    <Gallery pack={r}/>
    <small>{r.tags?.join(' · ')}</small>
    {r.comments?.map(c=><div key={c.user}>{c.nick} · {c.text}<button className="btn ghost sm" disabled={!reason.trim()} onClick={()=>void send({action:'hideComment',id,user:c.user,reason})}>Скрыть отзыв</button></div>)}

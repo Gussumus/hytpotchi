@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useStore } from '../store'
+import { scenes, useLocalArt } from '../lib/localArt'
 import { confirmConflicts } from '../lib/conflicts'
 import { api } from '../lib/ipc'
 import { ACCENTS, guessJava, loaderName } from '../lib/format'
@@ -22,6 +23,7 @@ export function EditInstance({ id }: { id: string }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState(false)
   const [group, setGroup] = useState(inst?.group ?? '')
+  const [cover, setCover] = useLocalArt('cover', id)
   /** "" — рекомендуемая */
   const initialLoaderVersion = inst?.loaderPinned ? inst.loaderVersion ?? '' : ''
   const [loaderVersion, setLoaderVersion] = useState(initialLoaderVersion)
@@ -34,7 +36,10 @@ export function EditInstance({ id }: { id: string }) {
 
   async function pickCover() {
     try {
-      if (await api.setCover(id)) await refresh()
+      if (await api.setCover(id)) {
+        setCover(null)
+        await refresh()
+      }
     } catch (e) {
       toast('error', (e as Error).message)
     }
@@ -172,11 +177,23 @@ export function EditInstance({ id }: { id: string }) {
       </label>
       <div className="field">
         <span>Обложка</span>
+        <div className="scene-choices">
+          {scenes.map(scene => (
+            <button key={scene.id} type="button" aria-pressed={cover === scene.id}
+              onClick={() => {
+                try { setCover(cover === scene.id ? null : scene.id) }
+                catch { toast('error', 'Не удалось сохранить обложку на этом устройстве') }
+              }}>
+              <img src={scene.url} alt="" />{scene.name}
+            </button>
+          ))}
+        </div>
+        <small className="muted">Сохраняется сразу на этом устройстве. Нажмите повторно, чтобы вернуть предыдущую обложку.</small>
         <div className="row">
           <button className="btn ghost sm" onClick={pickCover}>
             <IconImage size={14} /> Своя картинка
           </button>
-          {inst.cover && (
+          {inst.cover && !cover && (
             <button className="btn ghost sm" onClick={dropCover}>
               Вернуть пиксельный пейзаж
             </button>

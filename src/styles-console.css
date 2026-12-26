@@ -1,0 +1,105 @@
+.admin-screen .admin-layout {max-width:none;gap:16px;grid-template-columns:208px minmax(0,1fr)}
+.admin-screen .admin-side {max-height:max(260px,calc(100vh - 277px));overflow:auto;scrollbar-width:thin;scroll-padding-top:104px;overscroll-behavior:contain;gap:10px;padding:8px;background:color-mix(in srgb,var(--bg) 94%,var(--text));border-radius:18px}
+.admin-side>* {flex-shrink:0}
+.console-tools {display:grid;gap:6px;position:sticky;top:-8px;margin:-8px -8px 0;padding:10px 8px;z-index:2;background:inherit;border-bottom:1px solid var(--border)}
+.console-tools label,.console-tools button,.console-pins button,.console-up,.console-jumps button {display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;background:var(--surface);font-size:12px;color:var(--muted)}
+.console-tools label {border:1px solid var(--border)}
+.console-tools label:focus-within {border-color:var(--mint)}
+.console-tools input[type=search] {width:100%;min-width:0;background:none;border:0;padding:0;box-shadow:none;outline:none;height:auto}
+.console-tools b {margin-left:auto;color:var(--mint)}
+.console-pins,.console-jumps,.console-order-filters {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.console-pins button {padding:6px 9px;font-size:11px;color:var(--mint)}
+.admin-screen .admin-side-item {border-radius:10px;font-size:13px;height:36px}
+.admin-screen .admin-side-title {font-size:10px;letter-spacing:.11em;padding-top:5px}
+.console-jumps:not(:empty) {margin:0 0 14px}
+.console-jumps button {border:1px solid var(--border);padding:7px 11px;text-align:left}
+.admin-screen :is(.console-jumps,.console-tools,.console-pins,.page-head-actions) button:is(:hover,[aria-pressed=true]),.console-up:hover {background:rgba(var(--mint-rgb),.12);color:var(--mint)}
+.console-up {margin:18px auto 0}
+.admin-screen .admin-body {min-width:0;container-type:inline-size}
+.admin-screen .admin-body>.settings-block {scroll-margin-top:12px;border:1px solid var(--border);border-radius:19px;padding:20px;min-width:0}
+.admin-screen .admin-panel-head {flex-wrap:wrap;align-items:center;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--border);margin-bottom:14px}
+.admin-screen .admin-panel-head .settings-title {margin:0;flex:1 1 270px;align-items:flex-start}
+.admin-screen .admin-panel-head .settings-title>svg {box-sizing:content-box;padding:9px;background:rgba(var(--mint-rgb),.1);color:var(--mint);border-radius:12px;flex:none}
+.admin-screen .admin-panel-actions,.admin-screen .admin-item-actions,.admin-screen .admin-toolbar {flex-wrap:wrap;max-width:100%}
+.admin-screen .admin-panel-head h3 {font-size:17px}
+.admin-screen .admin-panel-head p {line-height:1.55;font-size:12px}
+.admin-screen :is(.admin-list,.admin-inbox,.admin-form,.order-card,.admin-tile,.money-card,.theme-editor,.admin-preview,.admin-plus-box,.smm-editor,.admin-crash,.mod-report) {border-radius:15px;border-color:var(--border)}
+.admin-screen :is(.admin-item,.smm-post,.admin-crash,.order-card):hover {background-color:var(--surface)}
+.admin-screen :is(.admin-item-main,.admin-form,.admin-inbox-thread,.admin-panel-head,.order-card,.smm-editor) {min-width:0;overflow-wrap:anywhere}
+.admin-screen .admin-item-title {flex-wrap:wrap}
+.admin-screen .admin-item-actions {gap:6px}
+.admin-screen .admin-form {background:var(--surface);border:1px solid var(--border-strong)}
+.admin-screen .admin-list {background:color-mix(in srgb,var(--bg) 50%,transparent)}
+.admin-screen .admin-state {padding:24px;border:1px dashed var(--border-strong);border-radius:14px}
+.admin-screen .admin-hero {background:linear-gradient(100deg,#0b1419 5%,#0b141985),url('./assets/hyt-lake.png') center 53%/cover;color:#fff;padding:26px;border-radius:19px}
+.app .admin-screen[data-admin-tab=overview]>.page-head:after {display:none}
+.app .admin-screen[data-admin-tab=overview]>.page-head {min-height:0;padding:12px 16px}
+.app .admin-screen .admin-hero {background:linear-gradient(100deg,#0b1419 5%,#0b141985),url('./assets/hyt-lake.png') center 53%/cover}
+.app .admin-screen .admin-shortcut-row {grid-template-columns:repeat(3,minmax(0,1fr))}
+.admin-hero .muted {color:#dae9e6}
+.admin-screen .admin-queues {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.admin-screen .admin-queue {--tone:var(--mint);border-radius:16px;padding:19px 15px;border:1px solid var(--border);background:linear-gradient(115deg,color-mix(in srgb,var(--tone) 9%,transparent),var(--surface))}
+.admin-screen [data-queue=models]{--tone:#b89aff}
+.admin-screen [data-queue=moderation]{--tone:#ffb36b}
+.admin-screen [data-queue=smm]{--tone:#7dbbff}
+.admin-screen .admin-queue:hover {border-color:var(--tone)}
+.admin-screen .admin-queue-icon,.admin-screen .admin-queue.hot .admin-queue-count {color:var(--tone)}
+.admin-screen .admin-queue-icon {background:color-mix(in srgb,var(--tone) 12%,transparent)}
+.queue-track,.queue-track i {display:block;border-radius:3px;height:4px}
+.queue-track {background:var(--surface-3);margin-top:7px}
+.queue-track i {background:var(--tone)}
+.admin-screen .admin-shortcuts {border:1px solid var(--border);background:var(--surface);padding:14px;border-radius:16px}
+.admin-screen .admin-shortcut-row {display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:8px}
+.admin-screen .admin-shortcut-row button {justify-content:flex-start;padding:12px}
+.admin-screen .admin-shortcut-row svg {color:var(--mint)}
+.admin-screen .thread-filter {position:sticky;top:0;width:100%;z-index:1;background:var(--bg);border-radius:8px;padding:10px}
+.admin-screen .admin-inbox-list {scroll-padding-top:42px}
+.console-order-filters input {flex:1 1 150px;min-width:0}
+.admin-screen .console-order-filters {margin:9px 0}
+.admin-list>.console-order-filters {padding:0 12px}
+.admin-screen .admin-team-row .tag {align-self:flex-start;width:max-content}
+.admin-screen .admin-team-roles .chip.on {border-color:rgba(var(--mint-rgb),.45)}
+.admin-screen .admin-crash .queue-track {--tone:#ffb36b;max-width:320px}
+.admin-screen .admin-search,.admin-screen .admin-support-tabs {flex-wrap:wrap}
+.admin-screen .journal-item {border-left:3px solid rgba(var(--mint-rgb),.45)}
+.admin-screen .journal-item.bad {border-left-color:var(--danger)}
+.admin-screen .promo-code-box {background:linear-gradient(115deg,rgba(var(--mint-rgb),.14),var(--surface));border:1px dashed rgba(var(--mint-rgb),.5);padding:16px;border-radius:16px;flex-wrap:wrap}
+.admin-screen .promo-code {font-family:var(--mono);letter-spacing:.07em;color:var(--mint)}
+.admin-screen :is(.admin-plus-head,.smm-channel,.srv-app,.smm-post-head,.admin-confirm) {flex-wrap:wrap}
+.admin-screen .admin-plus-box {background:linear-gradient(110deg,#f5c24a13,var(--surface));border:1px solid #f5c24a35}
+.admin-screen .admin-tiles,.admin-screen .money-cards {gap:10px}
+.admin-screen :is(.money-card,.admin-tile) {background:linear-gradient(135deg,rgba(var(--mint-rgb),.08),transparent),var(--surface);font-variant-numeric:tabular-nums}
+.admin-screen .admin-confirm {background:color-mix(in srgb,var(--danger) 8%,transparent);padding:8px;border-radius:12px}
+.admin-screen .admin-inbox-thread {min-height:0}
+.admin-screen .admin-thread-actions {flex-wrap:wrap}
+.admin-screen .admin-inbox-list button.on {box-shadow:inset 3px 0 var(--mint);background:rgba(var(--mint-rgb),.09)}
+.order-progress {display:flex;gap:4px;margin-bottom:12px}
+.order-progress span {flex:1;color:var(--muted);font-size:11px;border-top:4px solid var(--surface-3);padding-top:5px}
+.order-progress .reached {color:var(--mint);border-color:var(--mint)}
+.chart-detail {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.chart-detail strong {color:var(--mint)}
+.admin-screen .admin-chart {height:140px;background:repeating-linear-gradient(0deg,var(--surface) 0 1px,transparent 1px 32px)}
+.admin-chart button {flex:1;display:flex;align-items:flex-end;height:100%;padding:0;border-radius:6px;min-width:0}
+.admin-chart button[aria-pressed=true] {background:rgba(var(--mint-rgb),.13)}
+.admin-chart button[aria-pressed=true] span {opacity:1;box-shadow:0 0 10px rgba(var(--mint-rgb),.35)}
+.admin-screen .admin-chart span {pointer-events:none}
+.admin-screen.console-dense :is(.admin-item,.order-card,.admin-form,.admin-body>.settings-block) {padding:10px}
+.admin-screen.console-dense .admin-side-item {height:29px;font-size:12px}
+.admin-screen.console-dense .admin-panel-head {margin-bottom:8px;padding-bottom:8px}
+.admin-screen.console-dense .admin-panel-head p {font-size:11px}
+.admin-screen.console-dense .page-head {min-height:0;padding:10px 18px;margin-bottom:12px}
+@container (max-width:620px){
+  .admin-screen .admin-queues,.admin-screen .money-cards,.admin-screen .theme-editor {grid-template-columns:minmax(0,1fr)}
+  .admin-screen .admin-inbox {grid-template-columns:minmax(140px,34%) minmax(0,1fr)}
+  .admin-screen .admin-item,.admin-screen .admin-form-foot,.admin-screen .order-actions,.admin-screen .admin-support-tabs {flex-wrap:wrap}
+  .admin-screen .admin-body>.settings-block {padding:12px}
+  .admin-screen .admin-item-actions {flex:1 1 auto}
+}
+@media(max-width:960px){
+  .admin-screen .admin-layout {grid-template-columns:minmax(0,1fr)}
+  .admin-screen .admin-side {position:static;align-items:center;gap:5px;padding:6px}
+  .console-tools {position:static;display:flex;margin:0;padding:0;width:auto;border:none}
+  .console-tools label {width:155px}
+  .console-pins {flex-wrap:nowrap}
+  .console-pins button {white-space:nowrap}
+}

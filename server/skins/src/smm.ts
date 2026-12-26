@@ -44,6 +44,7 @@ export const MAX_POSTS = 200
 export const MAX_TEXT = 3000
 export const MAX_NOTE = 500
 export const ENTER_DAYS = 30
+export const STARLOCS_CODE = 'STARLOCS'
 export const DEFAULT_PERCENT = 10
 export const MAX_PERCENT = 50
 export const MAX_SALES = 200
@@ -142,6 +143,7 @@ export interface PromoUser {
   created: number
   promoBy?: string
   promoAt?: number
+  promoReward?: string
 }
 
 export interface SmmDeps {
@@ -563,7 +565,7 @@ export class Smm {
     return { canEnter: !me.promoBy && this.d.now() < enterUntil, enterUntil, blogger: by?.nick ?? null }
   }
 
-  async enter(me: PromoUser, raw: unknown) {
+  async enter(me: PromoUser, raw: unknown, rewardItem?: string) {
     if (me.promoBy) throw new SmmError(409, 'Вы уже ввели код блогера')
     if (this.d.now() >= me.created + ENTER_DAYS * DAY) {
       throw new SmmError(409, `Код блогера можно ввести только в первые ${ENTER_DAYS} дней после регистрации`)
@@ -577,11 +579,35 @@ export class Smm {
     if (b.id === me.id) throw new SmmError(400, 'Это ваш собственный код — его вводят ваши зрители')
     me.promoBy = b.id
     me.promoAt = this.d.now()
+    if (code === STARLOCS_CODE && rewardItem) me.promoReward = rewardItem
     await this.d.save(me)
     b.players++
     b.recent = [{ nick: me.nick, at: this.d.now() }, ...b.recent].slice(0, MAX_BLOGGER_PLAYERS)
     await this.d.storage.put(`smm:pr:${b.id}`, b)
     return this.promoView(me)
+  }
+
+  /** Internal worker-only reward lease. Claim is bound to the authenticated account. */
+  async claimPromoReward(me: PromoUser) {
+    if (!me.promoReward) return null
+    const key = `smm:prize:${me.id}`
+    const old = await this.d.storage.get<{ lease: string; until: number; done?: boolean }>(key)
+    if (old?.done || (old && old.until > this.d.now())) return null
+    const lease = crypto.randomUUID()
+    // Keep retries away from KV propagation time; prior successful writes are idempotent.
+    await this.d.storage.put(key, { lease, until: this.d.now() + 180_000 })
+    return { nick: me.nick, item: me.promoReward, lease, orderId: `promo:STARLOCS:${me.id}` }
+  }
+
+  async finishPromoReward(me: PromoUser, lease: unknown) {
+    const key = `smm:prize:${me.id}`
+    const old = await this.d.storage.get<{ lease: string; until: number; done?: boolean }>(key)
+    if (!me.promoReward || !old || old.lease !== lease) throw new SmmError(409, 'Награда уже обрабатывается')
+    if (!old.done) {
+      await this.d.storage.put(key, { ...old, done: true })
+      await this.d.notify(me.id, 'Промокод STARLOCS: косметика и один день Plus начислены!', 'Hytpotchi').catch(() => {})
+    }
+    return { ok: true }
   }
 
   /** Оплаченный счёт (из shop.ts через хаб): начислить блогеру, если покупатель пришёл по коду. Идемпотентно */

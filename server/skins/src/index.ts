@@ -35,7 +35,8 @@ import { relayVia } from './hub.ts'
 export { TunnelRelay } from './tunnel.ts'
 import { SiteLinkCore, publicBase, siteLinkTick } from './sitelink.ts'
 import { handleYggdrasil, rememberUuid, type YggHub } from './yggdrasil.ts'
-import { CATALOG, CATALOG_VERSION, cleanSelection, isDraft } from './cosmetics.ts'
+import { CATALOG, CATALOG_VERSION, cleanSelection, isDraft, isRemoved } from './cosmetics.ts'
+import { cleanCode as cleanBloggerCode, STARLOCS_CODE } from './smm.ts'
 import {
   adminRole,
   backupNow,
@@ -65,7 +66,7 @@ import { beatAllowed, cronCheck, onBeat, telegramDiag } from './monitor.ts'
 import { exclusiveIds, serveModelFile, syncCatalog } from './cosmetics-custom.ts'
 import { catalogWithSales } from './sales.ts'
 import {
-  animatedCapeFor, capeFor, claimTrial, exclusiveItems, giveTrial, plusConfig, plusOf, PlusError, plusReminders, plusView, publicPlus, setCapeMode, setProfile, votePlus,
+  animatedCapeFor, capeFor, claimTrial, exclusiveItems, extendPlus, giveTrial, plusConfig, plusOf, PlusError, plusReminders, plusView, publicPlus, setCapeMode, setProfile, votePlus,
 } from './plus.ts'
 import { autoCron } from './smm-auto.ts'
 import { MAX_PACK } from './packs.ts'
@@ -73,6 +74,7 @@ import {
   ShopError,
   clearNewGifts,
   createPayment,
+  grant,
   handleNotification,
   newGifts,
   owned,
@@ -515,6 +517,46 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (adminRes) return adminRes
 
     if (path.startsWith('/api/packs/')) return packsRoute(request, env, path.slice('/api/packs/'.length))
+
+    if (path === '/api/promo/enter' || path === '/api/promo/me') {
+      if (!env.FRIENDS) return error('Аккаунты на этом сервере не включены', 501)
+      if (request.method !== 'POST') return error('Только POST', 405)
+      let forwarded = request
+      if (path === '/api/promo/enter') {
+        let body: Record<string, unknown>
+        const raw = await request.clone().text()
+        if (raw.length > 8192) return error('Слишком большой запрос', 413)
+        try { body = JSON.parse(raw) as Record<string, unknown> } catch { return error('Некорректный JSON', 400) }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return error('Некорректный JSON', 400)
+        // Never forward a client-supplied reward item. Only the server config can select it.
+        const code = cleanBloggerCode(body.code)
+        let rewardItem: string | undefined
+        if (code === STARLOCS_CODE) {
+          const restricted = await exclusiveIds(env) // also refresh custom model index
+          const item = CATALOG.find((c) => c.id === 'end_hatt')
+          if (!item || item.draft || isRemoved(item.id) || restricted.has(item.id) || exclusiveItems(await plusConfig(env)).has(item.id)) return error('Награда STARLOCS пока недоступна', 503)
+          rewardItem = item.id
+        }
+        forwarded = new Request(request.url, { method: 'POST', headers: request.headers, body: JSON.stringify({ code: body.code, rewardItem }) })
+      }
+      const res = await hubOf(env).fetch(forwarded)
+      if (!res.ok) return res
+      // A pending claim is retried from promo/me; an ordinary blogger code never gets a prize.
+      const internal = (action: string, body: Record<string, unknown> = {}) => hubOf(env).fetch(new Request(`https://hub/internal/promo/${action}`, { method: 'POST', headers: { authorization: request.headers.get('authorization') ?? '' }, body: JSON.stringify(body) }))
+      try {
+        const claimRes = await internal('claim')
+        if (claimRes.ok) {
+          const claim = await claimRes.json() as { nick: string; item: string; lease: string; orderId: string } | null
+          if (claim) {
+            await grant(env, claim.nick, [claim.item])
+            await extendPlus(env, claim.nick, 1, { kind: 'trial', by: STARLOCS_CODE, orderId: claim.orderId })
+            const done = await internal('finish', { lease: claim.lease })
+            if (!done.ok) throw new Error('promo reward acknowledgement failed')
+          }
+        }
+      } catch (e) { console.error('STARLOCS reward pending; retry on promo/me', e instanceof Error ? e.name : 'error') }
+      return res
+    }
 
     if (path.startsWith('/api/friends/') || path.startsWith('/api/account/') || path.startsWith('/api/promo/') || path.startsWith('/api/rate/') || path.startsWith('/api/orders/') || path.startsWith('/api/polls/') || path === '/api/events/going' || path === '/api/servers/report') {
       if (!env.FRIENDS) return error('Аккаунты на этом сервере не включены — обновите его (wrangler deploy)', 501)

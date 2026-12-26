@@ -25,7 +25,7 @@ const NAV: { id: Screen; label: string; icon: typeof IconHome }[] = [
 ]
 
 export function Sidebar() {
-  const [collapsed, collapse] = useState(() => localStorage.getItem('hyt.rail') === '1')
+  const [collapsed, collapse] = useState(() => localStorage.getItem('hyt.rail') !== '0')
   const [downloads, showDownloads] = useState(false)
   const pending = useDownloads(s=>s.pending.length)
   const [gallery, showGallery] = useState(false)

@@ -51,8 +51,10 @@ export function PlusAdmin({ accountId, canEdit }: { accountId: string; canEdit: 
   const [grantDays, setGrantDays] = useState('30')
   const [filter, setFilter] = useState('')
 
+  const [change, setChange] = useState<{ sub: PlusSub; days: string; revoke: boolean } | null>(null)
   const load = useCallback(() => {
     setBusy(true)
+    setChange(null)
     setError(null)
     api
       .adminCall<PlusAdminData>(accountId, 'plus')
@@ -131,6 +133,81 @@ export function PlusAdmin({ accountId, canEdit }: { accountId: string; canEdit: 
           <strong>{rub(data.income.year)}</strong>
         </div>
       </div>
+
+      {canEdit && (
+        <section className="settings-block">
+          <h3>Выдать Plus</h3>
+          <form
+            className="row wrap"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void op('plus/grant', { nick: grantNick.trim(), days: Number(grantDays) }, `Выдано: ${grantNick} — ${grantDays} дн.`).then((ok) => ok && setGrantNick(''))
+            }}
+          >
+            <label className="field">
+              <span>Ник</span>
+              <input value={grantNick} maxLength={16} spellCheck={false} onChange={(e) => setGrantNick(e.target.value.replace(/\s/g, ''))} />
+            </label>
+            <label className="field">
+              <span>Дней</span>
+              <input type="number" min={1} max={365} value={grantDays} onChange={(e) => setGrantDays(e.target.value)} />
+            </label>
+            <button className="btn primary sm" type="submit" disabled={busy || !/^[A-Za-z0-9_]{3,16}$/.test(grantNick)}>
+              Выдать
+            </button>
+          </form>
+        </section>
+      )}
+
+      <section className="settings-block">
+        <div className="row">
+          <h3>Подписчики · {data.stats.total}</h3>
+          <span className="spacer" />
+          <input className="admin-search" value={filter} placeholder="Найти ник" onChange={(e) => setFilter(e.target.value)} />
+        </div>
+        {change && <form className="plus-change" onSubmit={async e => {
+          e.preventDefault()
+          const { sub, days, revoke } = change
+          if (await op('plus/adjust', { nick: sub.nick, expected: sub.until, days: revoke ? 0 : Number(days) },
+            revoke ? 'Plus отозван у ' + sub.nick : 'Срок изменён для ' + sub.nick)) setChange(null)
+        }}>
+          <strong>{change.revoke ? 'Отозвать Plus у ' : 'Изменить срок Plus для '}{change.sub.nick}?</strong>
+          <span>Сейчас до {dateRu(change.sub.until)} · {change.sub.trialOnly ? 'Пробный период' : 'Подписка'}</span>
+          {change.revoke ? <span>Доступ закончится сразу. Возврата денег не будет. Полученные предметы останутся.</span> :
+            <div className="row wrap">
+              <label>Оставить дней с сегодняшнего дня <input required type="number" min={1} max={365} value={change.days} onChange={e=>setChange({...change,days:e.target.value})}/></label>
+              {[1,7,30,90].map(n=><button key={n} type="button" className="btn ghost sm" onClick={()=>setChange({...change,days:String(n)})}>{n} дн.</button>)}
+              {Number(change.days)>0 && Number(change.days)<=365 && <strong>До {dateRu(Date.now()+Number(change.days)*86400000)}</strong>}
+            </div>}
+          <div className="row">
+            <button type="submit" className={change.revoke?'btn sm danger':'btn sm primary'} disabled={busy}>{change.revoke?'Подтвердить отзыв':'Сохранить срок'}</button>
+            <button type="button" className="btn sm ghost" disabled={busy} onClick={()=>setChange(null)}>Отмена</button>
+          </div>
+        </form>}
+        {subs.length === 0 ? (
+          <Empty icon={<IconStar size={22} />} title={filter ? "Ник не найден" : "Подписчиков пока нет"} />
+        ) : (
+          <ul className="purchases">
+            {subs.map((s) => (
+              <li key={s.nick}>
+                <div className="purchase-main">
+                  <strong className={s.active ? 'plus-nick' : ''}>{s.nick}</strong>
+                  <span className="muted small">
+                    {s.active ? `до ${dateRu(s.until)}` : `закончилась ${dateRu(s.until)}`} · оплачено периодов: {s.periods} · месяцев: {s.months}
+                  </span>
+                </div>
+                <span className={`purchase-status ${s.active ? (s.trialOnly ? 'wait' : 'ok') : 'off'}`}>{s.active ? (s.trialOnly ? 'Пробник' : 'Активна') : 'Нет'}</span>
+                {canEdit && s.active && <div className="row">
+                  {[false,true].map(revoke=><button key={String(revoke)} disabled={busy} className="btn ghost sm" onClick={()=>{
+                    setChange({sub:s,days:String(Math.ceil((s.until-Date.now())/86400000)),revoke})
+                    requestAnimationFrame(()=>document.querySelector('.plus-change')?.scrollIntoView({block:'nearest'}))
+                  }}>{revoke?'Отозвать':'Изменить срок'}</button>)}
+                </div>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {canEdit && (
         <section className="settings-block">
@@ -241,55 +318,7 @@ export function PlusAdmin({ accountId, canEdit }: { accountId: string; canEdit: 
         </section>
       )}
 
-      {canEdit && (
-        <section className="settings-block">
-          <h3>Выдать Plus</h3>
-          <form
-            className="row wrap"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void op('plus/grant', { nick: grantNick.trim(), days: Number(grantDays) }, `Выдано: ${grantNick} — ${grantDays} дн.`).then((ok) => ok && setGrantNick(''))
-            }}
-          >
-            <label className="field">
-              <span>Ник</span>
-              <input value={grantNick} maxLength={16} spellCheck={false} onChange={(e) => setGrantNick(e.target.value.replace(/\s/g, ''))} />
-            </label>
-            <label className="field">
-              <span>Дней</span>
-              <input type="number" min={1} max={365} value={grantDays} onChange={(e) => setGrantDays(e.target.value)} />
-            </label>
-            <button className="btn primary sm" type="submit" disabled={busy || !/^[A-Za-z0-9_]{3,16}$/.test(grantNick)}>
-              Выдать
-            </button>
-          </form>
-        </section>
-      )}
 
-      <section className="settings-block">
-        <div className="row">
-          <h3>Подписчики · {data.stats.total}</h3>
-          <span className="spacer" />
-          <input className="admin-search" value={filter} placeholder="Найти ник" onChange={(e) => setFilter(e.target.value)} />
-        </div>
-        {subs.length === 0 ? (
-          <Empty icon={<IconStar size={22} />} title="Подписчиков пока нет" />
-        ) : (
-          <ul className="purchases">
-            {subs.map((s) => (
-              <li key={s.nick}>
-                <div className="purchase-main">
-                  <strong className={s.active ? 'plus-nick' : ''}>{s.nick}</strong>
-                  <span className="muted small">
-                    {s.active ? `до ${dateRu(s.until)}` : `закончилась ${dateRu(s.until)}`} · оплачено периодов: {s.periods} · месяцев: {s.months}
-                  </span>
-                </div>
-                <span className={`purchase-status ${s.active ? (s.trialOnly ? 'wait' : 'ok') : 'off'}`}>{s.active ? (s.trialOnly ? 'Пробник' : 'Активна') : 'Нет'}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
     </div>
   )
 }

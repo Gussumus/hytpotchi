@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { api } from '../lib/ipc'
 import { Empty, Failed, Loading, PanelHead, RefreshButton } from './AdminUi'
@@ -86,18 +86,22 @@ export function MoneyAdmin({ accountId }: { accountId: string }) {
   const [gift, setGift] = useState<'all' | 'gift' | 'self'>('all')
   const [q, setQ] = useState('')
   const [importing, setImporting] = useState(false)
+  const request = useRef(0)
 
   const filter = () => ({ from: from || undefined, to: to || undefined, status, gift, q: q.trim() || undefined })
 
   async function load() {
+    const ticket=++request.current
     setBusy(true)
     try {
-      setData(await api.adminCall<Money>(accountId, 'money', filter()))
+      const next=await api.adminCall<Money>(accountId, 'money', filter())
+      if(ticket!==request.current)return
+      setData(next)
       setError(null)
     } catch (e) {
-      setError((e as Error).message)
+      if(ticket===request.current)setError((e as Error).message)
     } finally {
-      setBusy(false)
+      if(ticket===request.current)setBusy(false)
     }
   }
   useEffect(() => {
@@ -150,6 +154,15 @@ export function MoneyAdmin({ accountId }: { accountId: string }) {
             <PeriodCard title="Этот год" p={t.year} />
           </div>
         )}
+        <div className="console-jumps">
+          {[1,7,30,0].map(days=>{
+            const today=mskToday()
+            const start=days?new Date(Date.parse(today)-(days-1)*86400000).toISOString().slice(0,10):today.slice(0,8)+'01'
+            return <button key={days} aria-pressed={from===start&&to===today} onClick={()=>{setFrom(start);setTo(today)}}>
+              {days===0?'Этот месяц':days===1?'Сегодня':days+' дней'}
+            </button>
+          })}
+        </div>
         <div className="money-filters">
           <label className="field">
             <span>С</span>

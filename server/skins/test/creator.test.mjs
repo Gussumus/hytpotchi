@@ -409,6 +409,29 @@ test('invalid archives and mismatched versions cannot enter review',async()=>{
  }
  assert.equal((await call(admin,'list')).review.length,0)
 })
+test('only author can cancel publication and a confirmed payment wins',async t=>{
+ const {call,env,upload}=fixture()
+ env.CREATOR_PAYMENTS='enabled'
+ const digest=await upload(archive('1'))
+ let status='created'
+ t.mock.method(globalThis,'fetch',async(url,params)=>Response.json({data:{
+   url:'https://test.invalid/pay',status,shop_id:'unit',order_id:JSON.parse(params.body).orderId,amount:120
+ }}))
+ for(const result of ['quote','expired','success']){
+   const {id}=await call(alice,'submit',{name:'Pack',rights:true,version:'1',digest})
+   await call(admin,'review',{id,price:120,approve:true,reason:'checked'})
+   await call(bob,'cancelPayment',{id},403)
+   if(result==='quote'){
+     assert.equal((await call(alice,'cancelPayment',{id})).state,'withdrawn')
+     continue
+   }
+   status='created'
+   await call(alice,'pay',{id,confirm:120})
+   assert.equal((await call(alice,'cancelPayment',{id})).url,undefined)
+   status=result
+   assert.equal((await call(alice,'status',{id})).state,result==='success'?'live':'withdrawn')
+ }
+})
 test('invoice rejection permits retry, ambiguous failure keeps the original order',async t=>{
  const {call,env,upload}=fixture()
  const digest=await upload(archive('1'))

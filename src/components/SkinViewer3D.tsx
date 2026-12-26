@@ -51,6 +51,7 @@ const scenes = [
 ]
 
 interface Props {
+  modelEditor?: boolean
   wardrobe?: boolean
   src: string | null
   slim: boolean
@@ -69,7 +70,7 @@ interface Props {
 }
 
 /** 3D-предпросмотр скина: вращение мышью, позы и эмоции */
-export function SkinViewer3D({ wardrobe, src, slim, cape, cosmetics, emote = 'idle', onEmoteEnd, onPoke, nameTag, height = 360, meshLoader }: Props) {
+export function SkinViewer3D({ modelEditor, wardrobe, src, slim, cape, cosmetics, emote = 'idle', onEmoteEnd, onPoke, nameTag, height = 360, meshLoader }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const viewerRef = useRef<SkinViewer | null>(null)
   const endRef = useRef(onEmoteEnd)
@@ -123,7 +124,7 @@ export function SkinViewer3D({ wardrobe, src, slim, cape, cosmetics, emote = 'id
     const viewer = viewerRef.current
     if (!viewer) return
     viewer.loadSkin(src ?? mannequinSkin(), { model: slim ? 'slim' : 'default' })
-    if (reducedMotion()) return
+    if (modelEditor || reducedMotion()) return
     const wrapper = viewer.playerWrapper
     const from = BASE_YAW - Math.PI * 2
     const start = performance.now()
@@ -141,7 +142,7 @@ export function SkinViewer3D({ wardrobe, src, slim, cape, cosmetics, emote = 'id
       wrapper.rotation.y = BASE_YAW
       wrapper.position.y = 0
     }
-  }, [src, slim])
+  }, [src, slim, modelEditor])
 
   useEffect(() => {
     const viewer = viewerRef.current
@@ -207,6 +208,14 @@ export function SkinViewer3D({ wardrobe, src, slim, cape, cosmetics, emote = 'id
   }, [onPoke])
 
   const [scene, setScene] = useState(0)
+  const [magnification, magnify] = useState(100)
+  const [paused, pause] = useState(true)
+  useEffect(()=>{
+    const viewer=viewerRef.current
+    if (!viewer || !modelEditor) return
+    viewer.zoom=.62*magnification/100
+    if (viewer.animation) viewer.animation.paused=paused
+  },[magnification, paused, modelEditor, emote])
   const [light, setLight] = useState(100)
   useEffect(()=>{
     const viewer = viewerRef.current
@@ -216,6 +225,19 @@ export function SkinViewer3D({ wardrobe, src, slim, cape, cosmetics, emote = 'id
   },[scene, light, wardrobe, height])
   return <>
     <div ref={host} className="skin3d" style={{height,background:scenes[scene].bg || undefined}} aria-label="3D-предпросмотр скина" role="img"/>
+    {modelEditor && <div className="model-camera">
+      <div>{['Спереди','Сбоку','Сзади'].map((title,i)=><button type="button" key={title} onClick={()=>{
+        const viewer=viewerRef.current
+        if(!viewer)return
+        viewer.controls.reset()
+        viewer.playerWrapper.rotation.y=i*Math.PI/2
+        viewer.zoom=.62*magnification/100
+      }}>{title}</button>)}</div>
+      <div><button type="button" onClick={()=>pause(!paused)}>{paused?'Оживить':'Пауза'}</button>
+        <input aria-label="Масштаб камеры" type="range" min="60" max="165" value={magnification} onChange={e=>magnify(+e.target.value)}/>
+        <button type="button" title="Сбросить масштаб камеры" onClick={()=>magnify(100)}>{magnification}%</button>
+      </div>
+    </div>}
     {wardrobe && <div className="wardrobe-light">
       <select aria-label="Сцена" value={scene} onChange={e=>setScene(Number(e.target.value))}>
         {scenes.map((s,i)=><option key={i} value={i}>{s.name}</option>)}

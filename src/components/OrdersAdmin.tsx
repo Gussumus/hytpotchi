@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../lib/ipc'
 import { useStore } from '../store'
-import { ORDER_PRICES, ORDER_STATUS, orderDate, orderTypeLabel, type CustomOrder } from '../lib/orders'
+import { ORDER_PRICES, ORDER_STATUS, ORDER_STEPS, orderStep, orderDate, orderTypeLabel, type CustomOrder } from '../lib/orders'
 import { ConfirmButton, Empty, Failed, Loading, PanelHead, RefreshButton } from './AdminUi'
 import { IconPackage } from './Icons'
 import '../styles-orders.css'
@@ -20,6 +20,11 @@ export function OrdersAdmin({ accountId }: { accountId: string }) {
   const [drafts, setDrafts] = useState<Draft[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [query, search] = useState('')
+  const [stage, filter] = useState('all')
+  const visible=new Set((orders??[]).filter(o=>
+    (stage==='all'||stage===o.status|| (stage==='late'&&o.status!=='done'&&o.status!=='cancelled'&&o.deadline!=null&&Date.now()>o.deadline))
+    && [o.nick,o.id,o.desc].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
 
   const load = useCallback(async () => {
     setBusy(true)
@@ -64,8 +69,21 @@ export function OrdersAdmin({ accountId }: { accountId: string }) {
         <Empty icon={<IconPackage size={20} />} title="Заказов пока нет" />
       ) : (
         <div className="order-list">
+          <div className="console-order-filters">
+            <input type="search" aria-label="Поиск заказов" placeholder="Ник, номер, описание" value={query} onChange={e=>search(e.target.value)}/>
+            <select aria-label="Статус заказа" value={stage} onChange={e=>filter(e.target.value)}>
+              <option value="all">Все статусы</option>
+              <option value="late">Срок истёк</option>
+              {Object.entries(ORDER_STATUS).map(([id,title])=><option key={id} value={id}>{title}</option>)}
+            </select>
+            <span className="muted small">{visible.size} из {orders.length}</span>
+            <button type="button" className="btn ghost sm" disabled={!query&&stage==='all'} onClick={()=>{search('');filter('all')}}>Сбросить</button>
+          </div>
+          {!visible.size&&<p className="muted">Заказов с такими параметрами нет</p>}
           {orders.map((o) => (
-            <OrderCard key={o.id} order={o} drafts={drafts} busy={busy} act={act} />
+            <div key={o.id} hidden={!visible.has(o)}>
+              <OrderCard order={o} drafts={drafts} busy={busy} act={act} />
+            </div>
           ))}
         </div>
       )}
@@ -91,10 +109,14 @@ function OrderCard({
   const open = o.status !== 'done' && o.status !== 'cancelled'
   const owes = o.price - o.paid
   const working = o.status === 'work' || o.status === 'review'
+  const step = o.status==='cancelled' ? -1 : orderStep[o.status]
   const late = open && o.deadline !== undefined && Date.now() > o.deadline
 
   return (
     <article className="order-card">
+      {o.status!=='cancelled' && <div className="order-progress" aria-label={ORDER_STATUS[o.status]}>
+        {ORDER_STEPS.map((text,i)=><span key={text} className={i<=step?'reached':''}>{text}</span>)}
+      </div>}
       <p>
         <strong>{o.nick}</strong> · {orderTypeLabel(o.type)}
         {o.exclusive ? ' · эксклюзив' : ''} · <strong>{ORDER_STATUS[o.status]}</strong>

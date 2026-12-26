@@ -94,3 +94,50 @@
   flex-basis: 100%;
   margin-top: 4px;
 }
+.models-form {container-type:inline-size;scroll-margin-top:12px}
+.model-size {display:flex;align-items:center;width:100%;gap:10px;font-size:12px}
+.model-size output {font:600 12px var(--mono);min-width:32px;text-align:right}
+.model-size input {min-width:0}
+.models-form input[type=range] {background:transparent;color:var(--mint)}
+.models-form input[type=range]::-webkit-slider-runnable-track {height:5px;border-radius:4px;background:color-mix(in srgb,currentColor 36%,transparent)}
+.models-form input[type=range]::-webkit-slider-thumb {width:13px;height:13px;border-radius:50%;margin-top:-4px;background:currentColor}
+.models-form input[type=range]:focus-visible {outline:1px solid currentColor;outline-offset:3px}
+.models-form .models-stage {position:sticky;top:10px}
+.models-form .models-preview {grid-template-columns:minmax(205px,.9fr) minmax(316px,1.3fr);gap:14px}
+.models-preview .models-stage {
+  background:radial-gradient(ellipse at 50% 40%,rgba(var(--mint-rgb),.14),transparent 74%),
+    linear-gradient(#ffffff08 1px,transparent 1px) 0 0/24px 24px,
+    linear-gradient(90deg,#ffffff08 1px,transparent 1px) 0 0/24px 24px,#0b1118;
+  border-radius:17px
+}
+.models-stage .skin3d {background:transparent!important}
+.models-stage .models-stage-hint,.models-stage .models-stage-busy {bottom:90px;color:#d9e3ed;background:#080e18bf;border-radius:8px;padding:4px}
+.model-camera {padding:8px;background:#090e15cc;border-top:1px solid var(--border)}
+.model-camera>div,.placement-tabs,.placement-axis>div,.placement-graph button,.models-pick {display:flex;align-items:center;gap:5px}
+.model-camera>div+div {margin-top:5px}
+.model-camera input[type=range],.placement input[type=range] {flex:1;min-width:0;width:100%;height:14px;cursor:pointer;padding:0;accent-color:var(--mint)}
+.models-form :is(.placement,.model-camera) button {display:flex;align-items:center;justify-content:center;gap:4px;background:var(--surface-2);color:var(--text);border-radius:8px;font-size:11px;min-height:28px;padding:4px 6px;flex:1}
+.models-form :is(.placement,.model-camera) button:hover,.models-form .placement button[aria-pressed=true] {background:rgba(var(--mint-rgb),.14);color:var(--mint)}
+.models-pick {width:100%;gap:11px;padding:11px 14px;text-align:left;border:1px dashed rgba(var(--mint-rgb),.45);border-radius:13px;color:var(--mint);background:rgba(var(--mint-rgb),.055);font-size:13px;font-weight:750}
+.models-pick:hover {background:rgba(var(--mint-rgb),.13)}
+.models-pick small {display:block;color:var(--muted);margin-top:3px;font-size:11px;font-weight:500}
+.placement {width:100%;padding:11px;border:1px solid var(--border);border-radius:15px;background:#0002}
+.placement-body {display:grid;grid-template-columns:minmax(90px, .85fr) minmax(150px,1.25fr);align-items:center;gap:10px;margin:12px 0}
+.placement-graph>svg {width:100%;display:block;touch-action:none;cursor:crosshair;user-select:none;max-height:160px;aspect-ratio:1;margin:auto;max-width:160px}
+.placement-graph button {width:100%;margin-top:5px}
+.placement-axes {display:grid;gap:7px;min-width:0}
+.placement .placement-axis button {padding:2px;flex:0 0 23px}
+.placement .placement-axis button:first-child {color:inherit;font-weight:850;font-size:13px}
+.placement .placement-axis button[aria-pressed=true] {box-shadow:inset 0 0 0 1px currentColor}
+.placement-axis input[type=number] {min-width:0;width:100%;height:30px;text-align:center;padding:2px;font:600 13px var(--mono);appearance:textfield}
+.placement-axis input::-webkit-inner-spin-button {appearance:none}
+.placement .placement-axis input[type=range] {accent-color:currentColor;color:inherit;display:block;margin:4px 0 0}
+.placement-caption {color:var(--muted);font-size:11px}
+.models-form .models-presets {display:grid;grid-template-columns:repeat(6,1fr)}
+.models-form .models-presets .btn {flex-direction:column;gap:6px;border-radius:12px;font-size:11px;height:auto;white-space:normal;padding:10px 3px}
+.models-form .models-presets .on {color:var(--mint)}
+@container (max-width:550px){
+  .models-form .models-stage {position:relative;top:auto}
+  .models-form .models-preview {grid-template-columns:minmax(0,1fr)}
+  .models-form .models-presets {grid-template-columns:repeat(3,1fr)}
+}
