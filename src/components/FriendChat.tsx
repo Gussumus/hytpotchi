@@ -16,12 +16,21 @@ const time = (at: number) => new Date(at).toLocaleTimeString('ru-RU', { hour: '2
 const day = (at: number) => new Date(at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
 
 /** Переписка с другом (ROADMAP 8). Сервер: server/skins/src/chat.ts */
-export function FriendChat({ friend, onClose }: { friend: { id: string; nick: string }; onClose: () => void }) {
+function ChatPane({title,children,footer,onClose}:Parameters<typeof Modal>[0]){
+  return <section className="go-conversation">
+    <div className="go-peer">{title}<button onClick={onClose} aria-label="Закрыть диалог">×</button></div>
+    {children}
+    <div className="go-compose">{footer}</div>
+  </section>
+}
+
+export function FriendChat({ friend, onClose,inline=false,onRead,drafts }: { friend: { id: string; nick: string }; onClose: () => void; inline?:boolean;onRead?:(id:string)=>void;drafts?:Map<string,string> }) {
+  const Frame=inline?ChatPane:Modal
   const toast = useStore((s) => s.toast)
   const [messages, setMessages] = useState<ChatMessage[] | null>(null)
   const [blocked, setBlocked] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [text, setText] = useState('')
+  const [text, setText] = useState(()=>drafts?.get(friend.id)??'')
   const [busy, setBusy] = useState(false)
   const [reporting, setReporting] = useState(false)
   const [reason, setReason] = useState('')
@@ -33,6 +42,7 @@ export function FriendChat({ friend, onClose }: { friend: { id: string; nick: st
     (r: ChatView) => {
       setBlocked(r.blocked)
       setError(null)
+      onRead?.(friend.id)
       if (r.messages.length) {
         activeAt.current = Date.now()
         lastId.current = r.messages.at(-1)!.id
@@ -51,7 +61,7 @@ export function FriendChat({ friend, onClose }: { friend: { id: string; nick: st
         setFriends({ ...friends, snapshot: { ...friends.snapshot, chat: { unread: rest } } })
       }
     },
-    [friend.id],
+    [friend.id,onRead],
   )
 
   useEffect(() => {
@@ -86,6 +96,7 @@ export function FriendChat({ friend, onClose }: { friend: { id: string; nick: st
     setBusy(true)
     try {
       apply(await api.friendsChat<ChatView>('send', { id: friend.id, text: value, after: lastId.current }))
+      if(drafts?.get(friend.id)?.trim()===value)drafts.delete(friend.id)
       setText('')
     } catch (e) {
       toast('error', (e as Error).message)
@@ -121,7 +132,7 @@ export function FriendChat({ friend, onClose }: { friend: { id: string; nick: st
   }
 
   return (
-    <Modal
+    <Frame
       title={<span className="row"><PublicAvatar key={friend.nick} nick={friend.nick} size={32}>{null}</PublicAvatar>{friend.nick}</span>}
       subtitle="Последние 100 сообщений, хранятся 30 дней"
       onClose={onClose}
@@ -148,11 +159,13 @@ export function FriendChat({ friend, onClose }: { friend: { id: string; nick: st
               rows={2}
               maxLength={MAX_TEXT}
               value={text}
+              disabled={busy}
               aria-label={`Сообщение для ${friend.nick}`}
               placeholder="Сообщение"
               onChange={(e) => {
                 activeAt.current = Date.now()
                 setText(e.target.value)
+                drafts?.set(friend.id,e.target.value)
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -203,6 +216,6 @@ export function FriendChat({ friend, onClose }: { friend: { id: string; nick: st
           </div>
         ))}
       </div>
-    </Modal>
+    </Frame>
   )
 }

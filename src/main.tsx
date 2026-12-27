@@ -17,7 +17,7 @@ import './styles-310.css'
 import './styles-art.css'
 import './styles-landscape.css'
 import App from './App.tsx'
-import { GameOverlay } from './components/GameOverlay'
+import { GameOverlay, ChatNotice } from './components/GameOverlay'
 import { api, isTauri } from './lib/ipc'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { applyAppearance, loadAppearance } from './lib/appearance'
@@ -33,12 +33,14 @@ if (!import.meta.env.DEV) {
   })
 }
 
-const gameOverlay=new URLSearchParams(location.search).get('gameOverlay')
+const params=new URLSearchParams(location.search)
+const gameOverlay=params.get('gameOverlay')
+const chatNotice=isTauri && getCurrentWindow().label.startsWith('game-overlay-notice-')
 const inGame=isTauri ? getCurrentWindow().label.startsWith('game-overlay-') : gameOverlay!==null
 if(inGame)document.documentElement.classList.add('overlay-window')
 else void api.overlayEnabled(localStorage.getItem('hyt.overlay')!=='off').catch(console.error)
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {inGame?<GameOverlay id={gameOverlay??''} close={()=>{if(isTauri)void api.overlayClose().catch(console.error);else location.search=''}}/>:<App />}
+    {chatNotice?<ChatNotice nick={params.get('chatNotice')??''} count={Number(params.get('count'))}/>:inGame?<GameOverlay id={gameOverlay??''} close={()=>{if(isTauri)void api.overlayClose().catch(console.error);else location.search=''}}/>:<App />}
   </StrictMode>,
 )

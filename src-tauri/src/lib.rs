@@ -118,6 +118,7 @@ pub fn run() {
             commands::game::system_info,
             overlay::overlay_enabled,
             overlay::overlay_close,
+            overlay::overlay_chat,
             commands::game::instance_create,
             commands::game::loader_versions,
             commands::game::instance_list,

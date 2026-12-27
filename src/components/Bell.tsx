@@ -106,16 +106,33 @@ export function Bell() {
     return () => clearInterval(t)
   }, [accountId, syncing, load])
 
-  // Сообщения друзей: только уведомлением Windows, сама переписка — в «Друзьях»
+  // Только рост счётчика. Не передаём содержание личных сообщений в игровую плашку.
+  useEffect(()=>{
+    if(typeof BroadcastChannel==='undefined')return
+    const channel=new BroadcastChannel('hyt-chat-read')
+    channel.onmessage=({data})=>{
+      const {friends,setFriends}=useStore.getState()
+      const snapshot=friends?.snapshot
+      if(typeof data!=='string'||!friends||!snapshot?.chat?.unread[data])return
+      const unread={...snapshot.chat.unread}
+      delete unread[data]
+      setFriends({...friends,snapshot:{...snapshot,chat:{...snapshot.chat,unread}}})
+    }
+    return ()=>channel.close()
+  },[])
   const chatRef = useRef<Record<string, number> | null>(null)
   useEffect(() => {
     const now = friends?.snapshot?.chat?.unread
     if (!now) return
     const before = chatRef.current
-    chatRef.current = now
+    chatRef.current = {...now}
     if (!before) return
     for (const f of friends.snapshot!.friends) {
-      if ((now[f.id] ?? 0) > (before[f.id] ?? 0)) desktop({ id: `chat-${f.id}`, kind: 'chat', text: `${f.nick}: новое сообщение`, at: Date.now(), from: f.nick })
+      if ((now[f.id] ?? 0) <= (before[f.id] ?? 0)) continue
+      const {prefs}=useStore.getState()
+      if(!notifyEnabled(prefs.notify,'chat')) continue
+      const fallback=()=>desktop({ id: `chat-${f.id}`, kind: 'chat', text: `${f.nick}: новое сообщение`, at: Date.now(), from: f.nick })
+      void api.overlayChat(f.id,f.nick,now[f.id]).then(shown=>{if(!shown)fallback()}).catch(fallback)
     }
   }, [friends, desktop])
   useEffect(() => {

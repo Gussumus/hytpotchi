@@ -8,6 +8,15 @@ declare const __APP_VERSION__: string
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0'
 
 export const WHATS_NEW: Record<string, { title?: string; items: string[] }> = {
+  '3.6.3': {
+    title: 'Новый установщик и чат в игре',
+    items: [
+      'Новый установщик Hytpotchi для Windows в стиле сакуры: выбор папки и ярлыка, автообновление работает отдельно.',
+      'Исправлено открытие игрового оверлея коротким нажатием Shift + Tab.',
+      'В оверлее появился чат друзей, список непрочитанных сообщений и уведомления прямо в Minecraft.',
+      'Черновики сообщений сохраняются при переключении диалогов в рамках оверлея.',
+    ],
+  },
   '3.6.2': {
     title: 'Новый установщик Hytpotchi для Windows',
     items: [

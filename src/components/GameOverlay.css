@@ -53,3 +53,31 @@
 .go-content{padding:9px}.go-shell header{gap:5px}.go-shell button{padding:8px}.go-shell .go-live{display:none}
 }
 @media(max-height:500px){.go-shell footer{display:none}.go-shell{padding:10px;gap:8px}.go-content{gap:6px;padding:8px}}
+.go-shell{position:relative}
+.go-ping,.go-shell .go-incoming{display:flex;align-items:center;gap:12px;background:#102527;color:#effff9;border:1px solid #65efbb70;border-radius:16px;padding:14px 16px}
+.go-ping{height:100vh;box-sizing:border-box;font:14px system-ui}
+.go-ping svg,.go-empty svg,.go-incoming b{color:#69edbb}
+.go-ping kbd,.go-directory b{margin-left:auto;background:#66ffc520;color:#85ffd0;border-radius:8px;padding:5px 8px}
+.go-ping small,.go-directory small{display:block;color:#9ebcb6;margin-top:3px}
+.go-shell .go-incoming,.go-shell .go-incoming:hover:enabled{position:absolute;z-index:5;right:16px;top:70px;background:#123333;box-shadow:0 12px 30px #0006}
+.go-columns .go-directory{gap:6px}
+.go-directory button{width:100%;text-align:left}
+.go-directory .go-search{position:sticky;top:0;background:#0b2021;z-index:1;margin-bottom:6px}
+.go-empty,.go-conversation{display:flex;flex-direction:column;flex:1;min-height:0;gap:8px;overflow:auto}
+.go-empty{align-items:center;justify-content:center;color:var(--sub)}
+.go-empty strong{color:white;font-size:18px}
+.go-peer,.go-compose{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.go-peer button,.go-conversation .chat-tools button{font-size:12px;padding:5px 9px}
+.go-conversation .chat-list{flex:1;min-height:70px;height:auto;overflow:auto;border-radius:12px;background:#03131566;padding:10px}
+.go-compose .chat-form{flex:1;min-width:0}
+.go-compose .chat-form button{background:var(--go);color:#082321}
+.go-content nav button{gap:6px;padding:9px 5px}
+@media(max-width:680px){
+.go-messaging .go-columns{grid-template-rows:minmax(0,1fr) auto}
+.go-messaging:not(.go-has-chat) .go-empty,.go-messaging.go-has-chat .go-directory{display:none}
+.go-messaging.go-has-chat .go-columns{grid-template-rows:minmax(0,1fr)}
+.go-directory button{margin-bottom:5px}
+.go-content nav{gap:4px}
+.go-content nav button{font-size:12px;padding:7px 3px}
+.go-content nav svg{display:none}
+}

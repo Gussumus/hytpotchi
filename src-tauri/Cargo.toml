@@ -62,12 +62,15 @@ windows-sys = { version = "0.59", features = [
     "Win32_Security",
     "Win32_Security_Cryptography",
     "Win32_System_Registry",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
     # Удаление скриншотов в корзину (галерея, ROADMAP 44)
     "Win32_UI_Shell",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_HiDpi",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Gdi",
 ] }

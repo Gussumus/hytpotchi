@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { ArrowLeft,Check,Clock3,Cpu,Gamepad2,MemoryStick,MessageCircle,Search,Shirt,UserPlus,Users } from 'lucide-react'
 import { api,isTauri } from '../lib/ipc'
@@ -10,6 +10,12 @@ import { CosmeticThumb } from './CosmeticThumb'
 import { Toasts } from './Toasts'
 import './GameOverlay.css'
 
+type Ping={friend:string;nick:string;count:number}
+export function ChatNotice({nick,count}:{nick:string;count:number}){
+  return <div className="go-ping" role="status"><MessageCircle size={21}/>
+    <div><strong>{nick}</strong><small>Непрочитанных · {count}</small></div>
+    <kbd>Shift + Tab</kbd></div>
+}
 type Metrics={seconds:number;cpu:number;memory:number}
 function duration(n:number){
   return [Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(x=>String(x).padStart(2,'0')).join(':')
@@ -21,8 +27,36 @@ export function GameOverlay({id,close}:{id:string;close:()=>void}){
   const [account,setAccount]=useState<Account>()
   const [stats,update]=useState<Metrics|null>(null)
   const [state,setState]=useState<FriendsState>()
-  const [chat,talk]=useState<Friend>()
-  const [wardrobe,change]=useState(false)
+  const initial=id?new URLSearchParams(location.search).get('dialog'):null
+  const [dialog,talk]=useState<string|null>(initial)
+  const [tab,change]=useState<'friends'|'chat'|'items'>(initial?'chat':'friends')
+  const chatting=tab==='chat',wardrobe=tab==='items'
+  const [ping,showPing]=useState<Ping>()
+  const [read,mark]=useState<Record<string,boolean>>({})
+  const drafts=useRef(new Map<string,string>())
+  const onRead=useCallback((peer:string)=>{
+    if(!preview&&typeof BroadcastChannel!=='undefined'){
+      const channel=new BroadcastChannel('hyt-chat-read')
+      channel.postMessage(peer)
+      channel.close()
+    }
+    mark(old=>old[peer]?old:{...old,[peer]:true})
+    showPing(old=>old?.friend===peer?undefined:old)
+  },[preview])
+  const receive=useCallback((p:Ping)=>{
+    mark(old=>({...old,[p.friend]:false}))
+    showPing(p)
+  },[])
+  useEffect(()=>{
+    if(!ping)return
+    const t=setTimeout(()=>showPing(undefined),7000)
+    return ()=>clearTimeout(t)
+  },[ping])
+  useEffect(()=>{
+    if(preview)return
+    const off=getCurrentWebviewWindow().listen<Ping>('game-chat',e=>receive(e.payload))
+    return ()=>{void off.then(fn=>fn()).catch(console.error)}
+  },[preview,receive])
   const [query,search]=useState('')
   const [notice,notify]=useState('')
   const [working,lock]=useState(false)
@@ -50,7 +84,11 @@ export function GameOverlay({id,close}:{id:string;close:()=>void}){
   },[wardrobe,account,outfit,retry])
   useEffect(()=>{
     function key(e:KeyboardEvent){
-      if(chat)return
+      if(e.key==='Escape'&&chatting&&dialog){
+        e.stopPropagation()
+        talk(null)
+        return
+      }
       if(e.key==='Escape'||(preview&&e.shiftKey&&e.key==='Tab')){
         e.preventDefault()
         e.stopPropagation()
@@ -59,12 +97,18 @@ export function GameOverlay({id,close}:{id:string;close:()=>void}){
     }
     window.addEventListener('keydown',key,true)
     return ()=>window.removeEventListener('keydown',key,true)
-  },[close,chat,preview])
+  },[close,chatting,dialog,preview])
   const snap=state?.snapshot
   const friends=snap?.friends??[]
+  const chat=chatting?friends.find(f=>f.id===dialog):undefined
+  const unread=(f:Friend)=>read[f.id]?0:Math.max(snap?.chat?.unread[f.id]??0,ping?.friend===f.id?ping.count:0)
+  const total=friends.reduce((n,f)=>n+unread(f),0)
+  function openChat(peer:string){
+    talk(peer);change('chat');search('');notify('');showPing(undefined)
+  }
   const host=state?.hosted.find(h=>h.instanceId===inst?.id)
   const matches=(s:string)=>s.toLowerCase().includes(query.trim().toLowerCase())
-  const rows=friends.filter(f=>matches(f.nick)).sort((a,b)=>Number(b.online)-Number(a.online))
+  const rows=friends.filter(f=>matches(f.nick)).sort((a,b)=>unread(b)-unread(a)||Number(b.online)-Number(a.online))
   const owned=items.filter(i=>outfit&&(outfit.owned.includes(i.id)||outfit.items.includes(i.id)||(!i.price&&!i.retired&&!i.plusOnly))&&matches(i.name))
   async function invite(f:Friend){
     if(!host||working||preview)return
@@ -87,12 +131,21 @@ export function GameOverlay({id,close}:{id:string;close:()=>void}){
     }catch(e){notify(String(e))}finally{lock(false)}
   }
   return <div className={'go-layer'+(preview?' go-preview':'')} style={preview?{backgroundImage:'linear-gradient(#0715178c,#041113cc),url('+scenes[0].url+')'}:undefined}>
-    <section className="go-shell" aria-label="Игровой оверлей">
+    <section className={'go-shell'+(chatting?' go-messaging':'')+(chat?' go-has-chat':'')} aria-label="Игровой оверлей">
       <header><span className="go-brand"><Gamepad2 size={22}/> Hytpotchi</span>
         <span className="go-live">{preview?'Предпросмотр':'В игре'}</span>
         <button onClick={close}><ArrowLeft size={16}/>{preview?'Закрыть':'В игру'} <kbd>Esc</kbd></button></header>
+      {ping&&ping.friend!==chat?.id&&<button className="go-incoming" onClick={()=>openChat(ping.friend)}><MessageCircle size={18}/>{ping.nick} · Новое сообщение <b>Открыть</b></button>}
       <div className="go-columns">
-        <aside>
+        {chatting?<aside className="go-directory">
+          <label className="go-search"><Search size={16}/><input aria-label="Поиск друзей" placeholder="Найти друга" value={query} onChange={e=>search(e.target.value)}/></label>
+          {!rows.length&&<p>{state?.error||(!state?'Загружаем…':'Друзей не найдено')}</p>}
+          {rows.map(f=><button key={f.id} aria-pressed={chat?.id===f.id} onClick={()=>openChat(f.id)}>
+            <span className="go-avatar"><PublicAvatar nick={f.nick} size={36}>{f.nick[0]}</PublicAvatar></span>
+            <span>{f.nick}<small className={f.online?'go-online':''}>{f.online?'В сети':'Не в сети'}</small></span>
+            {!!unread(f)&&<b>{unread(f)}</b>}
+          </button>)}
+        </aside>:<aside>
           <div className="go-cover" style={{backgroundImage:'linear-gradient(0deg,#071819f5,transparent 95%),url('+scenes[1].url+')'}}>
             <small>ТЕКУЩАЯ СБОРКА</small><strong>{inst?.name??'Minecraft'}</strong>
             <span>{inst&&[inst.gameVersion,inst.loader||'Vanilla'].join(' · ')}</span>
@@ -104,10 +157,13 @@ export function GameOverlay({id,close}:{id:string;close:()=>void}){
           </div>
           <div className="go-me"><span className="go-avatar"><PublicAvatar nick={account?.username??'Игрок'} size={36}>{account?.username[0]}</PublicAvatar></span>
             <div><strong>{account?.username??'Игрок'}</strong><small>{preview?'Статистика доступна в игре':host?'Мир открыт для друзей':'Мир не открыт для друзей'}</small></div></div>
-        </aside>
+        </aside>}
         <section className="go-content">
-          <nav>{[false,true].map(w=><button key={String(w)} aria-pressed={w===wardrobe} onClick={()=>{change(w);search('');notify('')}}>
-            {w?<><Shirt/>Гардероб</>:<><Users/>Друзья <b>{friends.filter(f=>f.online).length}</b></>}</button>)}</nav>
+          <nav>{(['friends','chat','items'] as const).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{change(t);search('');notify('');if(t==='chat'&&chatting)talk(null)}}>
+            {t==='items'?<><Shirt/>Гардероб</>:t==='chat'?<><MessageCircle/>Чаты {!!total&&<b>{total}</b>}</>:<><Users/>Друзья <b>{friends.filter(f=>f.online).length}</b></>}</button>)}</nav>
+          {chatting?chat&&!(isTauri&&preview)?<FriendChat key={chat.id} inline friend={chat} drafts={drafts.current} onRead={onRead} onClose={()=>talk(null)}/>:
+            <div className="go-empty"><MessageCircle size={42}/><strong>{isTauri&&preview?'Чат доступен в игре':'Выберите друга'}</strong>
+              <small>{isTauri&&preview?'В предпросмотре нет доступа к переписке':'История и поле ответа появятся здесь'}</small></div>:<>
           <label className="go-search"><Search size={16}/><input aria-label="Поиск" placeholder={wardrobe?'Найти предмет':'Найти друга'} value={query} onChange={e=>search(e.target.value)}/></label>
           {notice&&<div className="go-note" role="status">{notice}<button onClick={()=>{notify('');reload(n=>n+1)}}>Обновить</button></div>}
           {wardrobe?<div className="go-items">
@@ -120,16 +176,16 @@ export function GameOverlay({id,close}:{id:string;close:()=>void}){
             {rows.map(f=><div key={f.id}>
               <span className="go-avatar"><PublicAvatar nick={f.nick} size={38}>{f.nick[0]}</PublicAvatar></span>
               <div><strong>{f.nick}</strong><small className={f.online?'go-online':''}>{f.online?f.host?'Мир открыт':'В сети':'Не в сети'}</small></div>
-              {!!snap?.chat?.unread[f.id]&&<b>{snap.chat.unread[f.id]}</b>}
-              <button title={'Чат с '+f.nick} disabled={preview&&isTauri} onClick={()=>talk(f)}><MessageCircle/></button>
+              {!!unread(f)&&<b>{unread(f)}</b>}
+              <button title={'Чат с '+f.nick} disabled={preview&&isTauri} onClick={()=>openChat(f.id)}><MessageCircle/></button>
               <button title={host?'Пригласить '+f.nick:'Сначала откройте мир для сети'} disabled={!host||!f.online||working||preview} onClick={()=>void invite(f)}><UserPlus/></button>
             </div>)}
           </div>}
+          </>}
         </section>
       </div>
-      <footer><kbd>Shift</kbd> + <kbd>Tab</kbd> {preview?'В игре открывает оверлей':'Показать или скрыть'}<span>Hytpotchi / Minecraft</span></footer>
+      <footer><kbd>Shift</kbd> + <kbd>Tab</kbd> {preview?'В игре открывает оверлей':'Показать или скрыть'}{!isTauri&&friends.length>0&&<button className="go-sim" onClick={()=>{const f=friends.find(x=>x.id!==dialog)??friends[0];receive({friend:f.id,nick:f.nick,count:unread(f)+1})}}>Тест уведомления</button>}<span>Hytpotchi / Minecraft</span></footer>
     </section>
-    {chat&&<FriendChat friend={chat} onClose={()=>talk(undefined)}/>}
     {!!id&&<Toasts/>}
   </div>
 }
