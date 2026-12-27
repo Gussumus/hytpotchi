@@ -2,6 +2,7 @@ import type { Activity, StorageLike, User } from './hub.ts'
 import { changeWallet } from './wallet.ts'
 import { shop, act, calendar, login, play, type Season, type Rank } from './season.ts'
 
+import {awardsFor,type Award} from './profile-awards.ts'
 export async function checkIn(storage:StorageLike,id:string,now:number){
   const key='season:'+id
   const s=calendar(now,await storage.get<Season>(key))
@@ -77,7 +78,7 @@ export async function social(storage:StorageLike,me:User,target:User,friend:bool
     if(body.action==='buyHC'){
       const item=shop.find(x=>x.id===body.item)
       if(!item||item.cost!==body.price||s.owned.includes(item.id))return error('Проверьте цену и коллекцию')
-      const result=await changeWallet(storage,{action:'spend',uid:me.id,id:'profile-'+item.id,item:item.name,sum:item.cost})
+      const result=await changeWallet(storage,{action:'spend',uid:me.id,id:'profile-'+item.id+(s.revoked?.[item.id]?'-'+s.revoked[item.id]:''),item:item.name,sum:item.cost})
       if(result.error)return error(result.error)
       s.owned.push(item.id)
     }
@@ -99,6 +100,7 @@ export async function social(storage:StorageLike,me:User,target:User,friend:bool
     }
   }
   return Response.json({
+    awards:awardsFor((await Promise.all(s.owned.filter(id=>id.startsWith('award-')).map(id=>storage.get<Award>('profile-award:'+id)))).filter((v):v is Award=>!!v),s.owned,s.revoked),
     art:await storage.get('profile-art:'+target.id),look:s.look,badges:s.badges,collection:s.owned,season:own?s:undefined,leaders,
     ...prefs,xp:Math.floor((stats?.total??0)/60000),games:own||(friend&&prefs.share)?stats?.games??[]:[],
     canPost:own||(friend&&!prefs.closed),canLike:own||friend,

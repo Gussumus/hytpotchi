@@ -145,6 +145,7 @@ interface Profile {
 
 const NAME_RE = /^[A-Za-z0-9_]{3,16}$/
 const HASH_RE = /^[0-9a-f]{64}$/
+
 const MAX_PNG = 64 * 1024
 const MAX_CAPE = 256 * 1024
 
@@ -839,8 +840,10 @@ async function route(request: Request, env: Env): Promise<Response> {
       const membership = await publicPlus(env, real)
       const design = banned ? null : await env.SKINS.get('design:'+real.toLowerCase())
       const photo = profMatch[2] || banned ? null : await env.SKINS.get('avatar:'+real.toLowerCase())
-      const style = design ? cleanDesign(JSON.parse(design),!!membership) : undefined
-      if(style) style.showcase=style.showcase.filter(id=>own.includes(id))
+      const stored=design?JSON.parse(design):null
+      const staffDisplay=!!stored?.staffDisplay&&!!(await creatorRole(env,real))?.staff
+      const style = stored ? cleanDesign(stored,!!membership,staffDisplay) : undefined
+      if(style&&!staffDisplay) style.showcase=style.showcase.filter(id=>own.includes(id))
       const profile = {
         nick: p?.username ?? real,
         registered,
@@ -897,6 +900,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (!nick) return error('Войдите в аккаунт Hytpotchi', 401)
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
       try {
+
         if (path === '/api/plus/portrait') {
           const target=String(body.nick??'')
           if(!NAME_RE.test(target)) return error('Неверный ник',400)
@@ -905,20 +909,22 @@ async function route(request: Request, env: Env): Promise<Response> {
         }
         if (path === '/api/plus/design') {
           const key='design:'+nick.toLowerCase()
+          const staff=!!(await creatorRole(env,nick))?.staff
           const plus=!!await publicPlus(env,nick)
           if(body.design!==undefined) {
             if(await nickBanned(env,nick)) return error('Редактирование недоступно',403)
             if(!['all','friends','self'].includes(String(body.visibility)) || typeof body.visibility!=='string') return error('Проверьте видимость',400)
             let design
-            try { design=cleanDesign(body.design as Record<string,unknown>,plus) } catch { return error('Проверьте баннер',400) }
+            try { design=cleanDesign(body.design as Record<string,unknown>,plus,staff) } catch { return error('Проверьте баннер и значок',400) }
             const inventory=await owned(env,nick)
-            if(design.showcase.some(id=>!inventory.includes(id)))return error('Предмета нет в вашей коллекции',403)
+            if(staff&&design.showcase.some(id=>!CATALOG.some(item=>item.id===id)||isDraft(id)||isRemoved(id)))return error('Предмет недоступен',400)
+            if(!staff&&design.showcase.some(id=>!inventory.includes(id)))return error('Предмета нет в вашей коллекции',403)
             await avatarAccess(env,nick,request,body.visibility)
             await env.SKINS.put(key,JSON.stringify(design))
             return json({design,visibility:body.visibility})
           }
           const raw=await env.SKINS.get(key)
-          return json({design:raw?cleanDesign(JSON.parse(raw),plus):undefined,visibility:(await avatarAccess(env,nick,request)).visibility})
+          return json({design:raw?cleanDesign(JSON.parse(raw),plus,staff):undefined,visibility:(await avatarAccess(env,nick,request)).visibility})
         }
         if (path === '/api/plus/avatar') {
           const key = 'avatar:' + nick.toLowerCase()

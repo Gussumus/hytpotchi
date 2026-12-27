@@ -129,12 +129,13 @@ function Projects() {
         </button>
       </PageHead>
 
+      <h2 className="ux-caption">Импорт проекта</h2>
       <div className="studio-sources">
         <button className="studio-source" disabled={!projects || free.length === 0} onClick={() => setPicking(true)}>
           <IconStudio size={20} />
           <span>
             <strong>Из моей сборки</strong>
-            <small>{free.length ? 'Продолжить то, что уже есть в лаунчере' : 'Свободных сборок нет'}</small>
+            <small>{free.length ? 'Выбрать установленную сборку' : 'Свободных сборок нет'}</small>
           </span>
         </button>
         <button className="studio-source" disabled={busy} onClick={() => importAs(() => api.mrpackImport('#ff7a59', memory))}>
@@ -164,7 +165,7 @@ function Projects() {
         </EmptyState>
       )}
       {!!rows.length && <div className="studio-tools">
-        <strong>Мои проекты · {visible.length} / {rows.length}</strong>
+        <h2 className="ux-caption">Мои проекты <span>{query?visible.length+' / ':''}{rows.length}</span></h2>
         <input type="search" aria-label="Поиск проектов" placeholder="Название, версия или загрузчик" value={query} onChange={e=>search(e.target.value)}/>
         <select aria-label="Порядок проектов" value={sort} onChange={e=>order(e.target.value)}>
           <option value="recent">Сначала недавние</option><option value="name">По названию</option>
@@ -177,6 +178,7 @@ function Projects() {
           <article key={inst.id} className="studio-card">
             <div className="studio-art">
               <InstanceArt inst={inst} cols={14} rows={14} />
+              <span>{loaderName(inst.loader)} · {inst.gameVersion}</span>
             </div>
             <div className="studio-text">
               <div className="studio-title">
@@ -184,7 +186,7 @@ function Projects() {
                 <span className="tag strong">v{project.version}</span>
               </div>
               <span className="muted small">
-                {loaderName(inst.loader)} · Minecraft {inst.gameVersion} · изменён {timeAgo(project.updatedAt)}
+                Изменён {timeAgo(project.updatedAt)}
               </span>
               <p className={project.description ? '' : 'muted'}>{project.description || 'Описания пока нет'}</p>
             </div>

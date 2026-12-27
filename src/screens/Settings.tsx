@@ -19,6 +19,8 @@ const JAVA_FOR: Record<number, string> = {
 }
 
 /** Разделы экрана — для быстрой навигации сверху */
+import {Gamepad2,Palette,Bell,Shirt,Coffee,HardDrive,Info,ChevronRight} from 'lucide-react'
+const sectionIcons=[Gamepad2,Palette,Bell,Shirt,Coffee,HardDrive,Info]
 const SECTIONS = [
   ['game', 'Игра'],
   ['appearance', 'Внешний вид'],
@@ -189,7 +191,7 @@ export function Settings() {
   )
 
   return (
-    <div className="screen narrow settings-screen" ref={screen} onScroll={onScroll}>
+    <div className="screen settings-screen ux-settings" ref={screen} onScroll={onScroll}>
       <PageHead
         icon={<IconSettings size={20} />}
         title="Настройки"
@@ -203,14 +205,15 @@ export function Settings() {
         }
       />
 
+      <div className="settings-layout">
       <nav className="settings-nav" aria-label="Разделы настроек">
-        {SECTIONS.map(([id, label]) => (
+        {SECTIONS.map(([id, label],i) => {const Icon=sectionIcons[i];return (
           <button key={id} className={active === id ? 'on' : ''} aria-current={active === id} onClick={() => jump(id)}>
-            {label}
+            <Icon size={17}/>{label}<ChevronRight size={13}/>
           </button>
-        ))}
+        )})}
       </nav>
-
+      <div className="settings-pages">
       <Section id="game" icon={<IconPlay size={18} />} title="Игра" desc="Как лаунчер ведёт себя при запуске Minecraft.">
         <Toggle
           title="Общие настройки игры"
@@ -431,6 +434,7 @@ export function Settings() {
           </div>
         )}
       </Section>
+      </div></div>
     </div>
   )
 }

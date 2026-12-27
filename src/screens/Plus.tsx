@@ -113,7 +113,7 @@ export function Plus() {
     void reload().catch(() => {})
   }
 
-  const head = <PageHead icon={<IconStar size={20} />} title="Hytpotchi Plus" subtitle="Подписка на 30 дней: эксклюзив месяца, скидка, все темы, золотой ник и плащ" />
+  const head = <PageHead icon={<IconStar size={20} />} title="Hytpotchi Plus" subtitle="30 дней Plus · Эксклюзив месяца, скидка, темы, эффекты профиля и плащ" />
 
   if (!account || !isHytpotchi) {
     return (

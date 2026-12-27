@@ -97,12 +97,20 @@ const newbie = await register('Newbie')
   const buddy=await register('BuddyTest')
   const post=(path,token,body)=>call('POST','/api/'+path,{token,body})
   const avatar='R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
-  const design={status:'Привет!',frame:'orbit',bio:'Тест',pins:[],packs:[],banner:'north'}
+  const design={nickGlow:'iris',effect:'fireflies',signature:'Staff',emblem:'bad',staffDisplay:true,displayBadge:'plus',status:'Привет!',frame:'orbit',bio:'Тест',pins:[],packs:[],banner:'north'}
   const change=async visibility=>(await post('plus/design',owner,{visibility,design})).json()
+
   const read=async token=>(await (await post('plus/portrait',token,{nick:'ProfileTest'})).json()).photo
   assert.equal((await post('plus/avatar',owner,{photo:avatar})).status,200)
   assert.equal((await call('GET','/api/avatar/ProfileTest')).headers.get('content-type'),'image/gif')
   assert.equal((await change('friends')).design.frame,'none')
+  const regular=(await (await post('plus/design',owner,{})).json()).design
+  assert.equal(regular.staffDisplay,undefined)
+  assert.equal(regular.signature,undefined)
+  assert.equal(regular.nickGlow,'')
+  assert.equal(regular.effect,'none')
+  assert.equal(regular.emblem,undefined)
+  assert.equal((await (await call('GET','/api/profile/ProfileTest')).json()).design.displayBadge,undefined)
   assert.equal((await call('GET','/api/avatar/ProfileTest')).status,403)
   assert.equal((await (await call('GET','/api/profile/ProfileTest')).json()).avatar,undefined)
   assert.equal(await read(buddy),null)

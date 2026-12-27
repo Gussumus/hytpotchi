@@ -1,0 +1,146 @@
+/* Shared layout for launcher workspaces */
+.app .main>.screen:is(.ux-settings,.accounts-hub,.catalog-hub,.studio-home){
+  container-type:inline-size;
+  --ux-edge:color-mix(in srgb,var(--text) 10%,transparent);
+  --ux-soft:color-mix(in srgb,var(--text) 4%,transparent);
+  --ux-text:color-mix(in srgb,var(--text) 72%,var(--muted));
+  scrollbar-gutter:stable;
+  padding-bottom:110px
+}
+.app .screen:is(.ux-settings,.accounts-hub,.catalog-hub,.studio-home)>.page-head{
+  margin-bottom:16px;min-height:94px;padding:17px 22px;gap:14px;border-color:var(--ux-edge)
+}
+.app :is(.ux-settings,.accounts-hub,.catalog-hub,.studio-home) .page-head-main p{max-width:66ch;font-size:13px}
+.ux-caption{font-size:17px;display:flex;align-items:center;gap:9px;margin:0 0 12px;line-height:26px;letter-spacing:-.03em}
+.ux-caption span{font-size:12px;padding:0 9px;border-radius:8px;color:var(--mint);background:var(--tint);font-variant-numeric:tabular-nums;letter-spacing:0}
+.app :is(.ux-settings,.accounts-hub,.catalog-hub,.studio-home) :is(.btn,.icon-btn,.studio-source,.project,.account-card,.settings-nav button){transition:background-color .15s,border-color .15s,box-shadow .15s}
+.settings-layout{display:grid;grid-template-columns:clamp(182px,18%,230px) minmax(0,1fr);align-items:start;gap:18px}
+.app .ux-settings .settings-nav{position:sticky;top:3px;display:grid;gap:5px;padding:9px;border:1px solid var(--ux-edge);border-radius:18px;background:var(--tile);max-height:calc(100vh - 145px);overflow:auto;margin:0;box-shadow:none}
+.ux-settings .settings-nav button{display:flex;align-items:center;text-align:left;gap:11px;width:100%;padding:12px;font-size:13px;font-weight:600;min-height:43px}
+.ux-settings .settings-nav button svg:last-child{margin-left:auto;opacity:0}
+.ux-settings .settings-nav button:is(:hover,.on) svg:last-child{opacity:1}
+.app .ux-settings .settings-nav button.on{box-shadow:inset 3px 0 var(--mint);background:linear-gradient(95deg,var(--tint),var(--ux-soft))}
+.ux-settings .settings-pages [data-section]{scroll-margin-top:6px}
+.ux-settings .settings-pages{min-width:0}
+.app .ux-settings .settings-block{padding:18px 22px;margin:0 0 16px}
+.ux-settings .settings-title{padding-bottom:15px;border-bottom:1px solid var(--ux-edge);margin:0}
+.ux-settings .settings-title .settings-icon{width:41px;height:41px;border-radius:13px;background:var(--tint);color:var(--mint)}
+.ux-settings .settings-title h2{font-size:18px;letter-spacing:-.025em}
+.ux-settings .setting-row{padding-block:15px;gap:16px}
+.ux-settings .setting-row>div:first-child{min-width:0;flex:1 1 340px}
+.ux-settings .setting-row .segmented{flex:0 1 auto;flex-wrap:wrap}
+.ux-settings .setting-row .muted{line-height:1.55;font-size:12.5px}
+.ux-settings .setting-row:last-child{padding-bottom:0}
+.ux-settings .setting-row .switch{margin-left:auto;flex-shrink:0}
+.ux-settings .setting-row:hover h3{color:var(--mint)}
+.ac-layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(275px,29%,360px);gap:20px;align-items:start;margin:20px 0 26px}
+.ac-layout>section{min-width:0}
+.ac-layout .account-list{display:grid;gap:10px}
+.app .ac-layout .account-card{border:1px solid var(--ux-edge);border-radius:17px;background:var(--tile);overflow:hidden}
+.app .ac-layout .account-card.on{border-color:var(--rim);background:linear-gradient(105deg,var(--tint),transparent 80%),var(--tile);box-shadow:inset 3px 0 var(--mint)}
+.app .ac-layout .account-card.offline{border-style:dashed}
+.app .ac-layout .account-row{flex-wrap:wrap;gap:10px;padding:15px;background:none;border:none}
+.ac-layout .account-row-text{min-width:130px;flex:1;overflow-wrap:anywhere}
+.ac-layout .account-row-text strong{font-size:16px;letter-spacing:-.02em}
+.ac-layout .account-row .icon-btn.danger{border-left:1px solid var(--ux-edge);border-radius:0 9px 9px 0}
+.ac-layout .account-row .tag.strong{font-size:11px;border:0;background:var(--tint);border-radius:20px}
+.ac-layout .info-box.left{margin:12px 0 0;font-size:12px;line-height:1.55;background:var(--ux-soft);border-color:var(--ux-edge)}
+.ac-layout .add-grid{display:flex;flex-direction:column;gap:10px;margin:0}
+.ac-layout .add-grid h2{margin-bottom:2px}
+.app .ac-layout .panel{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:8px 11px;padding:16px}
+.ac-layout .panel .panel-icon{margin:0;width:38px;height:38px;border-radius:12px}
+.ac-layout .panel h3{margin:0;font-size:16px}
+.ac-layout .panel :is(p,button,span){grid-column:1/-1}
+.ac-layout .panel p{font-size:12px;line-height:1.55;margin:0 0 3px}
+.ac-layout .panel .btn{width:100%;margin:0;white-space:normal}
+.ac-extra{display:grid;gap:16px}
+.ac-extra>*{min-width:0;margin-block:0}
+/* Studio */
+.studio-home .studio-sources{gap:12px;margin-bottom:20px}
+.app .studio-home .studio-source{--ink:var(--mint);position:relative;overflow:hidden;padding:18px 16px;min-height:90px;background:linear-gradient(112deg,color-mix(in srgb,var(--ink) 9%,transparent),transparent 68%),var(--tile);border:1px solid var(--ux-edge);border-radius:17px}
+.app .studio-home .studio-source:nth-child(2){--ink:#87baff}
+.app .studio-home .studio-source:nth-child(3){--ink:#e7b77d}
+.app .studio-home .studio-source>svg{color:var(--ink);width:46px;height:46px;padding:11px;background:color-mix(in srgb,var(--ink) 12%,transparent);border-radius:14px}
+.app .studio-home .studio-source:enabled:hover{border-color:var(--ink)}
+.studio-home .studio-source small{font-size:12px;line-height:1.5;color:var(--muted);opacity:1}
+.app .studio-home .studio-tools{padding:0;border:none;background:none;display:flex;align-items:center;gap:10px;box-shadow:none;flex-wrap:wrap}
+.studio-tools .ux-caption{margin:0 auto 0 0}
+.app .studio-tools input[type=search]{flex:0 1 310px;min-width:150px}
+.app .studio-home .studio-card{display:grid;grid-template-columns:minmax(180px,23%) minmax(0,1fr);gap:14px 20px;align-items:stretch;padding:12px;overflow:hidden;border-radius:20px}
+.studio-home .studio-card .studio-art{width:100%;height:auto;min-height:154px;grid-row:span 2;background:var(--scene) center/cover}
+.studio-card .studio-art>.cover-svg{display:none}
+.app .studio-home .studio-card .studio-art{align-self:stretch;max-height:210px}
+.app .studio-home .studio-card .studio-actions{align-self:end}
+.app .studio-home .studio-card .studio-art::before{content:'';position:absolute;inset:0;background:linear-gradient(0deg,#070e2180,transparent 58%)}
+.app .accounts-hub .stat-bar-label,.ux-settings .bg-tile-used{white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+.app .catalog-hub .ct-tiles .project-icon.placeholder{background-image:linear-gradient(135deg,#ffffff10,transparent 70%);box-shadow:inset 0 1px #ffffff18}
+.app .catalog-hub .ct-tiles .project-title .muted{color:var(--muted)}
+.app .catalog-hub .ct-actions .btn{min-width:0;white-space:normal}
+.app .catalog-hub .ct-tiles .install-btn{height:auto;min-height:34px}
+.app .catalog-hub .ct-results .segmented button{min-height:28px;height:28px}
+.app .catalog-hub .ct-tiles .project{gap:10px}
+.app .catalog-hub .ct-tiles .project-meta{font-size:12px}
+.app .catalog-hub .ct-tiles .project-text p{color:var(--ux-text)}
+.app .accounts-hub .account-row .icon-btn.danger:focus-visible{outline-offset:0}
+.app .ux-settings .settings-nav button.on svg:last-child{opacity:1}
+@media (prefers-reduced-motion:reduce){
+.app :is(.ux-settings,.accounts-hub,.catalog-hub,.studio-home) :is(.btn,.icon-btn,.studio-source,.project,.account-card,.settings-nav button){transition:none}
+}
+.studio-card .studio-art>img{position:absolute;inset:0}
+.studio-card .studio-art>span{position:absolute;bottom:10px;left:10px;width:auto;height:auto;max-width:92%;background:#081217de;color:white;border:1px solid #ffffff24;border-radius:9px;font-size:12px;padding:6px 10px}
+.studio-home .studio-text{padding:5px 8px 0 0}
+.studio-home .studio-title h3{font-size:19px;letter-spacing:-.03em}
+.studio-home .studio-text p{color:var(--ux-text);font-size:13px}
+.app .studio-home .studio-actions{display:flex;justify-content:flex-start;align-items:center;gap:7px;flex-wrap:wrap;border-top:1px solid var(--ux-edge);padding:11px 0 0;margin:0}
+.studio-home .studio-actions>:last-child{margin-left:auto}
+/* Catalog */
+.app .catalog-hub .tabs{display:flex;gap:5px;flex-wrap:wrap;padding:5px;margin-bottom:12px;overflow:visible}
+.app .catalog-hub .tabs button{display:flex;align-items:center;justify-content:center;gap:8px;flex:1 0 auto;padding:10px 12px}
+.app .catalog-hub .toolbar{margin-bottom:10px}
+.catalog-hub .instance-picker{max-width:100%;min-width:0}
+.catalog-hub .instance-picker select{min-width:0;max-width:min(310px,55vw)}
+.ct-results{display:flex;justify-content:space-between;align-items:center;margin:10px 0}
+.ct-results .ux-caption{margin:0}
+.ct-results .segmented button{display:grid;place-items:center;padding:6px 10px}
+.app .catalog-hub .ct-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,345px),1fr));gap:12px}
+.ct-tiles>:not(.project){grid-column:1/-1}
+.catalog-hub .project{border-radius:17px;min-width:0;background:linear-gradient(120deg,var(--ux-soft),transparent),var(--tile);border:1px solid var(--ux-edge)}
+.app .catalog-hub .project:hover{border-color:var(--rim);background-color:var(--surface-2)}
+.app .catalog-hub .ct-tiles .project{display:grid;grid-template-columns:52px minmax(0,1fr);padding:15px;align-items:start;gap:12px;grid-template-rows:auto 1fr auto auto}
+.ct-tiles .project-text{display:contents}
+.ct-tiles .project-title{align-self:center;display:flex;flex-direction:column;gap:3px;min-width:0}
+.ct-tiles .project-title>*{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ct-tiles .project-title strong{font-size:16px}
+.ct-tiles .project :is(p,.project-meta,.ct-actions){grid-column:1/-1}
+.app .ct-tiles .project p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;line-height:1.45;overflow-wrap:anywhere;margin:0;min-height:37px}
+.catalog-hub .project-meta{display:flex;gap:6px 12px;flex-wrap:wrap;color:var(--muted);font-size:11px}
+.ct-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.ct-tiles .ct-actions{padding-top:10px;border-top:1px solid var(--ux-edge)}
+.ct-tiles .ct-actions .btn{min-height:34px;padding:8px 12px;font-size:12px}
+.ct-tiles .ct-actions .btn.ghost:first-child:not(:only-child){margin-right:auto}
+.catalog-hub .install-btn.ghost:disabled{opacity:1;color:var(--mint);background:var(--tint);border-radius:10px}
+@container (max-width:910px){
+  .ac-layout{grid-template-columns:minmax(0,1fr)}
+  .ac-layout .add-grid{display:grid;grid-template-columns:1fr 1fr}
+  .ac-layout .add-grid h2{grid-column:1/-1}
+  .settings-layout{grid-template-columns:1fr}
+  .app .ux-settings .settings-nav{display:flex;overflow-x:auto;flex-wrap:nowrap;z-index:4;background:var(--bg);padding:5px;top:0}
+  .ux-settings .settings-nav button{width:auto;flex:none;min-height:35px;padding:8px;gap:6px}
+  .ux-settings .settings-nav button svg:last-child{display:none}
+  .ux-settings .settings-pages [data-section]{scroll-margin-top:58px}
+  .app .studio-home .studio-source{padding:12px;gap:9px}
+  .app .studio-home .studio-card{grid-template-columns:175px minmax(0,1fr)}
+  .studio-home .studio-card .studio-art{grid-row:1;min-height:108px}
+  .studio-home .studio-actions{grid-column:1/-1}
+  .app .catalog-hub .tabs button{flex:1 0 27%}
+  .catalog-hub .ct-rows .project{flex-wrap:wrap}
+  .ct-rows .ct-actions{margin-left:auto}
+}
+@container (max-width:675px){
+  .ac-layout .add-grid,.app .studio-home .studio-card,.studio-home .studio-sources{grid-template-columns:minmax(0,1fr)}
+  .app .studio-home .studio-art{min-height:110px}
+  .settings-pages .setting-row{flex-wrap:wrap}
+  .catalog-hub .toolbar>*{max-width:100%}
+  .ct-rows .project-text{flex-basis:65%}
+  .ct-rows .project-title{flex-wrap:wrap}
+}

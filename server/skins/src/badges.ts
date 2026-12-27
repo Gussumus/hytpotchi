@@ -16,13 +16,8 @@
 import { hubAdmin, owners, ROLE_DEFS, roleKeysOf, type AdminEnv, type Roles } from './admin-routes.ts'
 import { paymentRecord, paymentsOf, type ShopEnv } from './shop.ts'
 
-export const BADGES = [
-  { id: 'plus', icon: '⭐', name: 'Plus', desc: 'Подписчик Hytpotchi Plus' },
-  { id: 'sponsor', icon: '💎', name: 'Спонсор', desc: 'Поддержал Hytpotchi покупками на 1000 ₽ и больше' },
-  { id: 'founder', icon: '🏛️', name: 'Основатель', desc: 'Пришёл в Hytpotchi в первый год — до 31 декабря 2026' },
-  { id: 'veteran2', icon: '🏅', name: 'Ветеран II', desc: 'Два года с Hytpotchi' },
-  { id: 'veteran', icon: '🎖️', name: 'Ветеран', desc: 'Год с Hytpotchi' },
-] as const
+import { BADGES } from './profile-badges.ts'
+export { BADGES }
 
 export type BadgeId = (typeof BADGES)[number]['id']
 /** Значок: обычный (BADGES) или значок роли команды (role_<роль>) */

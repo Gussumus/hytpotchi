@@ -211,6 +211,8 @@ export function PlusBody({
         )}
 
         <ul className="plus-perks">
+          <li><IconCheck size={14}/> Три перелива ника в профиле — мятный, закатный и сиреневый</li>
+          <li><IconCheck size={14}/> Анимации баннера «Светлячки» и «Призма» и рамки аватарки Plus</li>
           <li>
             <IconCheck size={14} /> Эксклюзивный предмет каждого оплаченного месяца — навсегда
             {plus?.monthItem && <span className="muted small"> · сейчас: «{nameOf(plus.monthItem)}»</span>}

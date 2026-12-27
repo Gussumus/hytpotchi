@@ -12,6 +12,8 @@ import { ProjectIcon, ProjectRow } from '../components/ProjectRow'
 import { VersionPicker } from '../components/VersionPicker'
 import { PackVersionPicker } from '../components/PackVersionPicker'
 
+import {Boxes,Puzzle,Layers,Sun,Database,Users,LayoutGrid,List} from 'lucide-react'
+const typeIcons=[Boxes,Puzzle,Layers,Sun,Database]
 const TYPES: { id: ProjectType; label: string }[] = [
   { id: 'modpack', label: 'Модпаки' },
   { id: 'mod', label: 'Моды' },
@@ -179,6 +181,7 @@ function Browse({
   }
 
   const needsLoader = type === 'mod' && !inst?.loader
+  const [tileMode,setTileMode]=useState(()=>savedTab('hyt.catalogView',['tiles','list'],'tiles')==='tiles')
   const needsWorld = isData && !world
 
   return (
@@ -291,7 +294,14 @@ function Browse({
         />
       )}
 
-      <div className="project-list">
+      <div className="ct-results">
+        <h2 className="ux-caption">{TYPES.find(t=>t.id===type)?.label}<span>{loading?'…':total.toLocaleString('ru-RU')}</span></h2>
+        <div className="segmented" role="group" aria-label="Вид каталога">{[LayoutGrid,List].map((Icon,i)=>{
+          const label=i?'Список':'Плитки'
+          return <button key={label} aria-label={label} title={label} aria-pressed={tileMode===(i===0)} className={tileMode===(i===0)?'on':''} onClick={()=>{setTileMode(i===0);rememberTab('hyt.catalogView',i?'list':'tiles')}}><Icon size={16}/></button>
+        })}</div>
+      </div>
+      <div className={'project-list '+(tileMode?'ct-tiles':'ct-rows')}>
         {hits.map((hit) => {
           const installed = !isPack && !isData && (installedIds.has(hit.project_id) || (!cf && installedIds.has(hit.slug)))
           const locked = hit.distribution === false
@@ -310,7 +320,7 @@ function Browse({
                     </span>
                   ))
               }
-              action={<>
+              action={<div className="ct-actions">
                 {inst && type === 'mod' && !installed && !locked && !needsLoader &&
                   <button className="btn ghost sm" disabled={busy || queueBusy || inst.running}
                     onClick={() => toggleTask({id:hit.project_id, title:hit.title, instance:inst.id, pack:inst.name})}>
@@ -338,7 +348,7 @@ function Browse({
                     </>
                   )}
                 </button>
-              </>}
+              </div>}
             />
           )
         })}
@@ -529,7 +539,7 @@ export function Content() {
   const isPack = type === 'modpack'
 
   return (
-    <div className="screen">
+    <div className="screen catalog-hub">
       <PageHead
         icon={<IconCompass size={20} />}
         title="Каталог"
@@ -549,12 +559,12 @@ export function Content() {
         )}
       </PageHead>
       <div className="tabs">
-        {TYPES.map((t) => (
+        {TYPES.map((t,i) => {const Icon=typeIcons[i];return (
           <button key={t.id} className={!community && type === t.id ? 'on' : ''} onClick={() => setType(t.id)} disabled={!inst && t.id !== 'modpack'}>
-            {t.label}
+            <Icon size={16}/>{t.label}
           </button>
-        ))}
-        <button className={community?'on':''} onClick={()=>{showCommunity(true);rememberTab('hyt.catalogSource','community')}}>Сборки сообщества</button>
+        )})}
+        <button className={community?'on':''} onClick={()=>{showCommunity(true);rememberTab('hyt.catalogSource','community')}}><Users size={16}/>Сборки сообщества</button>
       </div>
       {community?<div className="sa"><StudioOnline view="catalog"/></div>:!inst && !isPack ? null : (
         <Browse key={`${type}-${isPack ? '' : inst?.id}`} inst={inst} type={type} installedIds={installedIds} onInstalled={reload} />

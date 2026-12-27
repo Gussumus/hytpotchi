@@ -1113,7 +1113,7 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
         if (a === 'plus/design') {
           const user = accounts.find(x=>x.id===args.accountId)
           const key='demo.profile.'+(user?.hytpotchi||user?.username||'').toLowerCase()
-          if(body.design)localStorage.setItem(key,JSON.stringify(body))
+          if(body.design)localStorage.setItem(key,JSON.stringify({...body,design:{...body.design as object,staffDisplay:demoStaff()}}))
           const saved=JSON.parse(localStorage.getItem(key)||'null')
           if(saved?.design) saved.design={showcase:['halo','santa_hat','viking_helmet'],effect:'stars',title:'wanderer',...saved.design}
           return r(saved??{visibility:'all'})
@@ -2107,11 +2107,27 @@ function demoOrder(action: string, body: Record<string, unknown>): unknown {
   return { orders: action === 'orders/mine' ? mine() : demoOrders }
 }
 
+import { matchesHistory,type ProfileEntry } from '../../server/skins/src/profile-history'
+import {createAward,type Award} from '../../server/skins/src/profile-awards'
 import { giftItems,cleanArt } from '../../server/skins/src/profile-custom'
 function demoAdmin(action: string, body: Record<string, unknown>): unknown {
-  if(['profile/items','profile/grant','profile/custom'].includes(action)){
+  if(['profile/catalog','profile/create','profile/items','profile/grant','profile/revoke','profile/history','profile/custom'].includes(action)){
     if(!demoStaff())throw Error('Только для администраторов')
     const me=accounts.find(a=>a.active)
+    const awards:Award[]=JSON.parse(localStorage.getItem('demo.awards')||'[]')
+    if(action==='profile/create'||action==='profile/catalog'){
+      if(action==='profile/create'){
+        awards.push(createAward(body.award,awards))
+        localStorage.setItem('demo.awards',JSON.stringify(awards))
+      }
+      return {awards}
+    }
+    const rows:ProfileEntry[]=JSON.parse(localStorage.getItem('demo.profileLog')||'[]')
+    if(action==='profile/history'){
+      const all=rows.filter(x=>(!body.nick||x.uid===String(body.nick).toLowerCase())&&matchesHistory(x,body.filters))
+      const end=Number(body.before)||all.length
+      return {rows:all.slice(Math.max(0,end-30),end).reverse(),before:Math.max(0,end-30)}
+    }
     const nick=String(action==='profile/custom'?me?.hytpotchi||me?.username:body.nick).trim()
     if(!/^[a-zA-Z0-9_]{3,16}$/.test(nick))throw Error('Проверьте ник')
     const uid=nick.toLowerCase()
@@ -2122,11 +2138,32 @@ function demoAdmin(action: string, body: Record<string, unknown>): unknown {
     }
     const key='demo.grants.'+uid
     const saved=JSON.parse(localStorage.getItem('demo.wall.'+uid)||'null')
-    const owned=[...new Set<string>([...(saved?.season?.owned??['tide']),...JSON.parse(localStorage.getItem(key)||'[]')])]
+    const owned=[...new Set<string>([...(saved?.season?.owned??JSON.parse(localStorage.getItem(key)||'["tide"]')),...JSON.parse(localStorage.getItem(key)||'[]')])]
     const added:string[]=[]
-    if(action==='profile/grant'&&Array.isArray(body.items)&&body.uid===uid){
-      for(const x of giftItems)if(body.items.includes(x.id)&&!owned.includes(x.id)){owned.push(x.id);added.push(x.name)}
-      localStorage.setItem(key,JSON.stringify(owned))
+    const remove=action==='profile/revoke'
+    if((action==='profile/grant'||remove)&&Array.isArray(body.items)&&body.uid===uid){
+      const ids=body.items
+      const changed=[...giftItems,...awards].filter(x=>ids.includes(x.id)&&owned.includes(x.id)===remove)
+      for(const x of changed){
+        if(remove){
+          owned.splice(owned.indexOf(x.id),1)
+          if(saved?.season){
+            saved.season.revoked??={}
+            saved.season.revoked[x.id]=(saved.season.revoked[x.id]??0)+1
+          }
+          if(saved?.season?.look[x.kind]===x.id)saved.season.look[x.kind]=''
+        }else owned.push(x.id)
+        added.push(x.name)
+      }
+      if(changed.length){
+        rows.push({nick,uid,by:me?.hytpotchi||me?.username||'',actor:me?.id||'',action:remove?'revoke':'grant',at:Date.now(),items:changed.map(({name,id})=>({name,id}))})
+        localStorage.setItem('demo.profileLog',JSON.stringify(rows))
+        if(saved?.season){
+          saved.season.owned=owned
+          localStorage.setItem('demo.wall.'+uid,JSON.stringify(saved))
+        }
+        localStorage.setItem(key,JSON.stringify(owned))
+      }
     }
     return {nick,uid,owned,added}
   }

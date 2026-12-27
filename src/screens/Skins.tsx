@@ -22,6 +22,8 @@ export function Skins() {
   const [variant, setVariant] = useState<'classic' | 'slim'>('classic')
   const [shared, setShared] = useState<SharedStatus | null>(null)
   const [emote, setEmote] = useState<EmoteId>('idle')
+  const [skinQuery,searchSkin]=useState('')
+  const [emoteGroup,chooseGroup]=useState<'pose'|'emote'>('pose')
   const [tryOn, setTryOn] = useState<LibrarySkin | null>(null)
   // Аккаунт Hytpotchi: скин из библиотеки публикуется на сервер Hytpotchi
   const isOffline = account?.kind === 'hytpotchi' || account?.kind === 'offline'
@@ -84,7 +86,7 @@ export function Skins() {
   const activeCape = profile?.capes.find((c) => c.active) ?? null
 
   return (
-    <div className="screen">
+    <div className="screen wardrobe-hub">
       <PageHead icon={<IconShirt size={20} />} title="Скины" subtitle="Библиотека скинов, свои плащи и плащи Microsoft">
         <button
           className="btn primary"
@@ -103,6 +105,10 @@ export function Skins() {
           {account ? (
             profile ? (
               <>
+                <div className="skin-stage-info">
+                  <strong>{profile.username}</strong>
+                  <span className="muted small">{(tryOn?.variant??profile.variant)==='slim'?'Тонкие руки · Alex':'Классическая модель · Steve'}</span>
+                </div>
                 <div className="skin-stage-preview">
                   <SkinViewer3D wardrobe
                     src={tryOn?.image ?? profile.skin}
@@ -118,7 +124,8 @@ export function Skins() {
                   <span className="skin3d-hint">Тяните, чтобы повернуть · клик — эмоция</span>
                 </div>
                 <div className="emote-bar" role="group" aria-label="Позы и эмоции">
-                  {(['pose', 'emote'] as const).map((group) => (
+                  <div className="segmented">{(['pose','emote'] as const).map(g=><button key={g} aria-pressed={emoteGroup===g} className={emoteGroup===g?'on':''} onClick={()=>chooseGroup(g)}>{g==='pose'?'Позы':'Эмоции'}</button>)}</div>
+                  {[emoteGroup].map((group) => (
                     <div key={group} className="emote-row">
                       {EMOTES.filter((e) => e.group === group).map((e) => (
                         <button
@@ -136,12 +143,96 @@ export function Skins() {
                     </div>
                   ))}
                 </div>
-                <div className="skin-stage-info">
-                  <strong>{profile.username}</strong>
-                  <span className="muted small">
-                    {profile.skin ? (profile.variant === 'slim' ? 'Тонкие руки (Alex)' : 'Классическая модель (Steve)') : 'Стандартный скин'}
-                  </span>
+              </>
+            ) : profileError ? (
+              <div className="error-box">{profileError}</div>
+            ) : (
+              <div className="empty">
+                <span className="spinner" />
+              </div>
+            )
+          ) : (
+            <div className="empty-state small">
+              <IconShirt size={34} />
+              <p className="muted">
+                Добавьте аккаунт — Microsoft или офлайн, — чтобы надеть скин.
+              </p>
+              <button className="btn primary" onClick={() => setScreen('accounts')}>
+                Добавить аккаунт
+              </button>
+            </div>
+          )}
+        </section>
+
+        <div className="wardrobe-shelf">
+        <section className="skin-library">
+          <div className="tab-toolbar">
+            <h2 className="ux-caption">Библиотека <span>{library.length}</span></h2>
+            <input type="search" aria-label="Поиск скинов" placeholder="Поиск по названию" value={skinQuery} onChange={e=>searchSkin(e.target.value)}/>
+            <div className="segmented">
+              <button className={variant === 'classic' ? 'on' : ''} onClick={() => setVariant('classic')}>
+                Steve
+              </button>
+              <button className={variant === 'slim' ? 'on' : ''} onClick={() => setVariant('slim')}>
+                Alex
+              </button>
+            </div>
+          </div>
+          <small className="muted">Наведите на скин для примерки. Выберите Steve или Alex перед установкой.</small>
+          {skinQuery&&library.length>0&&!library.some(s=>s.name.toLowerCase().includes(skinQuery.trim().toLowerCase()))&&<p className="muted">Скины не найдены</p>}
+          {library.length === 0 && (
+            <div className="empty-state small">
+              <p className="muted">Добавьте PNG-скин 64×64 — он сохранится здесь, и его можно будет надеть в один клик</p>
+            </div>
+          )}
+          <div className="skin-grid">
+            {library.filter(s=>s.name.toLowerCase().includes(skinQuery.trim().toLowerCase())).map((s, i) => (
+              <div
+                key={s.id}
+                className={'skin-card'+(tryOn?.id===s.id?' trying':'')}
+                style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }}
+                onMouseEnter={() => setTryOn(s)}
+                onMouseLeave={() => setTryOn((t) => (t?.id === s.id ? null : t))}
+              >
+                <SkinPreview src={s.image} slim={s.variant === 'slim'} scale={3} />
+                <strong title={s.name}>{s.name}</strong>
+                <div className="row">
+                  <button
+                    className="btn primary sm"
+                    disabled={!account || busy !== null}
+                    title="Надеть"
+                    onClick={async () => {
+                      const p = await run(s.id, () => api.skinApply(account!.id, s.id, variant))
+                      if (p) {
+                        setProfile(p)
+                        setTryOn(null)
+                        setEmote('cheer')
+                        window.setTimeout(() => setEmote((e) => (e === 'cheer' ? 'idle' : e)), 2200)
+                        if (p.shared) {
+                          setShared(p.shared)
+                          toast(p.shared.state === 'published' ? 'success' : 'info', p.shared.message)
+                        } else {
+                          toast('success', `Скин «${s.name}» надет`)
+                        }
+                      }
+                    }}
+                  >
+                    {busy === s.id ? <span className="spinner xs dark" /> : <IconCheck size={13} />} Надеть
+                  </button>
+                  <ConfirmDelete
+                    label={s.name}
+                    size={14}
+                    onConfirm={async () => {
+                      await run('rm', () => api.skinLibraryRemove(s.id))
+                      loadLibrary()
+                    }}
+                  />
                 </div>
+              </div>
+            ))}
+          </div>
+        </section>
+        {account&&profile&&<section className="wardrobe-details">
                 {isOffline && (
                   <div className="info-box left">
                     <strong>Скин и плащ для всех игроков Hytpotchi</strong>
@@ -261,91 +352,8 @@ export function Skins() {
                     </div>
                   </div>
                 )}
-              </>
-            ) : profileError ? (
-              <div className="error-box">{profileError}</div>
-            ) : (
-              <div className="empty">
-                <span className="spinner" />
-              </div>
-            )
-          ) : (
-            <div className="empty-state small">
-              <IconShirt size={34} />
-              <p className="muted">
-                Добавьте аккаунт — Microsoft или офлайн, — чтобы надеть скин.
-              </p>
-              <button className="btn primary" onClick={() => setScreen('accounts')}>
-                Добавить аккаунт
-              </button>
-            </div>
-          )}
-        </section>
-
-        <section className="skin-library">
-          <div className="tab-toolbar">
-            <strong>Библиотека</strong>
-            <div className="segmented">
-              <button className={variant === 'classic' ? 'on' : ''} onClick={() => setVariant('classic')}>
-                Steve
-              </button>
-              <button className={variant === 'slim' ? 'on' : ''} onClick={() => setVariant('slim')}>
-                Alex
-              </button>
-            </div>
-          </div>
-          {library.length === 0 && (
-            <div className="empty-state small">
-              <p className="muted">Добавьте PNG-скин 64×64 — он сохранится здесь, и его можно будет надеть в один клик</p>
-            </div>
-          )}
-          <div className="skin-grid">
-            {library.map((s, i) => (
-              <div
-                key={s.id}
-                className="skin-card"
-                style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }}
-                onMouseEnter={() => setTryOn(s)}
-                onMouseLeave={() => setTryOn((t) => (t?.id === s.id ? null : t))}
-              >
-                <SkinPreview src={s.image} slim={s.variant === 'slim'} scale={3} />
-                <strong title={s.name}>{s.name}</strong>
-                <div className="row">
-                  <button
-                    className="btn primary sm"
-                    disabled={!account || busy !== null}
-                    title="Надеть"
-                    onClick={async () => {
-                      const p = await run(s.id, () => api.skinApply(account!.id, s.id, variant))
-                      if (p) {
-                        setProfile(p)
-                        setTryOn(null)
-                        setEmote('cheer')
-                        window.setTimeout(() => setEmote((e) => (e === 'cheer' ? 'idle' : e)), 2200)
-                        if (p.shared) {
-                          setShared(p.shared)
-                          toast(p.shared.state === 'published' ? 'success' : 'info', p.shared.message)
-                        } else {
-                          toast('success', `Скин «${s.name}» надет`)
-                        }
-                      }
-                    }}
-                  >
-                    {busy === s.id ? <span className="spinner xs dark" /> : <IconCheck size={13} />} Надеть
-                  </button>
-                  <ConfirmDelete
-                    label={s.name}
-                    size={14}
-                    onConfirm={async () => {
-                      await run('rm', () => api.skinLibraryRemove(s.id))
-                      loadLibrary()
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+        </section>}
+        </div>
       </div>
     </div>
   )

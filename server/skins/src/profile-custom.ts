@@ -17,7 +17,7 @@ export const frameClass=(id:string)=>id==='polar-ring'?'polar':id
 export const defaults={
   title:'',accent:'#55e1ad',ink:'#f0fff9',end:'#83e7ca',surface:'#101b1c',
   gradient:true,round:true,glow:28,position:50,shade:10,
-  frame:'custom',fx:'',back:'',song:''
+  frame:'custom',fx:'',back:''
 }
 export type ProfileArt=typeof defaults
 export function cleanArt(value:unknown):ProfileArt{
@@ -41,7 +41,7 @@ export function cleanArt(value:unknown):ProfileArt{
     art[k]=String(id)
   }
   art.title=typeof obj.title==='string'?obj.title.trim().slice(0,48):''
-  art.song=typeof obj.song==='string'?obj.song.trim().slice(0,68):''
+
   art.gradient=obj.gradient===true
   art.round=obj.round===true
   return art

@@ -9,6 +9,9 @@
 .pc-toolbar select{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
 .pc-toolbar option,.pc-editor option{background:var(--bg);color:var(--text)}
 .pc-identity{position:relative;padding:0 24px 18px;gap:20px;align-items:center}
+.pc-editor .pc-catalog{max-height:215px;overflow:auto;align-content:flex-start;padding:3px;scrollbar-width:thin}
+.pc-editor .pc-pack-row{display:grid;grid-template-columns:1.6fr 1fr 70px auto;gap:5px}
+.pc-editor .pc-pack-row input{width:100%}
 .pc-portrait{position:relative;isolation:isolate;width:112px;aspect-ratio:1;flex:none;margin-top:-43px;border-radius:50%;background:var(--bg);padding:6px;box-shadow:0 5px 28px #0005}
 .pc-face{display:grid;place-items:center;overflow:hidden;height:100%;border-radius:inherit;color:var(--mint);background:linear-gradient(145deg,#24484c,#10252c);font-weight:850;font-size:42px}
 .pc-portrait:not(.pc-none):before{content:'';position:absolute;inset:2px;z-index:-1;border-radius:50%;background:conic-gradient(var(--mint),transparent 22%,var(--mint),white,transparent 70%,var(--mint));animation:pc-orbit 6s linear infinite}

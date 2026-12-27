@@ -986,6 +986,50 @@ assert.ok(!brief({ files: { a: 'QUJD' }, password: 'p' }).includes('QUJD'))
     assert.deepEqual((await profile('grant',gift)).body.added,[])
     assert.ok((await profile('items',{nick})).body.owned.includes('orbit'))
   }
+  const info=(await profile('items',{nick:'GiftUser'})).body
+  const revoke={nick:info.nick,uid:info.uid,items:['orbit','veil'],by:'spoof'}
+  const worn=await call('POST','/api/plus/social',{token:guest,body:{nick:info.nick,action:'wear',item:'veil'}})
+  assert.equal(worn.body.look.fx,'veil')
+  assert.equal((await profile('revoke',revoke,guest)).status,403)
+  assert.equal((await profile('history',{},guest)).status,403)
+  assert.equal((await profile('revoke',revoke)).body.added.length,2)
+  assert.deepEqual((await profile('revoke',revoke)).body.added,[])
+  const after=await call('POST','/api/plus/social',{token:guest,body:{nick:info.nick,action:'list'}})
+  assert.equal(after.body.look.fx,'')
+  assert.ok(!after.body.collection.includes('veil'))
+  const logs=(await profile('history',{})).body.rows
+  assert.equal(logs.length,3)
+  assert.equal(logs[0].by,'Boss')
+  assert.equal(logs[0].uid,info.uid)
+  assert.ok(logs[0].actor)
+  assert.equal((await profile('history',{nick:info.nick,filters:{item:'veil',by:'bos',action:'revoke'}})).body.rows.length,1)
+  assert.equal((await profile('history',{filters:{from:logs[0].at+1}})).body.rows.length,0)
+  const badge={kind:'badge',name:'Рассвет',color:'#88ccaa',icon:'♛'}
+  assert.equal((await profile('create',{award:badge},guest)).status,403)
+  assert.equal((await profile('create',{award:{...badge,icon:'<svg>'}})).status,400)
+  assert.equal((await profile('create',{award:badge})).status,200)
+  assert.equal((await profile('create',{award:badge})).status,400)
+  assert.equal((await profile('create',{award:{...badge,name:'Путник',kind:'title'}})).status,200)
+  const awards=(await profile('catalog',{})).body.awards
+  assert.equal(awards.length,2)
+  for(const nick of ['Boss','GiftUser']){
+    const user=(await profile('items',{nick})).body
+    const gift={nick,uid:user.uid,items:awards.map(x=>x.id)}
+    const readAwards=async()=>(await call('POST','/api/plus/social',{token:guest,body:{nick,action:'list'}})).body.awards
+    assert.equal((await profile('grant',gift)).body.added.length,2)
+    const granted=await readAwards()
+    assert.equal(granted.length,2)
+    assert.equal((await profile('revoke',gift)).body.added.length,2)
+    assert.deepEqual(await readAwards(),[])
+    await profile('grant',gift)
+    assert.notEqual((await readAwards())[0].id,granted[0].id)
+  }
+  const display={nickGlow:'iris',effect:'prism',pose:'dance',stage:'lake',signature:'Хранитель',signatureColor:'#65dfbb',frame:'orbit',pins:['welcome'],title:'wanderer',displayBadge:'veteran',displayItems:['veil'],showcase:['angel_wings']}
+  const update=await call('POST','/api/plus/design',{token:boss,body:{visibility:'all',design:display}})
+  assert.equal(update.status,200,JSON.stringify(update.body))
+  const visible=(await call('GET','/api/profile/Boss')).body.design
+  assert.equal(visible.staffDisplay,true)
+  for(const key of Object.keys(display))assert.deepEqual(visible[key],display[key])
   const art={...defaults,title:'Artist'}
   assert.equal((await profile('custom',{art},guest)).status,403)
   assert.equal((await profile('custom',{art:{...art,ink:'url(test)'}})).status,400)

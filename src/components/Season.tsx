@@ -1,7 +1,7 @@
 import { useWallet,Coin } from './Wallet'
 import { activeAccount,useStore } from '../store'
 import { useRef, useState } from 'react'
-import { Award, Check, Flame, Music2, Sparkles, Trophy, Orbit } from 'lucide-react'
+import { Award, Check, Flame, Sparkles, Trophy, Orbit } from 'lucide-react'
 import { giftItems,frameClass } from '../../server/skins/src/profile-custom'
 import { tones, rewards, type Look } from '../../server/skins/src/season'
 import type { ProfileSocial, WallAction } from '../lib/profileSocial'
@@ -22,7 +22,7 @@ export function SeasonPanel({data,run,busy,tab,nick}:Props){
   const [sort,setSort]=useState(false)
   const [preview,peek]=useState('')
   const stage=useRef<HTMLDivElement>(null)
-  const [song,music]=useState(data.look?.song??'')
+
   const [color,tint]=useState(data.look?.color??'')
   const s=data.season
   if(tab==='Рейтинг')return <section className="sz">
@@ -44,15 +44,15 @@ export function SeasonPanel({data,run,busy,tab,nick}:Props){
       <div className="sz-row"><h4><Sparkles size={16}/> Студия профиля</h4>{wallet.panel}{balance}</div>
       <div ref={stage} className={'sz-preview sz-'+look.back+' sz-'+look.fx} style={{backgroundImage:'url('+scenes[look.back==='rose'?2:1].url+')'}}>
         <div className={'pc-portrait pc-'+(frameClass(look.frame)||'none')}><span className="pc-face">{nick[0]}</span></div>
-        <div><strong style={{color:color||'white'}}>{nick}</strong><div>♫ {song||'Музыкальный статус'}</div></div>
+        <div><strong style={{color:color||'white'}}>{nick}</strong></div>
         {selected&&<button className="btn ghost sm" onClick={()=>peek('')}>Сбросить примерку</button>}
       </div>
       <div className="sz-row sz-edit">
         <div>{tones.map((c,i)=><button key={c} title={c||'Стандартный цвет'} aria-pressed={color===c} style={{background:c||'var(--glass)'}} onClick={()=>tint(c)}>{color===c?<Check size={14}/>:!i?'А':''}</button>)}</div>
-        <Music2 size={16}/><input aria-label="Музыкальный статус" placeholder="Исполнитель — трек" value={song} maxLength={68} onChange={e=>music(e.target.value)}/>
-        <button className="btn primary sm" disabled={busy||song===s.look.song&&color===s.look.color} onClick={()=>void run({action:'style',song,color})}>Сохранить</button>
+
+        <button className="btn primary sm" disabled={busy||color===s.look.color} onClick={()=>void run({action:'style',color})}>Сохранить</button>
       </div>
-      <small>Цвет и название трека видны всем. Звёзды можно заработать за задания и входы.</small>
+      <small>Цвет ника виден всем. Звёзды можно заработать за задания и входы.</small>
       <div className="sz-items">{shop.map((x,i)=>{
         const cost='cost' in x?x.cost:0
         const owned=s.owned.includes(x.id),active=s.look[x.kind]===x.id

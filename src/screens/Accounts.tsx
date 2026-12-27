@@ -40,16 +40,18 @@ export function Accounts() {
   }
 
   return (
-    <div className="screen narrow">
+    <div className="screen accounts-hub">
       <PageHead
         icon={<IconUser size={20} />}
         title="Аккаунты"
-        subtitle="Пароли не сохраняются, токены шифруются и хранятся только на этом компьютере"
+        subtitle="Пароли не сохраняются. Токены зашифрованы и хранятся на этом устройстве."
       />
 
       {profile && <FriendProfile owner={profile} nick={profileNick(profile)!} onClose={()=>setProfile(null)}/>}
+      <div className="ac-layout"><section>
+      <h2 className="ux-caption">Мои аккаунты <span>{accounts.length}</span></h2>
       <div className="account-list">
-        {accounts.map((a) => (
+        {[...accounts].sort((a,b)=>Number(b.active)-Number(a.active)).map((a) => (
           <div key={a.id} className={`account-card ${a.active ? 'on' : ''} ${a.kind}`}>
             <div className="account-row">
               <AvatarEditor account={a} />
@@ -114,30 +116,20 @@ export function Accounts() {
             <IconAlert size={14} /> Офлайн-аккаунты отключены
           </strong>
           <span>
-            Раньше любой мог взять чужой ник, и скины путались. Теперь ник принадлежит аккаунту Hytpotchi с паролем.
+            Для игры нужен аккаунт с паролем.
             Нажмите «Перенести в Hytpotchi» — ник и скин сохранятся, если ник ещё свободен.
           </span>
         </div>
       )}
 
-      <MyPacks />
-
-      <Referral />
-      <PromoCode />
-
-      <PlayStats />
-
-      <MyBadgesBlock />
-
-      <Achievements />
-
-      <div className="add-grid">
+      </section>
+      <aside className="add-grid"><h2 className="ux-caption">Добавить аккаунт</h2>
         <div className="panel">
           <div className="panel-icon hyt">
             <IconUser size={22} />
           </div>
           <h3>Hytpotchi</h3>
-          <p className="muted">Ваш ник с паролем: скин виден всем, друзья, игра вместе без модов.</p>
+          <p className="muted">Свой скин, друзья и совместная игра без модов.</p>
           <button className="btn primary wide" onClick={() => setModal({ type: 'login', mode: 'hytpotchi' })}>
             Войти или зарегистрироваться
           </button>
@@ -161,6 +153,19 @@ export function Accounts() {
             </>
           )}
         </div>
+      </aside></div>
+      <div className="ac-extra">
+      <MyPacks />
+
+      <Referral />
+      <PromoCode />
+
+      <PlayStats />
+
+      <MyBadgesBlock />
+
+      <Achievements />
+
       </div>
     </div>
   )

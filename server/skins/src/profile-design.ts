@@ -1,5 +1,14 @@
-export function cleanDesign(input: Record<string,unknown>, plus: boolean) {
+import {gradients,plusMotions} from './profile-awards.ts'
+import { BADGES } from './profile-badges.ts'
+import { giftItems } from './profile-custom.ts'
+export function cleanDesign(input: Record<string,unknown>, plus: boolean,staff=false) {
   const text = (value:unknown,max:number) => typeof value==='string' ? value.trim().slice(0,max) : ''
+  const emblem=staff?text(input.emblem,24001):''
+  if(emblem){
+    if(emblem.length>24000||!/^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(emblem))throw Error('Неверный значок')
+    const bytes=atob(emblem.split(',')[1])
+    if(!bytes.startsWith('RIFF')||bytes.slice(8,12)!=='WEBP')throw Error('Повреждённый значок')
+  }
   const banner = text(input.banner,240000)
   if (banner && !['lake','north','valley'].includes(banner)) {
     if (!/^data:image\/webp;base64,[a-zA-Z0-9+/]+={0,2}$/.test(banner)) throw Error('Неверный формат баннера')
@@ -10,11 +19,24 @@ export function cleanDesign(input: Record<string,unknown>, plus: boolean) {
     name:text(p?.name,64),version:text(p?.version,32),hours:Math.min(99999,Math.max(0,Number(p?.hours)||0))
   })).filter(p=>p.name) : []
   return {
+    pose:['idle','walk','run','crouch','fly','dance'].includes(String(input.pose))?text(input.pose,10):'idle',
+    stage:['lake','north','valley'].includes(String(input.stage))?text(input.stage,10):'north',
+    ...(staff?{
+      emblem,emblemName:text(input.emblemName,32),signature:text(input.signature,48),
+      signatureColor:typeof input.signatureColor==='string'&&/^#[a-f0-9]{6}$/i.test(input.signatureColor)?input.signatureColor:'#67edba',
+      staffDisplay:true,
+      displayBadge:input.displayBadge==='none'?'none':BADGES.find(b=>b.id===input.displayBadge)?.id,
+      displayItems:Array.isArray(input.displayItems)?giftItems.filter(i=>(input.displayItems as unknown[]).includes(i.id)).map(i=>i.id):undefined
+    }:{}),
+    useBanner:input.useBanner===true,useFrame:input.useFrame===true,useTitle:input.useTitle===true,
     title:text(input.title,24),
-    effect:['stars','aurora','drift'].includes(String(input.effect))?text(input.effect,12):'none',
+    awardBadge:text(input.awardBadge,72),
+    awardTitle:text(input.awardTitle,72),
+    nickGlow:(plus||staff)&&Object.keys(gradients).includes(text(input.nickGlow,12))?text(input.nickGlow,12):'',
+    effect:['stars','aurora','drift',...plus||staff?Object.keys(plusMotions):[]].includes(String(input.effect))?text(input.effect,12):'none',
     showcase:Array.isArray(input.showcase)?[...new Set(input.showcase.map(v=>text(v,80)))].slice(0,3):[],
     banner:banner||'lake', bio:text(input.bio,240), status:text(input.status,64),
-    frame:plus && ['orbit','polar','ember'].includes(String(input.frame)) ? text(input.frame,10) : 'none',
+    frame:(plus||staff) && ['orbit','polar','ember'].includes(String(input.frame)) ? text(input.frame,10) : 'none',
     pins:Array.isArray(input.pins) ? input.pins.slice(0,3).map(v=>text(v,64)) : [], packs,
   }
 }

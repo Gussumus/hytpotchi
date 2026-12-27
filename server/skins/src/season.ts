@@ -3,9 +3,10 @@ export const dayMs=86400000
 export { shop }
 export const tones=['','#70f6cb','#9dcaff','#c6abff','#ffacbb','#ffcf80']
 export type StyleKey='frame'|'back'|'fx'
-export type Look=Record<StyleKey,string>&{song:string;color:string}
+export type Look=Record<StyleKey,string>&{color:string}
 export type Rank={nick:string;xp:number}
 export type Season={
+  revoked?:Record<string,number>
   day:number;week:number;month:string;last:number;streak:number;balance:number
   today:number;weekly:number;monthly:number;days:number;weekend:number
   owned:string[];badges:string[];claimed:string[];look:Look;listed:boolean
@@ -13,7 +14,7 @@ export type Season={
 export function calendar(now:number,s?:Season):Season{
   const day=Math.floor(now/dayMs),week=Math.floor((day+3)/7),month=new Date(now).toISOString().slice(0,7)
   const state=s??{last:-2,streak:0,balance:0,owned:[],claimed:[],badges:[],listed:false,
-    look:{song:'',color:'',back:'',frame:'',fx:''},today:0,weekly:0,monthly:0,days:0,weekend:0,day,week,month}
+    look:{color:'',back:'',frame:'',fx:''},today:0,weekly:0,monthly:0,days:0,weekend:0,day,week,month}
   if(state.day!==day)state.today=0
   if(state.week!==week){state.weekly=0;state.days=0}
   if(state.month!==month){state.monthly=0;state.weekend=0}
@@ -68,8 +69,7 @@ export function act(s:Season,b:Record<string,unknown>){
     if(!item||!s.owned.includes(item.id))return 'Предмет ещё не куплен'
     s.look[item.kind]=s.look[item.kind]===item.id?'':item.id
   }else if(b.action==='style'){
-    if(typeof b.song!=='string'||b.song.length>68||typeof b.color!=='string'||!tones.includes(b.color))return 'Проверьте цвет и статус'
-    s.look.song=b.song.trim()
+    if(typeof b.color!=='string'||!tones.includes(b.color))return 'Проверьте цвет'
     s.look.color=b.color
   }else if(b.action==='rank'&&typeof b.listed==='boolean')s.listed=b.listed
   else return 'Неизвестное действие'

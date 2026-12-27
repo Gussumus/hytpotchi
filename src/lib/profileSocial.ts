@@ -6,7 +6,9 @@ import { act,calendar,login,type Season,type Rank,type Look } from '../../server
 export interface WallPost {
   id:string;nick:string;text:string;at:number;likes:number;liked:boolean;canRemove:boolean
 }
+import {awardsFor,type Award} from '../../server/skins/src/profile-awards'
 export interface ProfileSocial {
+  awards?:Award[]
   art?:import('../../server/skins/src/profile-custom').ProfileArt|null
   season?:Season;look?:Look;badges?:string[];collection?:string[];leaders?:Rank[]
   xp:number
@@ -14,7 +16,7 @@ export interface ProfileSocial {
   posts:WallPost[]
   share:boolean;closed:boolean;canPost:boolean;canLike:boolean
 }
-export type WallAction = {action:'buyHC';item:string;price:number}|{action:'leaders'}|{action:'rank';listed:boolean}|{action:'claim';reward:string}|{action:'buy'|'wear';item:string}|{action:'style';song:string;color:string}|{action:'list'} | {action:'post';text:string} | {action:'remove';id:string} |
+export type WallAction = {action:'buyHC';item:string;price:number}|{action:'leaders'}|{action:'rank';listed:boolean}|{action:'claim';reward:string}|{action:'buy'|'wear';item:string}|{action:'style';color:string}|{action:'list'} | {action:'post';text:string} | {action:'remove';id:string} |
   {action:'like';id:string;liked:boolean} | {action:'settings';closed:boolean;share:boolean}
 
 export const titles=[
@@ -46,7 +48,7 @@ export async function profileSocial(account:Account,nick:string,action:WallActio
   const id=nick.toLowerCase()
   data.art=JSON.parse(localStorage.getItem('demo.art.'+id)||'null')
   const gifts:string[]=JSON.parse(localStorage.getItem('demo.grants.'+id)||'[]')
-  s.owned=[...new Set([...s.owned,...gifts])]
+  s.owned=!data.season&&localStorage.getItem('demo.grants.'+id)!==null?gifts:[...new Set([...s.owned,...gifts])]
   if(action.action==='buyHC'&&!s.owned.includes(action.item)){
     demoSpend(account.id,action.price,action.item)
     s.owned.push(action.item)
@@ -57,7 +59,7 @@ export async function profileSocial(account:Account,nick:string,action:WallActio
   }
   const leaders=[{nick:'Alex',xp:3250},{nick:'Maks_Q',xp:1420},{nick:'Nova',xp:910}]
   if(s.listed)leaders.push({nick:self,xp:data.xp})
-  Object.assign(data,{season:s,look:s.look,badges:s.badges,collection:s.owned,leaders:leaders.sort((a,b)=>b.xp-a.xp)})
+  Object.assign(data,{awards:awardsFor(JSON.parse(localStorage.getItem("demo.awards")||"[]"),s.owned,s.revoked),season:s,look:s.look,badges:s.badges,collection:s.owned,leaders:leaders.sort((a,b)=>b.xp-a.xp)})
   if(action.action==='post')data.posts.unshift({id:crypto.randomUUID(),nick:self,text:action.text,at:now,likes:0,liked:false,canRemove:true})
   if(action.action==='remove')data.posts=data.posts.filter(p=>p.id!==action.id)
   if(action.action==='like'){

@@ -6,7 +6,7 @@ import { api } from '../lib/ipc'
 import type { CosmeticDef, Friend, FriendProfile as Profile, ProfileShot } from '../lib/types'
 
 import { Modal } from './Modal'
-import { SkinViewer3D } from './SkinViewer3D'
+import { PlayerStage } from './ProfileLooks'
 import { CosmeticThumb } from './CosmeticThumb'
 import { ProfileShots, ShotImage } from './ProfileShots'
 import { IconClock, IconCrown, IconImage, IconPlay, IconSend, IconShirt, IconStar } from './Icons'
@@ -82,6 +82,7 @@ export function FriendProfile({
   useEffect(() => {
     let alive = true
     setP(null)
+    setStage(undefined)
     setError(null)
     api.friendProfile(nick).then(
       (r) => alive && setP(r),
@@ -103,6 +104,7 @@ export function FriendProfile({
   }, [nick, friendId])
 
   const worn = useMemo(() => (p ? p.worn.map((id) => items.find((c) => c.id === id)).filter((c): c is CosmeticDef => !!c) : []), [p, items])
+  const [stage,setStage]=useState<Profile['design']>()
   const shown = p?.nick ?? nick
 
   return createPortal(
@@ -113,16 +115,16 @@ export function FriendProfile({
           <p className="danger-text">{error}</p>
         ) : (
           <div className={`fprof ${p ? '' : 'loading'}`}>
-            {p&&<ProfileShowcase profile={p} owner={owner} friend={friend} status={status} catalog={items}/>}
+            {p&&<ProfileShowcase profile={p} owner={owner} friend={friend} status={status} catalog={items} onDesign={setStage}/>}
             <div className="fprof-stage">
               {p ? (
-                <SkinViewer3D src={p.skin?.url ?? null} slim={!!p.skin?.slim} cape={p.cape} cosmetics={worn} nameTag={shown} height={380} />
+                <PlayerStage design={stage??p.design} src={p.skin?.url ?? null} slim={!!p.skin?.slim} cape={p.cape} cosmetics={worn} nameTag={shown} height={380} />
               ) : (
                 <div className="fprof-stage-ph">
                   <span className="spinner" />
                 </div>
               )}
-              <span className="skin3d-hint">Тяните, чтобы повернуть</span>
+
             </div>
 
             <div className="fprof-info">

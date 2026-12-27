@@ -251,7 +251,7 @@ export function SkinViewer3D({ modelEditor, wardrobe, src, slim, cape, cosmetics
         link.download='Hytpotchi.png'
         link.click()
       }}>Фото PNG</button>
-      <input type="range" aria-label="Освещение" title={'Освещение '+ light + '%'} min="45" max="150" value={light} onChange={e=>setLight(Number(e.target.value))}/>
+      <label className="wardrobe-exposure"><span>Свет · {light}%</span><input type="range" aria-label="Освещение" title={'Освещение '+ light + '%'} min="45" max="150" value={light} onChange={e=>setLight(Number(e.target.value))}/></label>
     </div>}
   </>
 }

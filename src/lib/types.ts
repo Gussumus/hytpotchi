@@ -613,6 +613,21 @@ export interface ProfileDesign {
   banner: string
   status: string
   bio: string
+  pose?: 'idle'|'walk'|'run'|'crouch'|'fly'|'dance'
+  stage?: 'lake'|'north'|'valley'
+  emblem?: string
+  emblemName?: string
+  signature?: string
+  signatureColor?: string
+  awardBadge?: string
+  awardTitle?: string
+  nickGlow?: string
+  useBanner?: boolean
+  useFrame?: boolean
+  useTitle?: boolean
+  staffDisplay?: boolean
+  displayBadge?: string
+  displayItems?: string[]
   frame: string
   pins: string[]
   packs: { name: string; version:string; hours:number }[]

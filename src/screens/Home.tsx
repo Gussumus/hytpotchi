@@ -17,7 +17,8 @@ import { UpcomingEvents } from '../components/UpcomingEvents'
 
 import { supportsWorldLaunch } from '../lib/worlds'
 
-function Continue({ inst }: { inst: Instance }) {
+import {ChevronLeft,ChevronRight,Pin,Search,SlidersHorizontal} from 'lucide-react'
+function Continue({ inst,index,count,move,pinned,pin }: { inst: Instance;index:number;count:number;move:(step:number)=>void;pinned:boolean;pin:()=>void }) {
   const openInstance = useStore((s) => s.openInstance)
   const launch = useStore(s => s.launch)
   const busy = useStore(s => !!s.progress[inst.id])
@@ -37,6 +38,12 @@ function Continue({ inst }: { inst: Instance }) {
         <InstanceArt inst={inst} cols={60} rows={22} />
       </div>
       <div className="hero-shade" />
+      {count>1&&<div className="lobby-cycle">
+        <button aria-pressed={pinned} aria-label={pinned?'Открепить сборку':'Закрепить на главной'} title={pinned?'Открепить сборку':'Закрепить на главной'} onClick={pin}><Pin size={16}/></button>
+        <button aria-label="Предыдущая сборка" onClick={()=>move(-1)}><ChevronLeft size={17}/></button>
+        <span>{index+1} / {count}</span>
+        <button aria-label="Следующая сборка" onClick={()=>move(1)}><ChevronRight size={17}/></button>
+      </div>}
       <div className="hero-content">
         <span className="eyebrow">{inst.lastPlayed ? 'Продолжить игру' : 'Готово к запуску'}</span>
         <h1>{inst.name}</h1>
@@ -157,6 +164,8 @@ const sections = {polls:'Опросы', events:'События', picks:'Подб
 export function Home() {
   const [hidden, hide] = useState(() => (localStorage.getItem('hyt.home.hidden') ?? '').split(',').filter(Boolean))
   const [pinned, pin] = useState(() => localStorage.getItem('hyt.home.pin') ?? '')
+  const [highlight,showPack]=useState('')
+  const [filter,search]=useState('')
   const [customize, customizeHome] = useState(false)
   const instances = useStore((s) => s.instances)
   const loaded = useStore((s) => s.loaded)
@@ -176,7 +185,8 @@ export function Home() {
     )
   }
 
-  const recent = instances.find(i => i.id === pinned) ?? [...instances].sort((a, b) => (b.lastPlayed ?? b.createdAt).localeCompare(a.lastPlayed ?? a.createdAt))[0]
+  const matches=instances.filter(i=>[i.name,i.gameVersion,loaderName(i.loader)].join(' ').toLowerCase().includes(filter.trim().toLowerCase()))
+  const recent = instances.find(i=>i.id===highlight)??instances.find(i => i.id === pinned) ?? [...instances].sort((a, b) => (b.lastPlayed ?? b.createdAt).localeCompare(a.lastPlayed ?? a.createdAt))[0]
 
   const memory = system?.recommendedMemoryMb ?? 6144
 
@@ -203,7 +213,7 @@ export function Home() {
             {greeting()}
             {account ? `, ${account.username}` : ''}
           </h1>
-          <button className="home-custom" aria-expanded={customize} onClick={()=>customizeHome(!customize)}>Настроить главную {customize?'−':'+'}</button>
+          <button className="home-custom" aria-expanded={customize} onClick={()=>customizeHome(!customize)}><SlidersHorizontal size={13}/> Настроить главную</button>
         </div>
         <div className="row">
           <button className="btn ghost" onClick={() => runImport(() => api.mrpackImport('#ff7a59', memory))}>
@@ -222,7 +232,7 @@ export function Home() {
       </div>
 
       {customize && <div className="home-options">
-        <select aria-label="Главная сборка" value={recent?.id===pinned?pinned:''} onChange={e=>{pin(e.target.value);localStorage.setItem('hyt.home.pin',e.target.value)}}>
+        <select aria-label="Главная сборка" value={instances.some(i=>i.id===pinned)?pinned:''} onChange={e=>{showPack('');pin(e.target.value);localStorage.setItem('hyt.home.pin',e.target.value)}}>
           <option value="">Последняя сборка</option>
           {instances.map(i=><option key={i.id} value={i.id}>{i.name}</option>)}
         </select>
@@ -234,7 +244,13 @@ export function Home() {
           }}/> {title}
         </label>)}
       </div>}
-      {recent ? <Continue key={recent.id} inst={recent} /> : <Welcome />}
+      {recent ? <Continue key={recent.id} inst={recent} index={instances.indexOf(recent)} count={instances.length}
+        move={step=>showPack(instances[(instances.indexOf(recent)+step+instances.length)%instances.length].id)}
+        pinned={recent.id===pinned} pin={()=>{
+          const next=pinned===recent.id?'':recent.id
+          pin(next);localStorage.setItem('hyt.home.pin',next)
+          toast('success',next?'Сборка закреплена на главной':'Закрепление снято')
+        }}/> : <Welcome />}
       <div className="home-notes">
         <Announcement />
         <HolidayBanner />
@@ -247,9 +263,11 @@ export function Home() {
         <>
           <div className="section-head">
             <h2>Ваши сборки</h2>
-            <span className="muted">{instances.length}</span>
+            <span className="muted">{matches.length}</span>
+            <label className="lobby-search"><Search size={15}/><input type="search" placeholder="Название, версия или загрузчик" aria-label="Поиск сборок" value={filter} onChange={e=>search(e.target.value)}/></label>
           </div>
-          {groupInstances(instances).map(([group, list], gi, all) => (
+          {!matches.length&&<div className="group-block"><div className="lobby-empty">Сборки не найдены <button className="btn ghost sm" onClick={()=>search('')}>Сбросить поиск</button></div></div>}
+          {groupInstances(matches).map(([group, list], gi, all) => (
             <div key={gi} className="group-block">
               {group && <h3 className="group-title">{group}</h3>}
               <div className="grid">

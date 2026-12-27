@@ -1286,11 +1286,15 @@ export async function adminOp(request: Request, env: AdminEnv, role: StaffRole, 
         await env.SKINS.put(`tex:${hash}`, bytes)
         return json(await plusAdminConfig(env, { animatedCapeHash: hash }))
       }
+      case 'profile/catalog':
+      case 'profile/create':
       case 'profile/items':
       case 'profile/grant':
+      case 'profile/revoke':
+      case 'profile/history':
       case 'profile/custom':
         if(!role.staff)return json({error:'Только для администраторов'},403)
-        return json(await hubAdmin(env,op,{nick:op==='profile/custom'?role.nick:body.nick,by:role.nick,items:body.items,art:body.art,uid:body.uid}))
+        return json(await hubAdmin(env,op,{nick:op==='profile/custom'?role.nick:body.nick,by:role.nick,award:body.award,filters:body.filters,before:body.before,items:body.items,art:body.art,uid:body.uid}))
       case 'money/coins':
       case 'money/adjust':
         if(!role.owner)return json({error:'Кошельки доступны только владельцу'},403)

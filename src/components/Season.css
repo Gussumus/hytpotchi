@@ -24,7 +24,7 @@
 .pcard .sz-medal{background:linear-gradient(115deg,#db8a2c25,#a561ff13);border:1px solid #e8ba6c35}
 .sz-medal svg,.sz-token svg{flex:none}
 .sz-rank{padding:8px 14px}
-.sz-song,.sz-token{color:var(--mint);font-weight:650}
+.sz-token{color:var(--mint);font-weight:650}
 .sz-preview{min-height:118px;padding:20px;gap:16px;flex-wrap:wrap;text-shadow:0 2px 6px #000}
 .sz-preview strong{font-size:21px}
 .sz-preview>div:nth-child(2){flex:1;overflow-wrap:anywhere;min-width:125px}

@@ -45,6 +45,8 @@ import { Referrals, RefError } from './referral.ts'
 import { Smm, SmmError } from './smm.ts'
 import { Ratings, RateError } from './rate.ts'
 import { Shots, ShotError } from './shots.ts'
+import { matchesHistory,type ProfileEntry } from './profile-history.ts'
+import {createAward,type Award} from './profile-awards.ts'
 import { cleanArt,giftItems } from './profile-custom.ts'
 import { calendar,type Season } from './season.ts'
 import { checkIn, recordGame, social } from './profile-social.ts'
@@ -961,8 +963,34 @@ export class Hub {
       case 'plus/index/import':
         return await this.plusIndex.import(body.entries)
       // Столб оплаты (payclaim.ts): начисляет только застолбивший первым
+      case 'profile/create':
+      case 'profile/catalog': {
+        const awards=Array.from((await this.storage.list?.({prefix:'profile-award:'}))?.values()??[]) as Award[]
+        if(op==='profile/create'){
+          let award
+          try{award=createAward(body.award,awards)}catch(e){throw new HttpError(400,(e as Error).message)}
+          await this.storage.put('profile-award:'+award.id,award)
+          awards.push(award)
+        }
+        return {awards}
+      }
+      case 'profile/history': {
+        const uid=body.nick?(await this.userByNick(cleanNick(body.nick)))?.id:undefined
+        if(body.nick&&!uid)throw new HttpError(404,'Игрок не найден')
+        const prefix='profile-log:'+(uid??'all')+':'
+        const last=await this.storage.get<number>(prefix)??0
+        let cursor=typeof body.before==='number'&&Number.isSafeInteger(body.before)?Math.min(last,body.before):last
+        const rows:ProfileEntry[]=[]
+        const stop=Math.max(0,cursor-200)
+        while(cursor>stop&&rows.length<30){
+          const row=await this.storage.get<ProfileEntry>(prefix+cursor--)
+          if(row&&matchesHistory(row,body.filters))rows.push(row)
+        }
+        return {rows,before:cursor}
+      }
       case 'profile/custom':
       case 'profile/items':
+      case 'profile/revoke':
       case 'profile/grant': {
         const user=await this.userByNick(cleanNick(body.nick))
         if(!user||banActive(user.ban,this.now()))throw new HttpError(404,'Игрок недоступен')
@@ -977,21 +1005,46 @@ export class Hub {
           return {art}
         }
         const key='season:'+user.id
-        const s=calendar(this.now(),await this.storage.get<Season>(key))
-        const added:string[]=[]
-        if(op==='profile/grant'){
-          if(body.uid!==user.id||!Array.isArray(body.items)||!body.items.length||body.items.length>giftItems.length||
-            body.items.some(id=>!giftItems.some(item=>item.id===id)))throw new HttpError(400,'Проверьте получателя и предметы')
-          for(const item of giftItems)if(body.items.includes(item.id)&&!s.owned.includes(item.id)){
-            s.owned.push(item.id)
-            added.push(item.name)
-          }
-          if(added.length){
-            await this.storage.put(key,s)
-            await this.inbox.add(user.id,'gift','В коллекцию профиля добавлены: '+added.join(', '),String(body.by))
-          }
+        const items=body.items
+        if(op==='profile/items'){
+          const s=calendar(this.now(),await this.storage.get<Season>(key))
+          return {nick:user.nick,uid:user.id,owned:s.owned,added:[]}
         }
-        return {nick:user.nick,uid:user.id,owned:s.owned,added}
+        const catalog=[...giftItems,...Array.from((await this.storage.list?.({prefix:'profile-award:'}))?.values()??[]) as Award[]]
+        if(body.uid!==user.id||!Array.isArray(items)||!items.length||items.length>catalog.length||
+          items.some(id=>!catalog.some(item=>item.id===id)))throw new HttpError(400,'Проверьте получателя и предметы')
+        const actor=await this.userByNick(cleanNick(body.by))
+        if(!actor)throw new HttpError(403,'Администратор не найден')
+        const remove=op==='profile/revoke'
+        const at=this.now()
+        const run=async(tx:StorageLike)=>{
+          const s=calendar(at,await tx.get<Season>(key))
+          const changed=catalog.filter(x=>items.includes(x.id)&&s.owned.includes(x.id)===remove)
+          if(changed.length){
+            for(const x of changed){
+              if(remove){
+                s.owned=s.owned.filter(id=>id!==x.id)
+                if(x.kind!=='badge'&&x.kind!=='title'&&s.look[x.kind]===x.id)s.look[x.kind]=''
+                s.revoked??={}
+                s.revoked[x.id]=(s.revoked[x.id]??0)+1
+              }else s.owned.push(x.id)
+            }
+            const entry:ProfileEntry={at,action:remove?'revoke':'grant',nick:user.nick,uid:user.id,by:actor.nick,actor:actor.id,
+              items:changed.map(({id,name})=>({id,name}))}
+            for(const id of ['all',user.id]){
+              const prefix='profile-log:'+id+':'
+              const seq=(await tx.get<number>(prefix)??0)+1
+              await tx.put(prefix+seq,entry)
+              await tx.put(prefix,seq)
+            }
+            await tx.put(key,s)
+          }
+          return {nick:user.nick,uid:user.id,owned:s.owned,added:changed.map(x=>x.name)}
+        }
+        const db=this.storage as StorageLike & {transaction?<T>(fn:(tx:StorageLike)=>Promise<T>):Promise<T>}
+        const result=db.transaction?await db.transaction(run):await run(db)
+        if(result.added.length)await this.inbox.add(user.id,'gift',(remove?'Сняты предметы профиля: ':'В коллекцию профиля добавлены: ')+result.added.join(', '),actor.nick)
+        return result
       }
       case 'money/coins':
       case 'money/adjust': {

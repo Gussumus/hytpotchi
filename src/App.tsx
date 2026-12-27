@@ -28,6 +28,9 @@ import { PlusThemeGuard } from './components/PlusPanel'
 import { QuickSearch } from './components/QuickSearch'
 import { DropZone } from './components/DropZone'
 
+import './styles-workspace.css'
+import './styles-lobby.css'
+
 export default function App() {
   const screen = useStore((s) => s.screen)
   const modal = useStore((s) => s.modal)

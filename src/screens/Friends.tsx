@@ -20,6 +20,8 @@ import {
   IconUsers,
   IconX,
 } from '../components/Icons'
+import {Radio,Users,Gamepad2} from 'lucide-react'
+import {scenes} from '../lib/localArt'
 import { PageHead } from '../components/PageHead'
 import { ServerPing } from '../components/ServerPing'
 import { ProfileShots } from '../components/ProfileShots'
@@ -218,6 +220,12 @@ export function Friends() {
     <div className="screen friends-screen">
       <Head
         right={
+          <div className="lobby-social">
+          {snap&&<>
+            <span title="Всего друзей"><Users size={15}/>{snap.friends.length} всего</span>
+            <span><Radio size={15}/>{snap.friends.filter(f=>f.online).length} в сети</span>
+            <span><Gamepad2 size={16}/>Миры · {snap.friends.filter(f=>f.online&&f.host).length}</span>
+          </>}
           <button
             className="icon-btn"
             onClick={() => run('refresh', () => api.friendsRefresh())}
@@ -226,7 +234,7 @@ export function Friends() {
             title="Обновить"
           >
             <IconRefresh size={16} className={busy === 'refresh' || state.syncing ? 'spin' : ''} />
-          </button>
+          </button></div>
         }
       />
 
@@ -242,9 +250,9 @@ export function Friends() {
           {/* Приглашения */}
           {snap && snap.invites.length > 0 && (
             <section className="friends-section invites">
-              <h3>Зовут играть</h3>
-              {snap.invites.map((inv) => (
-                <div key={inv.id} className="invite-card">
+              <h3>Зовут играть <span className="count">{snap.invites.length}</span></h3>
+              {snap.invites.map((inv,i) => (
+                <div key={inv.id} className="invite-card" style={{backgroundImage:'linear-gradient(95deg,#071419f5,#06151bd1 55%,#07111d80),url('+scenes[i%3].url+')'}}>
                   <Initial name={inv.fromNick} size={38} />
                   <div className="invite-text">
                     <strong>{inv.fromNick}</strong>
@@ -281,7 +289,7 @@ export function Friends() {
           {/* Заявки */}
           {snap && snap.requests.length > 0 && (
             <section className="friends-section">
-              <h3>Заявки в друзья</h3>
+              <h3>Заявки в друзья <span className="count">{snap.requests.length}</span></h3>
               {snap.requests.map((r) => (
                 <div key={r.id} className="friend-row request">
                   <button className="friend-open" onClick={() => setProfileOf({ nick: r.nick })} title="Открыть профиль">
@@ -315,7 +323,7 @@ export function Friends() {
             <h3>
               В сети <span className="count">{online.length}</span>
             </h3>
-            {!!snap?.friends.length && <div className="home-options">
+            {!!snap?.friends.length && <div className="home-options friend-filters">
               <input className="grow" type="search" aria-label="Поиск друзей" placeholder="Ник, сборка, сервер или версия" value={friendQuery} onChange={e=>findFriend(e.target.value)}/>
               <label><input type="checkbox" checked={hostingOnly} onChange={e=>filterHosts(e.target.checked)}/> С открытым миром</label>
             </div>}
@@ -397,7 +405,7 @@ export function Friends() {
         <aside className="friends-side">
           {/* Мой ник и статус */}
           <section className="friends-card me">
-            <span className="muted small">Друзья находят вас по нику</span>
+            <span className="muted small">Мой ник для приглашений</span>
             <div className="my-code">
               <strong>{snap?.me.nick ?? state.account}</strong>
               <button

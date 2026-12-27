@@ -1,0 +1,25 @@
+.aw-studio{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px}
+.aw-preview,.aw-studio fieldset,.aw-list>div{border:1px solid var(--glass-edge);border-radius:16px;padding:18px;background:var(--surface);min-width:0}
+.aw-preview{display:grid;place-items:center;align-content:center;gap:12px;background-size:cover;background-position:center;color:#fff;overflow-wrap:anywhere;min-height:180px}
+.aw-preview small{letter-spacing:.14em;color:#a8e7d4;font-size:10px}
+.aw-preview strong{display:flex;align-items:center;gap:8px;font-size:22px}
+.aw-studio fieldset{display:grid;gap:12px}
+.aw-studio .pa-tools input[type=color]{height:40px;padding:4px;flex:0 0 46px;cursor:pointer}
+.aw-icons,.aw-list,.aw-list>div,.aw-owned button{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.aw-list,.aw-studio h4{grid-column:1/-1}
+.aw-icons button,.aw-icons label{display:flex;align-items:center;gap:6px;cursor:pointer;background:var(--bg);border:1px solid var(--glass-edge);border-radius:10px;padding:8px;font-size:16px}
+.aw-icons label{font-size:12px}
+.aw-icons button[aria-pressed=true]{border-color:currentColor}
+.aw-mark{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;line-height:1.35;font-size:13px;font-weight:750;overflow-wrap:anywhere;max-width:100%}
+.pc-name>.aw-title{display:flex;width:fit-content;margin:4px 0 6px}
+.aw-badge{border-radius:10px;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 36%,transparent);background:color-mix(in srgb,currentColor 12%,transparent);width:29px;height:29px;font-size:18px}
+.aw-badge img{width:88%;height:88%;object-fit:contain}
+.aw-sample{background:radial-gradient(ellipse at center,#203f46,#08151f);padding:6px}
+.aw-sample .aw-badge{width:56px;height:56px;font-size:34px;border-radius:17px}
+.aw-glow{background-size:210% 100%;background-clip:text;color:transparent;animation:aw-wave 4s linear infinite}
+@keyframes aw-wave{to{background-position:190% 0}}
+.pc-cover:is(.motion-fireflies,.motion-prism):before{content:'';position:absolute;inset:-40%;z-index:1;pointer-events:none;mix-blend-mode:screen;animation:aw-sky 8s ease-in-out infinite alternate}
+.pc-cover.motion-fireflies:before{background:radial-gradient(circle,#fffaba 1px,#ffcb4d99 2px,transparent 7px) 0 0/97px 63px,radial-gradient(circle,#b8ffbd 1px,#38ffc84d 3px,transparent 10px) 19px 24px/137px 88px}
+.pc-cover.motion-prism:before{background:repeating-linear-gradient(117deg,transparent 0 8%,#bb8bff55 13%,#72e9ff66 14%,transparent 21% 32%)}
+@keyframes aw-sky{from{transform:translate(-5%,12%);opacity:.45}to{transform:translate(6%,-10%);opacity:1}}
+@media(prefers-reduced-motion:reduce){.aw-glow,.pc-cover:is(.motion-fireflies,.motion-prism):before{animation:none}}
