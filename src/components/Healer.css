@@ -1,0 +1,43 @@
+.healer{display:grid;gap:10px;margin-bottom:12px}
+.heal-head{--signal:var(--mint);position:relative;overflow:hidden;isolation:isolate;display:flex;align-items:center;gap:18px;padding:18px;border:1px solid var(--glass-edge);border-radius:18px;background:radial-gradient(ellipse at 2% 5%,#39eaba24,transparent 65%),repeating-linear-gradient(120deg,transparent 0 18px,#6fe9cb09 18px 19px),var(--surface)}
+.heal-emblem{position:relative;display:grid;place-items:center;flex:none;width:72px;height:72px;border-radius:50%;border:1px solid #67e9cb46;box-shadow:inset 0 0 22px #57ffce16;color:var(--mint)}
+.heal-emblem svg{filter:drop-shadow(0 0 8px #48ffc84d)}
+.heal-head[data-tone=critical],[data-severity=critical]{--signal:#ff828c}
+.heal-head[data-tone=warning],[data-severity=warning]{--signal:#ffc46d}
+.heal-head[data-tone=review],[data-severity=review]{--signal:#87c7ff}
+.heal-head .heal-emblem{color:var(--signal);border-color:color-mix(in srgb,var(--signal) 38%,transparent)}
+.heal-head .heal-emblem:after{content:'';position:absolute;inset:-5px;border:2px solid var(--signal);border-radius:50%;mask:repeating-conic-gradient(black 0 8deg,transparent 8deg 12deg);opacity:.65}
+.heal-wave{width:20%;margin-left:auto;color:var(--signal);opacity:.65;flex:none}
+.heal-head[data-tone=scan] .heal-emblem:after{animation:heal-turn 3s linear infinite;mask:conic-gradient(black,transparent 74%)}
+.heal-head[data-tone=scan]:after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 32%,#52ffc412 46%,#52ffc441 50%,transparent 51%);animation:heal-sweep 1.65s ease-in-out infinite}
+@keyframes heal-sweep{from{transform:translateX(-65%)}to{transform:translateX(65%)}}
+@keyframes heal-turn{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.heal-head[data-tone=scan]:after,.heal-head[data-tone=scan] .heal-emblem:after{animation:none}}
+:root:is([data-motion=off],[data-motion=reduced]) .heal-head[data-tone=scan]:after,:root:is([data-motion=off],[data-motion=reduced]) .heal-head[data-tone=scan] .heal-emblem:after{animation:none}
+.heal-legend{display:flex;gap:5px 12px;flex-wrap:wrap}
+.heal-head .heal-legend span,.heal-list .tool-row .tool-text small b,.heal-list .tool-row .tool-icon{color:var(--signal)}
+.heal-list .tool-row .tool-icon{background:color-mix(in srgb,var(--signal) 12%,transparent)}
+.heal-legend span:before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin:0 5px 2px 0}
+.heal-compare{display:grid;gap:8px;font-size:13px;border:1px solid var(--glass-edge);border-radius:14px;padding:13px 16px;background:var(--surface)}
+.heal-bar{display:grid;align-items:center;grid-template-columns:48px 1fr 30px;gap:10px;font-size:12px}
+.heal-bar>div{display:flex;height:8px;background:#839e9d29;border-radius:6px;overflow:hidden}
+.heal-bar i{background:var(--signal)}
+.heal-bar b{text-align:right;font-variant-numeric:tabular-nums}
+@media(max-width:780px){.heal-wave{display:none}}
+.heal-head strong{display:block;font-size:21px;margin:4px 0}
+.heal-head small,.heal-list .tool-text small{color:var(--mint);font-size:10px;letter-spacing:1px;font-weight:750}
+.heal-head span,.heal-select span{font-size:12px;color:var(--muted)}
+.heal-groups{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+.heal-groups button,.heal-crash,.heal-list .tool-row{border:1px solid var(--glass-edge);background:var(--surface);border-radius:13px;padding:12px;color:inherit}
+.heal-groups button{display:flex;align-items:center;gap:7px;font:inherit;font-size:12px;font-weight:650;cursor:pointer}
+.heal-groups button:disabled{opacity:.68;cursor:default}
+.heal-groups button[aria-pressed=true],.heal-groups button:enabled:hover,.heal-list .tool-row[data-picked=true]{border-color:#47dfb274;background:#44e8be0b}
+.heal-groups b{margin-left:auto;background:#ffb55822;color:#eda955;border-radius:7px;padding:2px 6px}
+.heal-crash{background:#ffb6600a;font-size:13px;overflow-wrap:anywhere}
+.heal-crash summary{cursor:pointer;font-weight:650}
+.heal-crash p{white-space:pre-line;line-height:1.55}
+.heal-select{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
+.heal-select span{margin-left:auto}
+.heal-list .tool-text{gap:5px}
+.heal-list .tool-text small{letter-spacing:.3px}
+@media(max-width:680px){.heal-groups{grid-template-columns:repeat(2,1fr)}.heal-head strong{font-size:17px}.heal-emblem{width:50px;height:50px}.heal-emblem svg{width:38px}}

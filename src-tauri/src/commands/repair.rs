@@ -4,6 +4,7 @@
 //! уезжают в `<сборка>/repair-backup/<время>/`, откуда их можно вернуть руками.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+mod diagnostics;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -46,6 +47,7 @@ pub struct RepairProblem {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepairReport {
+    pub crash: Option<crate::engine::game::crashcause::CrashHint>,
     pub problems: Vec<RepairProblem>,
     /// Что проверили (для «Всё в порядке»)
     pub checked: Vec<String>,
@@ -185,6 +187,7 @@ pub struct JarInfo {
     pub loaders: Vec<&'static str>,
     /// Это Sinytra Connector: с ним моды Fabric работают в Forge и NeoForge
     pub connector: bool,
+    pub fabric: Option<serde_json::Value>,
 }
 
 fn read_entry<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> Option<String> {
@@ -236,6 +239,7 @@ pub fn inspect_jar(path: &Path) -> Result<JarInfo> {
     let mut info = JarInfo::default();
     if let Some(t) = read_entry(&mut zip, "fabric.mod.json") {
         info.loaders.push("fabric");
+        info.fabric = serde_json::from_str(&t).ok();
         info.mod_id = info.mod_id.or_else(|| json_field(&t, "id"));
     }
     if let Some(t) = read_entry(&mut zip, "quilt.mod.json") {
@@ -317,7 +321,9 @@ async fn check_mods(http: &HttpClient, ctx: &mut Context_) {
     let mut by_id: BTreeMap<String, Vec<(String, PathBuf)>> = BTreeMap::new();
     let mut flagged: HashSet<String> = HashSet::new();
     let mut healthy: Vec<(String, PathBuf)> = Vec::new();
+    let indexed = index.by_file();
 
+    let mut metadata = BTreeMap::new();
     let mut read = Vec::with_capacity(jars.len());
     for (name, path) in &jars {
         let p = path.clone();
@@ -335,6 +341,11 @@ async fn check_mods(http: &HttpClient, ctx: &mut Context_) {
                     "Уберём в резервную папку — потом можно скачать заново из каталога",
                     true,
                 ));
+                if let Some(entry) = indexed.get(name.as_str()).filter(|e| !e.project_id.starts_with("cf:")) {
+                    f.problem.fix = "Сохраним повреждённый файл в резервной папке и установим совместимую версию с Modrinth. Версия может измениться.".into();
+                    f.problem.id = format!("reinstall:{}:{name}",entry.project_id);
+                    f.replace_project = Some(entry.project_id.clone());
+                }
                 f.move_files.push(path.clone());
                 ctx.found.push(f);
                 flagged.insert(name.clone());
@@ -354,6 +365,9 @@ async fn check_mods(http: &HttpClient, ctx: &mut Context_) {
                     ctx.found.push(f);
                     flagged.insert(name.clone());
                     continue;
+                }
+                if let Some(data) = info.fabric {
+                    metadata.insert(name.clone(),data);
                 }
                 if let Some(id) = info.mod_id {
                     by_id.entry(id).or_default().push((name.clone(), path.clone()));
@@ -411,6 +425,10 @@ async fn check_mods(http: &HttpClient, ctx: &mut Context_) {
 
     // Версия игры: спрашиваем Modrinth по хешу (без связи — пропускаем)
     let candidates: Vec<(String, PathBuf)> = healthy.into_iter().filter(|(n, _)| !flagged.contains(n)).collect();
+    if !metadata.is_empty() && matches!(loader.as_str(),"fabric"|"quilt") {
+        diagnostics::conflicts(&metadata,&candidates,&mut ctx.found);
+        ctx.checked.push(format!("Совместимость Fabric · {}", metadata.len()));
+    }
     if let Err(e) = check_mod_versions(http, ctx, &candidates).await {
         log::warn!("Починка: версии модов не проверены: {e:#}");
         ctx.checked.push("Версии модов: нет связи с Modrinth, не проверены".into());
@@ -566,7 +584,17 @@ fn check_configs(ctx: &mut Context_) {
     }
 
     let mut broken = Vec::new();
-    walk_configs(&game.join("config"), 0, &mut broken);
+    let mut suspect = Vec::new();
+    walk_configs(&game.join("config"), 0, &mut broken, &mut suspect);
+    for path in suspect {
+        let Ok(rel)=path.strip_prefix(&game) else { continue };
+        let mut f=Found::new(problem(format!("syntax:{}",rel.display()),"config",
+            format!("Проверьте {}",rel.display()),
+            "Файл не прошёл разбор JSON или TOML. Мод может использовать собственный формат.".into(),
+            "Уберём только этот файл в резервную папку. Его настройки сбросятся при запуске.",false));
+        f.move_files.push(path);
+        ctx.found.push(f);
+    }
     ctx.checked.push("Настройки игры и модов".into());
     if !broken.is_empty() {
         let names: Vec<String> = broken
@@ -588,26 +616,30 @@ fn check_configs(ctx: &mut Context_) {
     }
 }
 
-fn walk_configs(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
-    if depth > 3 {
+fn walk_configs(dir: &Path, depth: u8, out: &mut Vec<PathBuf>, suspect: &mut Vec<PathBuf>) {
+    if depth > 3 || dir.is_symlink() {
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let p = e.path();
+        if p.is_symlink() { continue; }
         if p.is_dir() {
-            walk_configs(&p, depth + 1, out);
+            walk_configs(&p, depth + 1, out, suspect);
             continue;
         }
         let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
         if ["json", "json5", "toml", "properties", "cfg", "yml", "yaml", "snbt"].contains(&ext.as_str()) && is_broken_text(&p) {
             out.push(p);
+        } else if diagnostics::malformed(&p) {
+            suspect.push(p);
         }
     }
 }
 
 fn report(ctx: &Context_) -> RepairReport {
     RepairReport {
+        crash: instance_game_dir(&ctx.instance.id).ok().and_then(|game| diagnostics::crash(&game, (!ctx.instance.memory_auto).then_some(ctx.instance.memory_mb))),
         problems: ctx.found.iter().map(|f| f.problem.clone()).collect(),
         checked: ctx.checked.clone(),
     }
@@ -768,9 +800,15 @@ pub async fn repair_apply(
     let backup = instance_path(&instance_id)
         .map_err(err)?
         .join("repair-backup")
-        .join(chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string());
+        .join(chrono::Local::now().format("%Y-%m-%d_%H-%M-%S-%f").to_string());
     let chosen = |group: &str| ctx.found.iter().any(|f| f.problem.group == group && ids.contains(&f.problem.id));
     let (mods, options) = (chosen("mods"), chosen("config"));
+    let mut planned = HashSet::new();
+    for f in ctx.found.iter().filter(|f| ids.contains(&f.problem.id)) {
+        if f.move_files.iter().any(|p| !planned.insert(p)) {
+            return Err("Для одного файла выбраны два действия. Сначала примените одно из них.".into());
+        }
+    }
     if mods || options {
         let dir = instance_path(&instance_id).map_err(err)?;
         tokio::task::spawn_blocking(move || checkpoint(&dir, mods, options, false))
@@ -804,15 +842,38 @@ pub async fn repair_apply(
                     ensure_java(&http, major, &|_: u64, _: Option<u64>| {}).await?;
                 }
                 _ => {
+                    if let Some(project) = &f.replace_project {
+                        // Keep the original in place until the verified download succeeds.
+                        for p in &f.move_files {
+                            let dest = backup.join(p.strip_prefix(&game)?);
+                            std::fs::create_dir_all(dest.parent().context("Нет резервной папки")?)?;
+                            std::fs::copy(p, dest)?;
+                            used_backup = true;
+                        }
+                        let previous = index.entries.remove(project);
+                        if let Err(error) = install_project(&http, &ctx.instance, &mut index, project, 0).await {
+                            if let Some(entry) = previous {
+                                index.entries.entry(project.clone()).or_insert(entry);
+                            }
+                            return Err(error);
+                        }
+                        let new_name = index.entries.get(project).context("Нет записи об установленном моде")?.filename.clone();
+                        for p in &f.move_files {
+                            let old = p.file_name().context("Нет имени файла")?.to_string_lossy();
+                            if !old.eq_ignore_ascii_case(&new_name) {
+                                std::fs::remove_file(p)?;
+                                index.replace_file(&old, &new_name);
+                            }
+                        }
+                        return Ok(());
+                    }
                     for p in &f.move_files {
                         move_to_backup(p, &game, &backup)?;
                         used_backup = true;
                         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                        index.entries.retain(|_, e| e.filename != name);
-                    }
-                    if let Some(project) = &f.replace_project {
-                        index.entries.remove(project);
-                        install_project(&http, &ctx.instance, &mut index, project, 0).await?;
+                        if f.problem.group == "mods" {
+                            index.entries.retain(|_, e| e.filename != name);
+                        }
                     }
                 }
             }

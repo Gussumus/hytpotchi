@@ -1,0 +1,30 @@
+.profile-filters{display:flex;flex-wrap:wrap;gap:6px}
+.profile-filters .btn[aria-pressed=true]{background:var(--mint);color:#08241c}
+.sz-items .sz-art{width:100%;min-width:0;height:128px}
+.sz-items .sz-art small{z-index:2}
+.sz .sz-preview{min-height:155px;box-shadow:inset 0 -90px 100px #06141c66}
+.sz-preview>div:nth-child(2){font-size:12px;font-weight:600;text-shadow:0 1px 5px #000,0 1px 10px #000}
+.pc-portrait.pc-luna:not(.pc-none):before{background:conic-gradient(#fff,#c8afff 14%,#604291 35%,transparent 55%,#a98aff 86%,white);box-shadow:0 0 17px #b48cff95}
+.pc-portrait.pc-jade:not(.pc-none):before{background:repeating-conic-gradient(#084f45,#5afcc0 13deg,#ecfff2 15deg,#198166 18deg,#084f45 30deg);animation-duration:19s;outline:1px solid #ffe6aa}
+.pc-portrait.pc-frost:not(.pc-none):before{background:repeating-conic-gradient(white 0deg 5deg,#66cbff 6deg 23deg,#3772d8 24deg 40deg,transparent 41deg 45deg);box-shadow:0 0 13px #51b0ff99;animation-duration:12s}
+.pc-portrait.pc-blaze:not(.pc-none):before{background:repeating-conic-gradient(#af1533,#ff5214 67deg,#fff1ad 98deg,transparent 120deg);box-shadow:0 0 18px #ff431199;animation-duration:3s}
+.pc-portrait.pc-circuit:not(.pc-none):before{background:repeating-conic-gradient(#38edff 0deg 35deg,#0d2752 36deg 43deg,#fafaff 44deg 48deg,#456bff 49deg 80deg,transparent 81deg 90deg);outline:1px dashed #5ee6ff;outline-offset:2px;animation-direction:reverse}
+.pc-portrait.pc-pearl:not(.pc-none):before{background:conic-gradient(#ffc8bc,#fff,#de93a0,#ffefbe,#fff,#ffc8bc);outline:3px dotted #ffe1dc;box-shadow:0 0 15px #f9b5b380;animation-duration:21s}
+.profile-effect{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:1}
+:is(.sz,.pa-grid,.pcard) :is(.sz-petals,.sz-snowfall,.sz-bubbles,.sz-embers,.sz-shimmer,.sz-rainfall):before{
+ content:'';position:absolute;inset:-120px;pointer-events:none;background:var(--particles);background-size:154px 120px;animation:profile-drift var(--speed,7s) linear infinite
+}
+.sz-petals{--particles:radial-gradient(ellipse 5px 2px at 12% 18%,#ffbfd9 80%,transparent),radial-gradient(ellipse 3px 5px at 75% 62%,#ffe4ec 76%,transparent),radial-gradient(ellipse 4px 2px at 43% 85%,#ff93b9 80%,transparent);transform-origin:center}
+.sz-petals:before{rotate:-23deg}
+.sz-snowfall{--particles:radial-gradient(circle at 16% 26%,white 1px,transparent 2px),radial-gradient(circle at 74% 70%,#fff9 2px,transparent 4px),radial-gradient(circle at 53% 10%,white 1px,transparent 2px),radial-gradient(circle at 35% 83%,#fff9 1px,transparent 2px),radial-gradient(circle at 92% 39%,white 1px,transparent 2px);--speed:5s}
+.sz-bubbles{--particles:radial-gradient(circle at 18% 29%,#8df1ff22 6px,#cbffffaa 7px,transparent 8px),radial-gradient(circle at 73% 65%,transparent 3px,#caffff 4px,transparent 5px),radial-gradient(circle at 44% 88%,#daffff 1px,transparent 2px)}
+.sz-embers{--particles:radial-gradient(circle at 28% 21%,#fff2ab 1px,#ff661388 2px,transparent 7px),radial-gradient(circle at 62% 66%,#ffb342 1px,transparent 3px),radial-gradient(circle at 7% 81%,#ffec98 1px,#ff480088 2px,transparent 5px);--speed:3s}
+:is(.sz,.pcard,.pa-grid) :is(.sz-bubbles,.sz-embers):before{animation-direction:reverse}
+.sz-rainfall{--particles:repeating-linear-gradient(105deg,transparent 0 24px,#cef3ff80 25px,transparent 26px 49px);--speed:.65s}
+.sz-rainfall:before{mask-image:repeating-linear-gradient(0deg,transparent,white 25px,transparent 40px);animation-name:profile-rain!important}
+:is(.sz,.pcard,.pa-grid) .sz-shimmer:before{background:linear-gradient(112deg,transparent 38%,#fff4 48%,#fffc 49%,#fff2 50%,transparent 58%);animation:profile-glint 6s ease-in-out infinite alternate}
+@keyframes profile-drift{to{background-position:0 120px}}
+@keyframes profile-rain{to{mask-position:0 120px}}
+@keyframes profile-glint{from{transform:translateX(-35%)}to{transform:translateX(35%)}}
+:root:is([data-motion=off],[data-motion=reduced]) :is(.profile-effect,.sz-art,.pa-sample,.sz-preview,.pc-portrait):before{animation:none!important}
+@media(prefers-reduced-motion:reduce){:is(.profile-effect,.sz-art,.pa-sample,.sz-preview,.pc-portrait):before{animation:none!important}}

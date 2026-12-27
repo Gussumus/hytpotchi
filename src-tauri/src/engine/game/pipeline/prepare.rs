@@ -415,7 +415,11 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
     if played.memory_auto {
         played.memory_mb = instance.memory_mb;
     }
-    store::save(&played)?;
+    // The JVM is already running. A metadata write failure must not orphan it
+    // before the watcher can take ownership of Child (kill_on_drop is false).
+    if let Err(e) = store::save(&played) {
+        log::warn!("Game started; could not save session metadata for {instance_id}: {e:#}");
+    }
 
     let state = match server {
         Some(s) => format!("Сервер {s}"),

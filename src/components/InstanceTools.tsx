@@ -222,6 +222,9 @@ export function SpeedupModal({ inst, onClose }: { inst: Instance; onClose: () =>
   )
 }
 
+import { HealerIcon, HealerStatus, levels, severity } from './HealerStatus'
+
+const groups = {files:'Файлы игры', java:'Java', mods:'Моды', config:'Настройки'}
 const GROUP_ICON: Record<RepairProblem['group'], typeof IconWrench> = {
   files: IconFolder,
   java: IconCoffee,
@@ -244,6 +247,8 @@ export function RepairModal({ inst, onClose }: { inst: Instance; onClose: () => 
       return Array.isArray(entries) ? entries.filter(e => typeof e?.date === 'string' && Array.isArray(e.done) && Array.isArray(e.failed)) : []
     } catch { return [] }
   })
+  const [group, setGroup] = useState<RepairProblem['group'] | null>(null)
+  const [before, setBefore] = useState<RepairReport | null>(null)
   const [report, setReport] = useState<RepairReport | null>(null)
   const [result, setResult] = useState<RepairResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -251,6 +256,8 @@ export function RepairModal({ inst, onClose }: { inst: Instance; onClose: () => 
   const [busy, setBusy] = useState(false)
 
   async function check() {
+    setGroup(null)
+    setBefore(null)
     setReport(null)
     setResult(null)
     setError(null)
@@ -271,11 +278,13 @@ export function RepairModal({ inst, onClose }: { inst: Instance; onClose: () => 
   async function fix() {
     setBusy(true)
     try {
-      const res = await api.repairApply(inst.id, [...picked])
+      const res = await api.repairApply(inst.id, selected)
       setCheckpoint(await api.repairCheckpoint(inst.id))
       const next = [{date:new Date().toLocaleString('ru-RU'),done:res.done,failed:res.failed}, ...history].slice(0,10)
       record(next)
       try { localStorage.setItem(historyKey,JSON.stringify(next)) } catch { /* История доступна до закрытия окна. */ }
+      setGroup(null)
+      setBefore(report)
       setResult(res)
       setReport(res.after)
       setPicked(new Set(res.after.problems.filter((p) => p.recommended).map((p) => p.id)))
@@ -299,20 +308,34 @@ export function RepairModal({ inst, onClose }: { inst: Instance; onClose: () => 
   }
 
   const problems = report?.problems ?? []
+  const visible = problems.filter(p=>!group || group===p.group)
+  const selected = visible.filter(p=>picked.has(p.id)).map(p=>p.id)
+  function selectVisible(recommend:boolean) {
+    setPicked(old=>{
+      const next=new Set(old)
+      for(const p of visible){
+        if(recommend && p.recommended) next.add(p.id)
+        else next.delete(p.id)
+      }
+      return next
+    })
+  }
+  const partial = report?.checked.some(s=>s.includes('не проверены'))
+
 
   return (
     <Modal
-      title="Доктор сборки"
-      subtitle={`Проверяем ${inst.name}: файлы игры, Java, моды и настройки`}
-      onClose={onClose}
-      width={620}
+      title="Хиллер · Починка сборки"
+      subtitle={`${inst.name}  ·  Minecraft ${inst.gameVersion}  ·  ${inst.loader || 'Vanilla'}`}
+      onClose={busy?()=>{}:onClose}
+      width={780}
       footer={
         <>
           <button className="btn ghost" disabled={busy || (!report && !error)} onClick={() => void check()}>
             <IconRefresh size={15} /> Проверить ещё раз
           </button>
           <span className="spacer" />
-          <button className="btn ghost" onClick={onClose}>
+          <button className="btn ghost" disabled={busy} onClick={onClose}>
             Закрыть
           </button>
           {!!result?.done.length && !result.failed.length && !problems.length && <button className="btn primary" disabled={busy || inst.running} onClick={()=>{
@@ -320,13 +343,31 @@ export function RepairModal({ inst, onClose }: { inst: Instance; onClose: () => 
             void useStore.getState().launch(inst.id)
           }}>Запустить игру</button>}
           {problems.length > 0 && (
-            <button className="btn primary" disabled={busy || picked.size === 0} onClick={() => void fix()}>
-              <IconWrench size={15} /> {busy ? 'Чиним…' : `Исправить отмеченное (${picked.size})`}
+            <button className="btn primary" disabled={busy || inst.running || selected.length === 0} onClick={() => void fix()}>
+              <HealerIcon size={18} /> {busy ? 'Чиним…' : `Исправить отмеченное (${selected.length})`}
             </button>
           )}
         </>
       }
     >
+      <div className="healer">
+        <HealerStatus report={report} before={before} busy={busy} error={!!error} running={!!inst.running}/>
+        {report&&<>
+          <div className="heal-groups">{(Object.keys(groups) as RepairProblem['group'][]).map(key=>{
+            const Icon = GROUP_ICON[key]
+            const count = problems.filter(p=>p.group===key).length
+            return <button key={key} aria-pressed={group===key} disabled={!count||busy} onClick={()=>setGroup(group===key?null:key)}>
+              <Icon size={18}/>{groups[key]}{count>0&&<b>{count}</b>}
+            </button>
+          })}</div>
+          {partial&&<div className="tool-note">Не удалось сверить версии с Modrinth. Повторите проверку при наличии связи.</div>}
+          {report.crash&&<details className="heal-crash" open={!problems.length}>
+            <summary>Недавний журнал · {report.crash.title}</summary>
+            <p>{report.crash.hint}</p><small>Запись за последние 7 дней. Причина уже могла быть устранена.</small>
+          </details>}
+          <details className="restore-list"><summary>Что проверено · {report.checked.length}</summary>{report.checked.map(s=><p key={s}>{s}</p>)}</details>
+        </>}
+      </div>
       {checkpoint && <details className="restore-list">
         <summary>Откат ремонта</summary>
         <p>Одна точка возврата. Будут заменены {[
@@ -378,30 +419,37 @@ export function RepairModal({ inst, onClose }: { inst: Instance; onClose: () => 
           </button>
         </div>
       ) : !report ? (
-        <div className="tool-empty muted">Проверяем сборку — это может занять до минуты…</div>
+        <div className="tool-empty muted"><span className="spinner"/> Проверяем файлы, моды и настройки…</div>
       ) : problems.length === 0 ? (
         <div className="tool-empty">
           <span className="tool-ok">
             <IconCheck size={22} />
           </span>
           <p>
-            <strong>Всё в порядке</strong>
+            <strong>{partial?'В проверенной части проблем не найдено':'Проверка завершена'}</strong>
           </p>
           <p className="muted small">{report.checked.join(' · ')}</p>
           <p className="muted small">Если игра всё равно вылетает — отправьте отчёт о вылете, мы посмотрим.</p>
         </div>
       ) : (
-        <div className="tool-list">
-          <div className="muted small">Нашли: {problems.length}. Отметьте, что исправить. Моды и настройки не удаляются — уезжают в резервную папку.</div>
-          {problems.map((p) => {
+        <div className="tool-list heal-list">
+          <div className="heal-select">
+            <button disabled={busy} className="btn ghost sm" onClick={()=>selectVisible(true)}>Рекомендованные</button>
+            <button disabled={busy} className="btn ghost sm" onClick={()=>selectVisible(false)}>Снять выбор</button>
+            {group&&<button disabled={busy} className="btn ghost sm" onClick={()=>setGroup(null)}>Все категории</button>}
+            <span>{group?'Только в категории':'Выбрано всего'} · {selected.length}</span>
+          </div>
+          <small className="muted">Перед изменением модов и настроек создадим точку отката. Она заменит предыдущую.</small>
+          {visible.map((p) => {
             const Icon = GROUP_ICON[p.group] ?? IconWrench
             return (
-              <label key={p.id} className="tool-row">
-                <input type="checkbox" checked={picked.has(p.id)} onChange={() => toggle(p.id)} />
+              <label key={p.id} className="tool-row" data-severity={severity(p)} data-picked={picked.has(p.id)}>
+                <input type="checkbox" disabled={busy} checked={picked.has(p.id)} onChange={() => toggle(p.id)} />
                 <span className={`tool-icon ${p.recommended ? 'warn' : ''}`}>
                   <Icon size={16} />
                 </span>
                 <span className="tool-text">
+                  <small><b>{levels[severity(p)]}</b> · {groups[p.group]} · {p.recommended?'Рекомендуется':'На ваш выбор'}</small>
                   <strong>{p.title}</strong>
                   {p.detail && <span className="muted small">{p.detail}</span>}
                   <span className="tool-fix small">→ {p.fix}</span>

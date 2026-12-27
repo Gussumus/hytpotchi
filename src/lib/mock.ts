@@ -223,9 +223,12 @@ function demoMod(key: string, requiredBy: string[] | null) {
 }
 
 const demoSpeedup = new Set<string>()
-const demoRepaired = new Set<string>()
+const demoRepairs = new Map<string, typeof demoProblems>()
+const demoUndo = new Map<string, typeof demoProblems>()
+const demoCrash = {title:'Несовместимые моды',hint:'Загрузчик остановил запуск. Сверьте версии модов и проверьте, нет ли дубликатов.'}
 const demoChecked = ['Файлы игры: 64', 'Java 21: запускается', 'Моды: 6', 'Версии модов: сверены с Modrinth', 'Настройки игры и модов']
 const demoProblems = [
+  {id:'conflict:demo',group:'mods',title:'Конфликт модов · Prism',detail:'Prism объявляет несовместимость с light-engine.jar.',fix:'Переместим prism.jar в резервную папку. Зависимые моды могут перестать работать.',recommended:false},
   { id: 'files', group: 'files', title: 'Повреждены или пропали файлы игры: 2 из 64', detail: 'lwjgl-glfw-3.3.3.jar, client.jar', fix: 'Скачаем их заново', recommended: true },
   { id: 'dup:sodium', group: 'mods', title: 'Мод «sodium» стоит 2 раза', detail: 'Оставим sodium-fabric-0.6.5.jar, уберём: sodium-fabric-0.5.11.jar. Две копии одного мода не дают игре запуститься.', fix: 'Лишние копии уберём в резервную папку', recommended: true },
   { id: 'wrong:jei-forge-19.21.jar', group: 'mods', title: 'Мод для Forge, а сборка на Fabric: jei-forge-19.21.jar', detail: 'Такой мод в этой сборке не заработает и может сломать запуск.', fix: 'Уберём в резервную папку', recommended: true },
@@ -894,24 +897,31 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       return r(4)
     case 'repair_check':
       await sleep(1200)
-      return r(demoRepaired.has(String(args.instanceId)) ? { problems: [], checked: demoChecked } : { problems: demoProblems, checked: demoChecked })
+      return r({ problems: demoRepairs.get(String(args.instanceId)) ?? demoProblems, checked: demoChecked, crash:demoCrash })
     case 'mod_updates':
       return r({checked:2,skipped:[],updates:[{project:'demo',version:'demo-new',current:'1.0',next:'1.1',title:'Пример обновления'}]})
     case 'mod_updates_apply':
       return r(['Sodium Extra · sodium-extra-fabric-0.6.5.jar · нужен fabricloader >=0.17, найден 0.16.9 (fabric)'])
     case 'repair_checkpoint':
-      return r(demoRepaired.has(String(args.instanceId)) ? [true,true] : null)
-    case 'repair_undo':
-      demoRepaired.delete(String(args.instanceId))
+      return r(demoUndo.has(String(args.instanceId)) ? [true,true] : null)
+    case 'repair_undo': {
+      const key=String(args.instanceId)
+      const prev=demoUndo.get(key)
+      if(prev){
+        demoUndo.set(key,demoRepairs.get(key)??demoProblems)
+        demoRepairs.set(key,prev)
+      }
       return r(null)
+    }
     case 'repair_apply': {
       await sleep(1800)
-      demoRepaired.add(String(args.instanceId))
+      const key=String(args.instanceId)
+      const current=demoRepairs.get(key)??demoProblems
       const ids = args.ids as string[]
-      const done = demoProblems.filter((p) => ids.includes(p.id)).map((p) => p.title)
-      const left = demoProblems.filter((p) => !ids.includes(p.id))
-      if (left.length === 0) demoRepaired.add(String(args.instanceId))
-      else demoRepaired.delete(String(args.instanceId))
+      const done = current.filter((p) => ids.includes(p.id)).map((p) => p.title)
+      const left = current.filter((p) => !ids.includes(p.id))
+      if(ids.some(id=>!['files','java'].includes(id))) demoUndo.set(key,current.filter(p=>!['files','java'].includes(p.id)||!ids.includes(p.id)))
+      demoRepairs.set(key,left)
       return r({ done, failed: [], backupDir: ids.some((id) => !['files', 'java'].includes(id)) ? 'C:\\Users\\Игрок\\AppData\\Roaming\\Hytpotchi\\instances\\demo\\repair-backup\\2026-12-05_18-30-00' : null, after: { problems: left, checked: demoChecked } })
     }
     case 'local_mods_scan':

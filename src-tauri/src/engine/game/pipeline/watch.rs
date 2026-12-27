@@ -209,6 +209,8 @@ impl GameWatcher {
         let watcher = self.clone();
         tokio::spawn(async move {
             let started = std::time::Instant::now();
+            #[cfg(windows)]
+            let overlay_guard = crate::overlay::watch(app.clone(), instance_id.clone(), pid);
             let mut killed = false;
             let status = tokio::select! {
                 status = child.wait() => status,
@@ -218,6 +220,9 @@ impl GameWatcher {
                     child.wait().await
                 }
             };
+            // Stop the overlay as soon as the JVM exits, before crash analysis or disk I/O.
+            #[cfg(windows)]
+            drop(overlay_guard);
             let exit_code = status.ok().and_then(|s| s.code());
             let crashed = !killed && exit_code.is_some_and(|c| c != 0);
             let hint = if crashed {

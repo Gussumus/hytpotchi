@@ -67,6 +67,9 @@ windows-sys = { version = "0.59", features = [
     "Win32_Networking_WinSock",
     # Удаление скриншотов в корзину (галерея, ROADMAP 44)
     "Win32_UI_Shell",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
 ] }
 
 # Ярлык сборки на рабочем столе: COM-объект ShellLink. Версия та же, что у Tauri

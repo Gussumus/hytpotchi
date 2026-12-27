@@ -7,6 +7,7 @@
 
 pub mod commands;
 pub mod engine;
+mod overlay;
 pub mod secrets;
 
 use engine::profiles::shortcuts;
@@ -93,7 +94,7 @@ pub fn run() {
         builder
     };
     builder
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(overlay::scoped_handler(tauri::generate_handler![
             // Аккаунты
             commands::accounts::microsoft_auth_start,
             commands::accounts::microsoft_auth_poll,
@@ -115,6 +116,8 @@ pub fn run() {
             commands::game::java_list,
             commands::game::java_install,
             commands::game::system_info,
+            overlay::overlay_enabled,
+            overlay::overlay_close,
             commands::game::instance_create,
             commands::game::loader_versions,
             commands::game::instance_list,
@@ -307,7 +310,7 @@ pub fn run() {
             commands::studio_mods::studio_plan,
             commands::studio_mods::studio_install,
             commands::studio_mods::studio_add_preset,
-        ])
+        ]))
         .setup(|app| {
             let root = engine::core::paths::app_dir()?;
             std::fs::create_dir_all(&root)?;
@@ -352,6 +355,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" { return; }
             // Закрытие окна сворачивает лаунчер в трей (выход — через меню трея)
             match event {
                 tauri::WindowEvent::CloseRequested { api, .. } => {

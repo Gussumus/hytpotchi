@@ -17,6 +17,9 @@ import './styles-310.css'
 import './styles-art.css'
 import './styles-landscape.css'
 import App from './App.tsx'
+import { GameOverlay } from './components/GameOverlay'
+import { api, isTauri } from './lib/ipc'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { applyAppearance, loadAppearance } from './lib/appearance'
 
 // Сразу, до первого кадра: акцент, масштаб и анимации без «мигания» стандартной темы
@@ -30,8 +33,12 @@ if (!import.meta.env.DEV) {
   })
 }
 
+const gameOverlay=new URLSearchParams(location.search).get('gameOverlay')
+const inGame=isTauri ? getCurrentWindow().label.startsWith('game-overlay-') : gameOverlay!==null
+if(inGame)document.documentElement.classList.add('overlay-window')
+else void api.overlayEnabled(localStorage.getItem('hyt.overlay')!=='off').catch(console.error)
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {inGame?<GameOverlay id={gameOverlay??''} close={()=>{if(isTauri)void api.overlayClose().catch(console.error);else location.search=''}}/>:<App />}
   </StrictMode>,
 )

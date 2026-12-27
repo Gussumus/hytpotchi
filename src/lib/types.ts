@@ -828,6 +828,7 @@ export interface RepairProblem {
   recommended: boolean
 }
 export interface RepairReport {
+  crash?: {title:string; hint:string} | null
   problems: RepairProblem[]
   checked: string[]
 }

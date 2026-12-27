@@ -4,6 +4,7 @@ import type {Award} from '../../server/skins/src/profile-awards'
 import { useEffect,useState } from 'react'
 import { Check,Gift,Palette,Search,UserRound,RotateCcw } from 'lucide-react'
 import { api } from '../lib/ipc'
+import { profileBackdrop } from '../lib/profileBackdrops'
 import { scenes } from '../lib/localArt'
 import { useStore } from '../store'
 import type {Account} from '../lib/types'
@@ -67,7 +68,7 @@ export function ProfileAdmin({account,me}:{account:Account;me:string}){
         <div className="pa-grid">{catalog.filter(x=>x.kind===kind).map(x=>{
           const owned=target.owned.includes(x.id),selected=items.includes(x.id)
           return <button key={x.id} aria-pressed={selected} disabled={busy||confirm||owned!==remove} onClick={()=>pick(selected?items.filter(i=>i!==x.id):[...items,x.id])}>
-            {'icon' in x?<span className="pa-sample aw-sample"><AwardMark item={x}/></span>:<span className={'pa-sample sz-'+(kind==='frame'?'base':x.id)} style={{backgroundImage:'url('+scenes[kind==='frame'?0:x.id==='rose'?2:1].url+')'}}>
+            {'icon' in x?<span className="pa-sample aw-sample"><AwardMark item={x}/></span>:<span className={'pa-sample sz-'+(kind==='frame'?'base':x.id)} style={{backgroundImage:'url('+profileBackdrop(x.id,kind==='frame'?0:1)+')'}}>
               {kind==='frame'&&<span className={'pc-portrait pc-'+frameClass(x.id)}><span className="pc-face">{target.nick[0]}</span></span>}
             </span>}
             <strong>{x.name}{(owned||selected)&&<Check size={14}/>}</strong>
@@ -100,7 +101,7 @@ export function ArtEditor({art,change,save,cancel,busy}:{art:ProfileArt;change:(
       <div className="pc-options ps-tiles pa-grid">
         {[{id:'',name:k==='back'?'Мой баннер':'Без оформления'},...k==='frame'?[{id:'custom',name:'Цвета профиля'}]:[],...giftItems.filter(i=>i.kind===k)].map(x=>
           <button key={x.id} aria-pressed={art[k]===x.id} onClick={()=>patch({[k]:x.id})}>
-            <span className={'pa-sample sz-'+x.id} style={{backgroundImage:'url('+scenes[x.id==='rose'?2:x.id?1:0].url+')'}}>
+            <span className={'pa-sample sz-'+x.id} style={{backgroundImage:'url('+profileBackdrop(x.id,x.id?1:0)+')'}}>
               {k==='frame'&&<span className={'pc-portrait pc-'+(frameClass(x.id)||'none')}><span className="pc-face">H</span></span>}
             </span>{x.name}
           </button>)}

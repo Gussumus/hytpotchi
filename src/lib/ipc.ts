@@ -114,6 +114,8 @@ export type ModUpdateReport = {
 }
 export type GalleryShot = { instanceId: string; instanceName: string; name: string; path: string; takenAt: number; size: number }
 export const api = {
+  overlayClose: () => call<void>('overlay_close'),
+  overlayEnabled: (enabled:boolean) => isTauri ? call<void>('overlay_enabled',{enabled}) : Promise.resolve(),
   // Игра
   versionList: () => call<VersionsList>('version_list'),
   systemInfo: () => call<SystemInfo>('system_info'),

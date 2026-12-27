@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from '../store'
 import { api, openExternal } from '../lib/ipc'
+import { createPortal } from 'react-dom'
+import { GameOverlay } from '../components/GameOverlay'
 import type { JavaList, SharedOptionsView } from '../lib/types'
 import { formatMemory } from '../lib/format'
 import { IconBell, IconCoffee, IconDownload, IconFolder, IconGlobe, IconPlay, IconRefresh, IconSettings, IconShield } from '../components/Icons'
@@ -98,6 +100,8 @@ export function Settings() {
   const [java, setJava] = useState<JavaList | null>(null)
   const [installing, setInstalling] = useState<number | null>(null)
   const [discordReady, setDiscordReady] = useState(false)
+  const [overlay,setOverlay]=useState(()=>localStorage.getItem('hyt.overlay')!=='off')
+  const [previewOverlay,showOverlay]=useState(false)
   const [checking, setChecking] = useState(false)
   const [shared, setShared] = useState<SharedOptionsView | null>(null)
   const [sharedBusy, setSharedBusy] = useState(false)
@@ -255,6 +259,17 @@ export function Settings() {
             ))}
           </div>
         </div>
+        <Toggle title="Игровой оверлей · Shift + Tab"
+          hint="Друзья, чат, гардероб и нагрузка на ПК поверх Minecraft. Windows, оконный режим или без рамки. Если игра захватила мышь, сначала откройте меню Esc."
+          checked={overlay} onChange={async enabled=>{
+            try{
+              await api.overlayEnabled(enabled)
+              localStorage.setItem('hyt.overlay',enabled?'on':'off')
+              setOverlay(enabled)
+            }catch(e){useStore.getState().toast('error',String(e))}
+          }}/>
+        <button className="btn ghost sm" onClick={()=>showOverlay(true)}>Предпросмотр оверлея</button>
+        {previewOverlay&&createPortal(<GameOverlay id="" close={()=>showOverlay(false)}/>,document.body)}
         <Toggle
           title="Тихий режим во время игры"
           hint="Приостанавливает видео и анимации фона. Обновления лаунчера, объявления и праздники проверим после выхода из игры."

@@ -6,6 +6,7 @@ import { ProfileWall, RecentGames } from './ProfileSocial'
 import { SkinViewer3D } from './SkinViewer3D'
 import { CosmeticThumb } from './CosmeticThumb'
 import { api, isTauri } from '../lib/ipc'
+import { profileBackdrop } from '../lib/profileBackdrops'
 import { scenes } from '../lib/localArt'
 import { decodeAvatar } from '../lib/avatarImage'
 import type { Account, Friend, FriendProfile, ProfileDesign, CosmeticDef } from '../lib/types'
@@ -195,8 +196,9 @@ export function ProfileShowcase({profile:p,owner,friend,status,catalog,onDesign}
   return <section className={'pcard fprof-wide '+(editing||styleDraft?'ps-edit ':'')+(overview?'':'pc-subpage')+(custom?' pa-custom'+(custom.round?'':' pa-square'):'')}
     style={custom?{'--pa-a':custom.accent,'--pa-b':custom.end,'--pa-bg':custom.surface,'--pa-light':custom.glow/100,'--pa-y':custom.position+'%','--pa-dim':custom.shade/100,'--pa-radius':custom.round?'50%':'26%'} as React.CSSProperties:undefined}>
     <div className="ps-live">
-    <div className={'pc-cover motion-'+(draft.effect||'none')+' sz-'+back+' sz-'+look?.fx}>
-      {back?<img src={scenes[back==='rose'?2:1].url} alt=""/>:legacy?<div className={'fprof-head plus-bg-'+draft.banner} style={{height:'100%'}}/>:<img src={url} alt=""/>}
+    <div className={'pc-cover motion-'+(draft.effect||'none')+' sz-'+back}>
+      {look?.fx&&<span aria-hidden="true" className={'profile-effect sz-'+look.fx}/>}
+      {back?<img src={profileBackdrop(back)} alt=""/>:legacy?<div className={'fprof-head plus-bg-'+draft.banner} style={{height:'100%'}}/>:<img src={url} alt=""/>}
       {owner&&<div className="pc-toolbar">
         <Eye size={15}/>
         <select disabled={!!styleDraft} aria-label="Посмотреть глазами" value={view} onChange={e=>{setView(e.target.value as Privacy);go('Обзор')}}>
@@ -337,7 +339,7 @@ export function ProfileShowcase({profile:p,owner,friend,status,catalog,onDesign}
       {section===5&&canStyle&&<div>
         <b>Коллекция профиля · {collection.length}</b>
         <small>Выбор для витрины не меняет инвентарь и прогресс.</small>
-        <div className="pc-options ps-tiles pa-grid">{giftItems.map(x=><button key={x.id} aria-pressed={collection.includes(x.id)} onClick={()=>change({displayItems:collection.includes(x.id)?collection.filter(i=>i!==x.id):[...collection,x.id]})}><span className={'pa-sample sz-'+x.id} style={{backgroundImage:'url('+scenes[x.id==='rose'?2:1].url+')'}}>{x.kind==='frame'&&<span className={'pc-portrait pc-'+frameClass(x.id)}><span className="pc-face">{p.nick[0]}</span></span>}</span>{x.name}</button>)}</div>
+        <div className="pc-options ps-tiles pa-grid">{giftItems.map(x=><button key={x.id} aria-pressed={collection.includes(x.id)} onClick={()=>change({displayItems:collection.includes(x.id)?collection.filter(i=>i!==x.id):[...collection,x.id]})}><span className={'pa-sample sz-'+x.id} style={{backgroundImage:'url('+profileBackdrop(x.id)+')'}}>{x.kind==='frame'&&<span className={'pc-portrait pc-'+frameClass(x.id)}><span className="pc-face">{p.nick[0]}</span></span>}</span>{x.name}</button>)}</div>
         <div className="pc-options"><button onClick={()=>change({displayItems:giftItems.map(x=>x.id)})}>Показать всё</button><button onClick={()=>change({displayItems:undefined})}>Как в инвентаре</button></div>
       </div>}
       </section>

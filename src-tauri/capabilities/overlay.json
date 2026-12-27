@@ -1,0 +1,6 @@
+{
+  "identifier": "game-overlay",
+  "description": "Local Minecraft session window",
+  "windows": ["game-overlay-*"],
+  "permissions": ["core:event:allow-listen","core:event:allow-unlisten"]
+}

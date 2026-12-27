@@ -9,6 +9,7 @@ import { ShadersModal } from '../components/Shaders'
 import { ShareUpdate } from '../components/ShareUpdate'
 import { CrashReport } from '../components/CrashReport'
 import { CrashExplain } from '../components/CrashExplain'
+import { HealerIcon } from '../components/HealerStatus'
 import { RepairModal, SpeedupModal } from '../components/InstanceTools'
 import { Console } from '../components/Console'
 import { InstalledList } from './Content'
@@ -31,7 +32,6 @@ import {
   IconTerminal,
   IconToProfile,
   IconTrash,
-  IconWrench,
   IconZap,
 } from '../components/Icons'
 
@@ -111,7 +111,7 @@ function Hero({ inst }: { inst: InstanceT }) {
             <IconSun size={17} /> Шейдеры
           </button>
           <button className="glass-btn wide" onClick={() => setTool('repair')} title="Проверить файлы игры, Java, моды и настройки">
-            <IconWrench size={17} /> Починить
+            <HealerIcon size={20} /> Починить
           </button>
         </div>
       </div>
