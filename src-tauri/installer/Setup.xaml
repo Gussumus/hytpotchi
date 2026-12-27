@@ -1,0 +1,76 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Hytpotchi" WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent" Width="508" Height="568" FontFamily="Segoe UI" Foreground="#F3FBFA" TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Foreground" Value="White"/><Setter Property="Background" Value="#8509171A"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Padding" Value="12,7"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Name="tile" CornerRadius="12" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+    <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="tile" Property="Opacity" Value=".83"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="tile" Property="Opacity" Value=".62"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="tile" Property="Opacity" Value=".43"/></Trigger></ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="CheckBox">
+   <Setter Property="Foreground" Value="#C4D5D5"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontSize" Value="14"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox"><StackPanel Orientation="Horizontal"><Border Name="tick" Width="19" Height="19" Background="#29273B" CornerRadius="6" BorderThickness="1" BorderBrush="#62597E"><Path Name="mark" Visibility="Hidden" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M0,5 L4,9 11,1" Stroke="#22163A" StrokeThickness="2.1" StrokeLineJoin="Round"/></Border><ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center"/></StackPanel>
+   <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="tick" Property="Background" Value="#B4A4FF"/><Setter TargetName="mark" Property="Visibility" Value="Visible"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
+ <Viewbox Stretch="Uniform">
+  <Grid Width="508" Height="568" Background="#171723">
+   <Grid.Clip><RectangleGeometry Rect="0,0,508,568" RadiusX="25" RadiusY="25"/></Grid.Clip>
+   <Grid Height="260" VerticalAlignment="Top" ClipToBounds="True">
+    <Image Name="Scene" Stretch="UniformToFill"/>
+    <Canvas Name="Petals" IsHitTestVisible="False"/>
+    <Rectangle><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+     <GradientStop Color="#39130F22"/><GradientStop Color="#00171723" Offset=".35"/><GradientStop Color="#61171723" Offset=".67"/><GradientStop Color="#171723" Offset="1"/>
+    </LinearGradientBrush></Rectangle.Fill></Rectangle>
+   </Grid>
+   <Border BorderThickness="1" CornerRadius="25" BorderBrush="#40FFFFFF" IsHitTestVisible="False"/>
+   <Border Name="Badge" CornerRadius="13" Background="#C223192D" Padding="12,6" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="18,17,0,0">
+    <TextBlock Name="Version" Foreground="#FFF1FA" FontWeight="SemiBold" FontSize="12"/>
+   </Border>
+   <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,117,0,0">
+    <Grid Width="114" Height="84">
+     <Border Name="Emblem" Width="78" Height="78" BorderThickness="4" BorderBrush="#312539" Background="#302638" CornerRadius="25" RenderTransformOrigin=".5,.5">
+      <Border.Effect><DropShadowEffect BlurRadius="21" ShadowDepth="7" Opacity=".52"/></Border.Effect>
+      <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
+      <Image Name="Logo" Stretch="Uniform"/>
+     </Border>
+     <Path HorizontalAlignment="Right" VerticalAlignment="Top" Fill="#FFEDF9" Data="M9 0 Q10 8 18 9 Q10 10 9 18 Q8 10 0 9 Q8 8 9 0"/>
+    </Grid>
+    <TextBlock Name="Heading" HorizontalAlignment="Center" FontFamily="Arial Black, Segoe UI" FontSize="44" FontWeight="Black" Foreground="#FFF5FC" Text="HYTPOTCHI"/>
+    <TextBlock Name="Intro" TextAlignment="Center" Foreground="#C9C4DA" Width="440" TextWrapping="Wrap" FontSize="14" Margin="0,2,0,0"/>
+   </StackPanel>
+   <Grid Name="Drag" Background="Transparent" Height="300" VerticalAlignment="Top"/>
+   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,14,16,0">
+    <Button Name="Min" ToolTip="Свернуть" Width="32" Height="30" Padding="0" Background="#B223192D"><Path Stroke="White" StrokeThickness="1.5" Data="M0,0 L12,0"/></Button>
+    <Button Name="Exit" ToolTip="Закрыть" Width="32" Height="30" Padding="0" Margin="6,0,0,0" Background="#B223192D"><Path Stroke="White" StrokeThickness="1.5" Data="M0,0 L11,11 M0,11 L11,0"/></Button>
+   </StackPanel>
+   <Border Name="Options" VerticalAlignment="Top" Margin="32,316,32,0">
+    <StackPanel>
+     <Grid Margin="0,0,0,10">
+      <TextBlock Text="Папка лаунчера" FontSize="14" FontWeight="SemiBold"/>
+      <TextBlock Name="Space" Foreground="#B6AFCB" HorizontalAlignment="Right" FontSize="12" VerticalAlignment="Center"/>
+     </Grid>
+     <Border Background="#242335" BorderBrush="#3C394F" BorderThickness="1" CornerRadius="12" Padding="13,7,7,7" Height="48">
+      <DockPanel>
+       <Button Name="Browse" DockPanel.Dock="Right" Foreground="#E1D9FF" Padding="11,5" Background="#3A3458" FontWeight="SemiBold" Content="Изменить"/>
+       <Path DockPanel.Dock="Left" Stroke="#BEAEFF" StrokeThickness="1.5" StrokeLineJoin="Round" Data="M0,0 L7,0 10,3 19,3 19,15 0,15 Z" VerticalAlignment="Center" Margin="0,0,11,0"/>
+       <TextBlock Name="Location" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+      </DockPanel>
+     </Border>
+     <CheckBox Name="Shortcut" Content="Ярлык на рабочем столе" IsChecked="True" Margin="0,15,0,0"/>
+     <TextBlock Name="Saved" Visibility="Collapsed" Text="Сборки и настройки сохранятся" FontSize="13" Foreground="#C9BEDD" Margin="0,15,0,0"/>
+    </StackPanel>
+   </Border>
+   <StackPanel Name="Progress" Visibility="Collapsed" Margin="32,345,32,0" VerticalAlignment="Top">
+    <Grid Margin="0,0,0,15"><TextBlock Name="Stage" Foreground="#EEEAF8" FontSize="15"/><TextBlock Name="StepNumber" FontWeight="SemiBold" Foreground="#D3BCFF" FontSize="14" HorizontalAlignment="Right"/></Grid>
+    <Border Background="#37344B" CornerRadius="5" Height="9"><Border Name="Fill" HorizontalAlignment="Left" Width="0" CornerRadius="5"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#8E73FF"/><GradientStop Color="#FFA6CD" Offset="1"/></LinearGradientBrush></Border.Background></Border></Border>
+    <TextBlock Name="Summary" Foreground="#B4ABC9" TextTrimming="CharacterEllipsis" FontSize="13" Margin="0,18,0,0"/>
+   </StackPanel>
+   <TextBlock Name="Alert" VerticalAlignment="Top" Margin="32,437,32,0" Height="45" TextWrapping="Wrap" Foreground="#FFB898" FontSize="13"/>
+   <Button Name="Next" IsDefault="True" Height="53" VerticalAlignment="Bottom" Margin="32,0,32,26" Foreground="White" FontWeight="Bold" FontSize="16">
+    <Button.Effect><DropShadowEffect Color="#653EC7" ShadowDepth="5" BlurRadius="20" Opacity=".36"/></Button.Effect>
+    <Button.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#6959EA"/><GradientStop Color="#8F59DA" Offset=".67"/><GradientStop Color="#B259B9" Offset="1"/></LinearGradientBrush></Button.Background>
+    <StackPanel Orientation="Horizontal"><TextBlock Name="Action" Text="Установить"/><Path Stroke="White" StrokeThickness="2" Data="M0,7 H17 M10,0 L17,7 10,14" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="16,1,0,0"/></StackPanel>
+   </Button>
+  </Grid>
+ </Viewbox>
+</Window>

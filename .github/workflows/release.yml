@@ -103,19 +103,13 @@ jobs:
         working-directory: src-tauri
         run: cargo test --locked
 
-      - uses: tauri-apps/tauri-action@v0
+      - name: Сборка подписанного пакета автообновления
+        run: npm run tauri -- build --config src-tauri/tauri.release.json --bundles nsis
+
+      - name: Сборка мастера, проверка и публикация
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: Hytpotchi ${{ github.ref_name }}
-          releaseBody: |
-            ${{ steps.notes.outputs.body }}
-            ---
-            Скачайте **Hytpotchi_..._x64-setup.exe** ниже и запустите.
-            Если Windows покажет «Система Windows защитила ваш компьютер» — «Подробнее» → «Выполнить в любом случае».
-            Уже установленный лаунчер обновится сам.
-          releaseDraft: false
-          prerelease: false
-          includeUpdaterJson: true
-          args: --config src-tauri/tauri.release.json
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_NOTES: ${{ steps.notes.outputs.body }}
+        shell: pwsh
+        run: ./.github/scripts/windows-release.ps1
