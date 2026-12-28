@@ -1,3 +1,4 @@
+import { Ellipsis, X } from 'lucide-react'
 import { PublicAvatar } from './PublicAvatar'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
@@ -17,14 +18,17 @@ const day = (at: number) => new Date(at).toLocaleDateString('ru-RU', { day: 'num
 
 /** Переписка с другом (ROADMAP 8). Сервер: server/skins/src/chat.ts */
 function ChatPane({title,children,footer,onClose}:Parameters<typeof Modal>[0]){
-  return <section className="go-conversation">
-    <div className="go-peer">{title}<button onClick={onClose} aria-label="Закрыть диалог">×</button></div>
+  const [tools,showTools]=useState(false)
+  return <section className={'go-conversation'+(tools?' go-tools-open':'')}>
+    <div className="go-peer">{title}
+      <button title="Управление диалогом" aria-label="Управление диалогом" aria-expanded={tools} onClick={()=>showTools(!tools)}><Ellipsis/></button>
+      <button title="Закрыть диалог (Esc)" onClick={onClose} aria-label="Закрыть диалог"><X/></button></div>
     {children}
     <div className="go-compose">{footer}</div>
   </section>
 }
 
-export function FriendChat({ friend, onClose,inline=false,onRead,drafts }: { friend: { id: string; nick: string }; onClose: () => void; inline?:boolean;onRead?:(id:string)=>void;drafts?:Map<string,string> }) {
+export function FriendChat({ friend, onClose,inline=false,onRead,drafts }: { friend: { id: string; nick: string; online?:boolean }; onClose: () => void; inline?:boolean;onRead?:(id:string)=>void;drafts?:Map<string,string> }) {
   const Frame=inline?ChatPane:Modal
   const toast = useStore((s) => s.toast)
   const [messages, setMessages] = useState<ChatMessage[] | null>(null)
@@ -133,7 +137,10 @@ export function FriendChat({ friend, onClose,inline=false,onRead,drafts }: { fri
 
   return (
     <Frame
-      title={<span className="row"><PublicAvatar key={friend.nick} nick={friend.nick} size={32}>{null}</PublicAvatar>{friend.nick}</span>}
+      title={<span className="row">
+        <span className={inline?'go-avatar':undefined}><PublicAvatar key={friend.nick} nick={friend.nick} size={32}>{inline?friend.nick[0]:null}</PublicAvatar></span>
+        <span>{friend.nick}{inline&&<small className={friend.online?'go-online':''}>{friend.online?'В сети':'Не в сети'}</small>}</span>
+      </span>}
       subtitle="Последние 100 сообщений, хранятся 30 дней"
       onClose={onClose}
       width={520}

@@ -2,6 +2,52 @@
    Все анимации здесь отключает блок prefers-reduced-motion из styles.css. */
 
 /* ---------- Экраны и списки ---------- */
+@keyframes hyt-focus {
+  from { opacity:.45; scale:1.055 }
+  to { opacity:1; scale:1 }
+}
+@keyframes hyt-intro {
+  from { opacity:0; translate:0 9px }
+}
+@keyframes hyt-underline {
+  from { scale:.15 1; opacity:0 }
+  70% { scale:1.12 1 }
+}
+@keyframes hyt-vista {
+  from { scale:1.005; translate:0 0 }
+  to { scale:1.055; translate:-1% .6% }
+}
+@keyframes hyt-arrive {
+  from { opacity:0; translate:0 -6px; scale:.97 }
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root[data-motion=full] {
+    --hyt-ease:cubic-bezier(.19,.85,.25,1);
+  }
+  :root[data-motion=full] .app .rail .nav-item.on:after {animation:hyt-underline .34s var(--hyt-ease)}
+  :root[data-motion=full] .app .hero-art .cover-img {animation:hyt-focus .52s var(--hyt-ease)}
+  :root[data-motion=full] .app .hero.continue .hero-art {animation:hyt-vista 19s ease-in-out infinite alternate}
+  :root[data-motion=full] .hero-content>:is(.eyebrow,h1,.hero-meta,.hero-actions) {
+    animation:hyt-intro .38s var(--hyt-ease) backwards;
+  }
+  :root[data-motion=full] .hero-content h1 {animation-delay:40ms}
+  :root[data-motion=full] .hero-content .hero-meta {animation-delay:80ms}
+  :root[data-motion=full] .hero-content .hero-actions {animation-delay:120ms}
+  :root[data-motion=full] :is(.card-art,.side-thumb,.scene-choices) img {
+    transition:scale .45s var(--hyt-ease),filter .3s;
+  }
+  :root[data-motion=full] :is(.card:hover .card-art,.side-instance:hover .side-thumb,.scene-choices button:hover) img {
+    scale:1.065;filter:brightness(1.09);
+  }
+  :root[data-motion=full] :is(.card-play,.hero-actions .glass-btn,.go-shell button,.go-directory .go-avatar) {
+    transition:scale .23s var(--hyt-ease),translate .23s var(--hyt-ease),background .18s,border-color .18s,color .18s;
+  }
+  :root[data-motion=full] :is(.card:hover .card-play,.go-directory button:hover .go-avatar){scale:1.08}
+  :root[data-motion=full] .hero-actions .glass-btn:hover {translate:0 -2px}
+  :root[data-motion=full] :is(.card .card-play,.hero-actions button,.go-shell button):active {scale:.96}
+  :root[data-motion=full] :is(.go-conversation,.go-incoming,.go-ping,.go-empty) {animation:hyt-arrive .24s var(--hyt-ease)}
+  :root[data-motion=full] .go-conversation .chat-item:last-child {animation:hyt-intro .2s var(--hyt-ease)}
+}
 @keyframes rise-in {
   from {
     opacity: 0;

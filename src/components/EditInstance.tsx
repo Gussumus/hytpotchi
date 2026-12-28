@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useStore } from '../store'
-import { scenes, useLocalArt } from '../lib/localArt'
+import { useLocalArt } from '../lib/localArt'
+import { automaticScene, instanceScenes } from '../lib/instanceScenes'
 import { confirmConflicts } from '../lib/conflicts'
 import { api } from '../lib/ipc'
 import { ACCENTS, guessJava, loaderName } from '../lib/format'
@@ -176,9 +177,9 @@ export function EditInstance({ id }: { id: string }) {
         </datalist>
       </label>
       <div className="field">
-        <span>Обложка</span>
+        <span>Обложка · {cover?'выбрана вручную':inst.coverPath?'свой файл':'авто · '+automaticScene(id).name}</span>
         <div className="scene-choices">
-          {scenes.map(scene => (
+          {instanceScenes.map(scene => (
             <button key={scene.id} type="button" aria-pressed={cover === scene.id}
               onClick={() => {
                 try { setCover(cover === scene.id ? null : scene.id) }
@@ -195,7 +196,7 @@ export function EditInstance({ id }: { id: string }) {
           </button>
           {inst.cover && !cover && (
             <button className="btn ghost sm" onClick={dropCover}>
-              Вернуть пиксельный пейзаж
+              Вернуть автообложку
             </button>
           )}
         </div>

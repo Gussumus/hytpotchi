@@ -1,7 +1,10 @@
 .scene-choices {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .scene-choices button {border:1px solid var(--border-strong);border-radius:11px;overflow:hidden;padding:0 0 7px;font-size:12px;background:var(--surface);color:var(--text)}
 .scene-choices button:hover,.scene-choices button[aria-pressed=true] {border-color:var(--mint);color:var(--mint);background:rgba(var(--mint-rgb),.1)}
-.scene-choices img {display:block;width:100%;margin-bottom:6px;image-rendering:pixelated}
+.scene-choices{max-height:clamp(145px,32vh,320px);overflow-y:auto;scrollbar-width:thin;padding:2px;overscroll-behavior:contain}
+.scene-choices img {display:block;width:100%;aspect-ratio:2.6;object-fit:cover;margin-bottom:6px}
+.scene-choices button[aria-pressed=true]{box-shadow:0 0 0 1px var(--mint)}
+.cover-img.scene-cover {image-rendering:auto;object-position:58% center}
 .scene-cover {image-rendering:pixelated;object-position:68% center}
 .avatar-edit {position:relative;display:grid;flex:none;border-radius:14px;padding:0}
 .avatar-edit svg {position:absolute;bottom:-4px;right:-5px;color:var(--mint-ink);background:var(--mint);padding:3px;border-radius:50%;box-shadow:0 0 0 2px var(--bg)}

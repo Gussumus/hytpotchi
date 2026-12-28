@@ -12,8 +12,8 @@ import './GameOverlay.css'
 
 type Ping={friend:string;nick:string;count:number}
 export function ChatNotice({nick,count}:{nick:string;count:number}){
-  return <div className="go-ping" role="status"><MessageCircle size={21}/>
-    <div><strong>{nick}</strong><small>Непрочитанных · {count}</small></div>
+  return <div className="go-ping" role="status"><span className="go-ping-icon"><MessageCircle size={21}/></span>
+    <div><strong>{nick}</strong><small>Новые сообщения · {count}</small></div>
     <kbd>Shift + Tab</kbd></div>
 }
 type Metrics={seconds:number;cpu:number;memory:number}
@@ -133,16 +133,18 @@ export function GameOverlay({id,close}:{id:string;close:()=>void}){
   return <div className={'go-layer'+(preview?' go-preview':'')} style={preview?{backgroundImage:'linear-gradient(#0715178c,#041113cc),url('+scenes[0].url+')'}:undefined}>
     <section className={'go-shell'+(chatting?' go-messaging':'')+(chat?' go-has-chat':'')} aria-label="Игровой оверлей">
       <header><span className="go-brand"><Gamepad2 size={22}/> Hytpotchi</span>
-        <span className="go-live">{preview?'Предпросмотр':'В игре'}</span>
+        <nav>{(['friends','chat','items'] as const).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{change(t);search('');notify('');if(t==='chat'&&chatting)talk(null)}}>
+            {t==='items'?<><Shirt/>Гардероб</>:t==='chat'?<><MessageCircle/>Чаты {!!total&&<b>{total}</b>}</>:<><Users/>Друзья <b>{friends.filter(f=>f.online).length}</b></>}</button>)}</nav>
         <button onClick={close}><ArrowLeft size={16}/>{preview?'Закрыть':'В игру'} <kbd>Esc</kbd></button></header>
       {ping&&ping.friend!==chat?.id&&<button className="go-incoming" onClick={()=>openChat(ping.friend)}><MessageCircle size={18}/>{ping.nick} · Новое сообщение <b>Открыть</b></button>}
       <div className="go-columns">
         {chatting?<aside className="go-directory">
+          <div className="go-dir-title">Диалоги <small>{friends.filter(f=>f.online).length} в сети</small></div>
           <label className="go-search"><Search size={16}/><input aria-label="Поиск друзей" placeholder="Найти друга" value={query} onChange={e=>search(e.target.value)}/></label>
           {!rows.length&&<p>{state?.error||(!state?'Загружаем…':'Друзей не найдено')}</p>}
           {rows.map(f=><button key={f.id} aria-pressed={chat?.id===f.id} onClick={()=>openChat(f.id)}>
             <span className="go-avatar"><PublicAvatar nick={f.nick} size={36}>{f.nick[0]}</PublicAvatar></span>
-            <span>{f.nick}<small className={f.online?'go-online':''}>{f.online?'В сети':'Не в сети'}</small></span>
+            <span>{f.nick}<small className={f.online?'go-online':''}>{f.online?f.host?'Мир открыт':'В сети':'Не в сети'}</small></span>
             {!!unread(f)&&<b>{unread(f)}</b>}
           </button>)}
         </aside>:<aside>
@@ -159,10 +161,9 @@ export function GameOverlay({id,close}:{id:string;close:()=>void}){
             <div><strong>{account?.username??'Игрок'}</strong><small>{preview?'Статистика доступна в игре':host?'Мир открыт для друзей':'Мир не открыт для друзей'}</small></div></div>
         </aside>}
         <section className="go-content">
-          <nav>{(['friends','chat','items'] as const).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{change(t);search('');notify('');if(t==='chat'&&chatting)talk(null)}}>
-            {t==='items'?<><Shirt/>Гардероб</>:t==='chat'?<><MessageCircle/>Чаты {!!total&&<b>{total}</b>}</>:<><Users/>Друзья <b>{friends.filter(f=>f.online).length}</b></>}</button>)}</nav>
+
           {chatting?chat&&!(isTauri&&preview)?<FriendChat key={chat.id} inline friend={chat} drafts={drafts.current} onRead={onRead} onClose={()=>talk(null)}/>:
-            <div className="go-empty"><MessageCircle size={42}/><strong>{isTauri&&preview?'Чат доступен в игре':'Выберите друга'}</strong>
+            <div className="go-empty" style={{backgroundImage:`linear-gradient(180deg,#07141c40,#07141cfa 72%),url(${scenes[1].url})`}}><MessageCircle size={42}/><strong>{isTauri&&preview?'Чат доступен в игре':'Выберите друга'}</strong>
               <small>{isTauri&&preview?'В предпросмотре нет доступа к переписке':'История и поле ответа появятся здесь'}</small></div>:<>
           <label className="go-search"><Search size={16}/><input aria-label="Поиск" placeholder={wardrobe?'Найти предмет':'Найти друга'} value={query} onChange={e=>search(e.target.value)}/></label>
           {notice&&<div className="go-note" role="status">{notice}<button onClick={()=>{notify('');reload(n=>n+1)}}>Обновить</button></div>}
@@ -184,7 +185,7 @@ export function GameOverlay({id,close}:{id:string;close:()=>void}){
           </>}
         </section>
       </div>
-      <footer><kbd>Shift</kbd> + <kbd>Tab</kbd> {preview?'В игре открывает оверлей':'Показать или скрыть'}{!isTauri&&friends.length>0&&<button className="go-sim" onClick={()=>{const f=friends.find(x=>x.id!==dialog)??friends[0];receive({friend:f.id,nick:f.nick,count:unread(f)+1})}}>Тест уведомления</button>}<span>Hytpotchi / Minecraft</span></footer>
+      <footer><kbd>Shift</kbd> + <kbd>Tab</kbd> {preview?'В игре открывает оверлей':'Показать или скрыть'}{!isTauri&&friends.length>0&&<button className="go-sim" onClick={()=>{const f=friends.find(x=>x.id!==dialog)??friends[0];receive({friend:f.id,nick:f.nick,count:unread(f)+1})}}>Тест уведомления</button>}<span>{preview?'Предпросмотр':inst?.name??'Minecraft'}</span></footer>
     </section>
     {!!id&&<Toasts/>}
   </div>

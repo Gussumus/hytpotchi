@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { assignInstanceScenes } from './lib/instanceScenes'
 import { api, events, showWindow, windowAction, marketDemo } from './lib/ipc'
 import { migrateQuietPrefs, quietWanted, setQuiet, shouldRestoreWindow, whenAwake, windowActionOnLaunch, type QuietPrefs } from './lib/quietMode'
 import { onGameExited, onGameLaunched } from './lib/achievements'
@@ -673,6 +674,7 @@ export const useStore = create<State>((set, get) => ({
     libraryTimer = setTimeout(() => void api.librarySync().catch(() => {}), 60_000)
     try {
       const instances = await api.instanceList()
+      assignInstanceScenes(instances.map(i=>i.id))
       set((s) => ({
         instances,
         selectedId: instances.some((i) => i.id === s.selectedId) ? s.selectedId : (instances[0]?.id ?? null),

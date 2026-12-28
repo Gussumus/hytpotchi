@@ -151,10 +151,7 @@
 .home310 .group-block:not(:has(.group-title)):before {content:'Без группы'}
 .home310 .group-block .card {min-height:146px;border-radius:16px;box-shadow:0 6px 18px #0002}
 .home310 .group-block .card-main {height:100%;display:flex;flex-direction:column}
-.home310 .group-block .card-art {width:100%;height:78px;aspect-ratio:auto;background:var(--valley) center 52% / cover;image-rendering:pixelated}
-.home310 .group-block:nth-child(2n of .group-block) .card-art {background-image:var(--lake)}
-.home310 .group-block:nth-child(3n of .group-block) .card-art {background-image:var(--north)}
-.home310 .group-block .card-art .cover-svg {visibility:hidden}
+.home310 .group-block .card-art {width:100%;height:78px;aspect-ratio:auto;background:var(--surface-2);overflow:hidden}
 .home310 .group-block .card-text {padding:10px 48px 12px 14px;width:100%;gap:3px}
 .home310 .group-block .card-text strong {font-size:14px}
 .home310 .group-block .card-play {opacity:1;transform:none;width:32px;height:32px;right:10px;bottom:18px}
