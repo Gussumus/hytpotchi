@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useLocalContent } from '../lib/useLocalContent'
+import { useEffect, useMemo, useState } from 'react'
 import { StudioOnline } from '../components/StudioOnline'
 import { rememberTab, savedTab, useStore } from '../store'
 import { api } from '../lib/ipc'
@@ -421,7 +422,7 @@ export function InstalledList({ inst, items, reload }: { inst: Instance; items: 
   const off = items.filter((i) => !i.enabled).length
   return (
     <>
-      {inst.loader && items.some(i=>i.kind==='mod') && <ModUpdates key={'updates-'+inst.id} inst={inst} reload={reload}/>}
+      {inst.loader && items.some(i=>i.kind==='mod') && <ModUpdates key={JSON.stringify([inst.id,items.map(i=>[i.filename,i.enabled,i.versionNumber])])} inst={inst} reload={reload}/>}
       <ContentHistory key={inst.id} id={inst.id} items={items}/>
       <div className="toolbar installed-filters">
         <div className="search-input grow">
@@ -524,16 +525,8 @@ export function Content() {
     setTypeState(t)
     rememberTab('hyt.catalogType', t)
   }
-  const [items, setItems] = useState<LocalContent[]>([])
-
-  const dropTick = useStore((s) => s.dropTick)
-  const revision = useDownloads(s=>s.revision)
-  const reload = useCallback(() => {
-    void dropTick
-    void revision
-    if (inst) api.localContent(inst.id).then(setItems).catch(() => setItems([]))
-  }, [inst, dropTick, revision])
-  useEffect(() => reload(), [reload])
+  const {items:local,reload}=useLocalContent(inst?.id)
+  const items=local??[]
 
   const installedIds = useMemo(() => new Set(items.map((i) => i.projectId).filter(Boolean) as string[]), [items])
   const isPack = type === 'modpack'

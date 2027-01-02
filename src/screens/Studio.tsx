@@ -84,7 +84,9 @@ function Projects() {
   const exportPack = (id: string) =>
     run(async () => {
       if (!(await confirmConflicts(id, 'Всё равно сохранить файл?'))) return
-      const path = await api.exportInstance(id)
+      const job = 'export-' + crypto.randomUUID()
+      setPack({job,label:'Выберите файл',done:0,total:1})
+      const path = await api.exportInstance(id,job)
       if (path) toast('success', `Модпак сохранён: ${path}`)
     })
 

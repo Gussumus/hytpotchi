@@ -95,8 +95,38 @@ pub enum NetFault {
     Corrupt(String),
 }
 
+#[derive(Default)]
+pub struct LaunchTransfer {
+    bytes: std::sync::atomic::AtomicU64,
+    // 0 preparing, 1 cancelled, 2 committed to spawning the JVM
+    phase: std::sync::atomic::AtomicU8,
+}
+
+impl LaunchTransfer {
+    pub fn bytes(&self) -> u64 { self.bytes.load(std::sync::atomic::Ordering::Relaxed) }
+    fn received(&self, n: usize) { self.bytes.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed); }
+    fn transition(&self, next: u8) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.phase.compare_exchange(0, next, SeqCst, SeqCst).is_ok()
+    }
+    pub fn cancel(&self) -> bool { self.transition(1) }
+    pub fn commit(&self) -> bool { self.transition(2) }
+    pub fn cancelled(&self) -> bool { self.phase.load(std::sync::atomic::Ordering::SeqCst) == 1 }
+}
+
+#[test]
+fn launch_cancel_and_spawn_are_mutually_exclusive() {
+    let a = LaunchTransfer::default();
+    let b = LaunchTransfer::default();
+    a.received(123);
+    assert_eq!((a.bytes(), b.bytes()), (123, 0));
+    assert!(a.cancel() && !a.commit());
+    assert!(b.commit() && !b.cancel());
+}
+
 #[derive(Clone)]
 pub struct HttpClient {
+    pub launch: Option<std::sync::Arc<LaunchTransfer>>,
     pub client: Client,
     /// Без пула соединений: каждый запрос — новое соединение (HTTP/1.1).
     /// Для сервера Hytpotchi на Cloudflare: у части провайдеров без VPN повторно
@@ -158,6 +188,7 @@ impl HttpClient {
                 .context("Не удалось создать HTTP-клиент")
         };
         Ok(Self {
+            launch: None,
             client: make(true, Duration::from_secs(30))?,
             oneshot: make(false, Duration::from_secs(30))?,
             long: make(false, Duration::from_secs(100))?,
@@ -288,6 +319,7 @@ impl HttpClient {
         expected: &VerifiedDownload,
         progress: Option<ByteProgress<'_>>,
     ) -> Result<()> {
+        self.check_launch()?;
         if urls.is_empty() {
             bail!("Нет ссылки на файл");
         }
@@ -307,11 +339,17 @@ impl HttpClient {
         result.with_context(|| format!("Не удалось скачать {}", urls[0]))
     }
 
+    pub fn check_launch(&self) -> Result<()> {
+        anyhow::ensure!(!self.launch.as_ref().is_some_and(|job| job.cancelled()), "Запуск отменён");
+        Ok(())
+    }
+
     /// Мелкий файл: первый источник, а если он молчит дольше `hedge_delay` или упал —
     /// параллельно следующий. Кто первым принёс файл с верным хешем — тот и победил.
     async fn fetch_hedged(&self, sources: &[Source], dest: &Path, expected: &VerifiedDownload) -> Result<()> {
         let mut last_err = None;
         for round in 0..2u64 {
+            self.check_launch()?;
             if round > 0 {
                 tokio::time::sleep(Duration::from_millis(400)).await;
             }
@@ -337,6 +375,7 @@ impl HttpClient {
                         });
                         match r {
                             Ok(body) => {
+                                if let Some(job) = &self.launch { job.received(body.data.len()); }
                                 write_atomic(dest, &body.data).await?;
                                 let now = Instant::now();
                                 hedge::board().record_ok(src.name, now);
@@ -401,7 +440,10 @@ impl HttpClient {
             }
             let src = &sources[idx];
             let client = self.client_for(src.name, n > 0);
-            match stream_to_part(client, &src.url, &part, expected, progress).await {
+            self.check_launch()?;
+            let result = stream_to_part(client, &src.url, &part, expected, progress, self.launch.as_deref()).await;
+            self.check_launch()?;
+            match result {
                 Ok(bytes) => {
                     let verdict = verify_file(&part, expected).await;
                     if let Err(e) = verdict {
@@ -529,6 +571,7 @@ async fn stream_to_part(
     part: &Path,
     expected: &VerifiedDownload,
     progress: Option<ByteProgress<'_>>,
+    launch: Option<&LaunchTransfer>,
 ) -> Result<u64> {
     let mut offset = tokio::fs::metadata(part).await.map(|m| m.len()).unwrap_or(0);
     if expected.size.is_some_and(|s| offset > s) {
@@ -561,6 +604,10 @@ async fn stream_to_part(
     }
     let result: Result<()> = async {
         while let Some(chunk) = next_chunk(&mut resp).await? {
+            if let Some(job) = launch {
+                anyhow::ensure!(!job.cancelled(), "Запуск отменён");
+                job.received(chunk.len());
+            }
             file.write_all(&chunk).await?;
             done += chunk.len() as u64;
             if expected.size.is_some_and(|limit| done > limit) {

@@ -200,10 +200,34 @@ pub async fn open_data_folder(app: AppHandle) -> CmdResult<()> {
         .map_err(|e| e.to_string())
 }
 
+type Transfer = std::sync::Arc<crate::engine::core::http::LaunchTransfer>;
+static LAUNCHES: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, Transfer>>> =
+    std::sync::LazyLock::new(Default::default);
+
+#[command]
+pub fn launch_bytes(id: String) -> Option<u64> {
+    LAUNCHES.lock().get(&id).map(|job| job.bytes())
+}
+
+#[command]
+pub fn launch_cancel(id: String) -> bool {
+    LAUNCHES.lock().get(&id).is_some_and(|job| job.cancel())
+}
+
 /// Запуск сборки. Прогресс — событие `launch-progress`, логи — `game-log`, выход — `game-exit`.
 #[command]
-pub async fn instance_launch(app: AppHandle, id: String, server: Option<String>, world: Option<String>) -> CmdResult<u32> {
-    launch_instance(&app, &id, server.as_deref(), world.as_deref()).await.map_err(|e| {
+pub async fn instance_launch(app: AppHandle, id: String, server: Option<String>, world: Option<String>,
+    presentation: Option<crate::engine::game::splash::Presentation>) -> CmdResult<u32> {
+    let job = Transfer::default();
+    {
+        let mut jobs = LAUNCHES.lock();
+        if jobs.contains_key(&id) { return Err("Сборка уже запускается".into()); }
+        jobs.insert(id.clone(), job.clone());
+    }
+    let result = launch_instance(&app, &id, server.as_deref(), world.as_deref(), job.clone(),presentation.unwrap_or_default()).await;
+    LAUNCHES.lock().remove(&id);
+    if job.cancelled() { return Err("LAUNCH_CANCELLED".into()); }
+    result.map_err(|e| {
         log::error!("Запуск {id} не удался: {e:#}");
         if crate::engine::core::http::is_network_error(&e) {
             format!(

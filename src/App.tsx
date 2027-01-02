@@ -8,6 +8,7 @@ import { EditInstance } from './components/EditInstance'
 import { CodeModal, ShareModal } from './components/SharePack'
 import { LoginModal } from './components/LoginModal'
 import { PackProgress } from './components/PackProgress'
+import { LaunchWindow } from './components/LaunchWindow'
 import { AppBackground } from './components/AppBackground'
 import { Home } from './screens/Home'
 import { InstanceScreen } from './screens/Instance'
@@ -67,6 +68,7 @@ export default function App() {
       {modal?.type === 'code' && <CodeModal />}
       {modal?.type === 'login' && <LoginModal />}
       <PackProgress />
+      <LaunchWindow />
       <WhatsNew />
       <GiftNotices />
       <PlusThemeGuard />

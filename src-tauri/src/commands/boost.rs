@@ -599,20 +599,28 @@ pub async fn speedup_undo(watcher: State<'_, GameWatcher>, instance_id: String) 
     }
     let dir = instance_mods_dir(&instance_id).map_err(err)?;
     let mut removed = 0;
+    let mut failure = None;
     for f in &backup.added_files {
         // Имя из нашего же файла, но всё равно не выходим за пределы mods
         if f.contains(['/', '\\']) || f.contains("..") {
             continue;
         }
         for name in [f.clone(), format!("{f}.disabled")] {
-            if std::fs::remove_file(dir.join(&name)).is_ok() {
-                removed += 1;
+            match std::fs::remove_file(dir.join(&name)) {
+                Ok(()) => removed += 1,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => failure = Some(format!("Не удалось удалить {name}. {e}")),
             }
         }
     }
     let mut index = load_index(&instance_id);
-    index.entries.retain(|k, _| !backup.added_projects.contains(k));
+    index.entries.retain(|k, entry| {
+        !backup.added_projects.contains(k)
+            || dir.join(&entry.filename).try_exists().unwrap_or(true)
+            || dir.join(format!("{}.disabled", entry.filename)).try_exists().unwrap_or(true)
+    });
     save_index(&instance_id, &index).map_err(err)?;
+    if let Some(message) = failure { return Err(message); }
 
     if !backup.options.is_empty() {
         let path = options_path(&instance_id).map_err(err)?;

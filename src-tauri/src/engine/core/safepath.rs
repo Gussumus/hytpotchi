@@ -2,7 +2,7 @@
 //!
 //! All external paths MUST go through these functions.
 
-use std::path::{Path, PathBuf, Component};
+use std::path::{Path, PathBuf};
 use anyhow::{Result, Context, bail};
 
 /// Reserved Windows filenames that cannot be used
@@ -28,97 +28,47 @@ fn has_control_chars(s: &str) -> bool {
     s.chars().any(|c| c.is_control() || c == '\u{007F}')
 }
 
-/// Normalize path (resolve . and .., remove redundant separators)
-fn normalize_path(path: &Path) -> PathBuf {
-    let mut components = Vec::new();
-
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}, // Skip .
-            Component::ParentDir => {
-                if !components.is_empty() && !matches!(components.last(), Some(Component::RootDir)) {
-                    components.pop();
-                }
-            }
-            Component::Normal(name) => {
-                if has_control_chars(name.to_string_lossy().as_ref()) {
-                    // Skip components with control chars
-                    continue;
-                }
-                components.push(Component::Normal(name));
-            }
-            Component::RootDir => components.push(Component::RootDir),
-            Component::Prefix(p) => components.push(Component::Prefix(p)),
-        }
-    }
-
-    components.iter().collect()
-}
-
-/// Safely join a base path with a user-provided relative path
-///
-/// # Security
-/// - Resolves symlinks in base
-/// - Normalizes path
-/// - Ensures result stays within base directory
-/// - Rejects reserved names, control chars, traversal attempts
+/// Validate each component before processing a parent. Never follow links
+/// below the trusted base, including dangling links and NTFS junctions.
 pub fn safe_join(base: &Path, user: &str) -> Result<PathBuf> {
-    // Empty or root path
-    if user.is_empty() || user == "." {
-        return Ok(base.to_path_buf());
+    if user.len() > MAX_PATH_LEN || has_control_chars(user)
+        || user.starts_with(['/', '\\']) || user.contains(':')
+    {
+        bail!("Invalid relative path");
     }
-
-    // Check for control characters
-    if has_control_chars(user) {
-        bail!("Path contains control characters");
-    }
-
-    // Check length
-    if user.len() > MAX_PATH_LEN {
-        bail!("Path too long");
-    }
-
-    // Canonicalize base to resolve symlinks
-    let canonical_base = base.canonicalize()
+    let root = base.canonicalize()
         .with_context(|| format!("Failed to canonicalize base: {}", base.display()))?;
-
-    // Join and normalize lexically (the target may not exist yet)
-    let joined = canonical_base.join(user);
-    let normalized = normalize_path(&joined);
-    if !normalized.starts_with(&canonical_base) {
-        bail!("Path traversal attempt detected");
-    }
-
-    // Resolve symlinks of the deepest existing ancestor and re-check containment
-    let mut existing = normalized.as_path();
-    while !existing.exists() {
-        existing = match existing.parent() {
-            Some(parent) => parent,
-            None => break,
-        };
-    }
-    let resolved = existing.canonicalize()
-        .with_context(|| format!("Failed to canonicalize: {}", existing.display()))?;
-    if !resolved.starts_with(&canonical_base) {
-        bail!("Path traversal attempt detected");
-    }
-    let rest = normalized.strip_prefix(existing).unwrap_or(Path::new(""));
-    let canonical_result = resolved.join(rest);
-
-    // Check each component for reserved names
-    for component in canonical_result.components() {
-        if let Component::Normal(name) = component {
-            let name_str = name.to_string_lossy();
-            if is_reserved_name(&name_str) {
-                bail!("Reserved filename: {}", name_str);
+    anyhow::ensure!(root.is_dir(), "Base is not a directory");
+    let mut path = root.clone();
+    let mut parts = user.split(['/', '\\']).peekable();
+    while let Some(name) = parts.next() {
+        match name {
+            "" | "." => continue,
+            ".." => {
+                anyhow::ensure!(path != root && path.pop(), "Path traversal attempt detected");
+                continue;
             }
-            if name_str.ends_with('.') || name_str.ends_with(' ') {
-                bail!("Invalid filename (trailing dot/space): {}", name_str);
+            _ => {}
+        }
+        if is_reserved_name(name) || name.ends_with(['.', ' ']) {
+            bail!("Invalid filename: {name}");
+        }
+        path.push(name);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    anyhow::ensure!(meta.file_attributes() & 0x400 == 0, "Reparse point in path");
+                }
+                anyhow::ensure!(!meta.is_symlink(), "Symlink in path");
+                anyhow::ensure!(parts.peek().is_none() || meta.is_dir(), "Not a directory");
             }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
         }
     }
-
-    Ok(canonical_result)
+    Ok(path)
 }
 
 /// Safely create a child path within a directory
@@ -216,6 +166,47 @@ mod tests {
             let result = safe_join(_temp.path(), "link/../etc/passwd");
             assert!(result.is_err());
         }
+    }
+
+    #[test]
+    fn portable_paths() {
+        let dir = TempDir::new().unwrap();
+        let base = dir.path();
+        std::fs::create_dir(base.join("mods")).unwrap();
+        std::fs::write(base.join("file"), b"x").unwrap();
+        for bad in ["/etc/passwd", r"C:\Windows", r"C:relative", r"\\host\share", r"\\?\C:\",
+            r"\root", r"mods\..\..\escape", "file/../x", "dir/NUL.txt", "a:b", "missing/../../x"] {
+            assert!(safe_join(base, bad).is_err(), "{bad}");
+        }
+        for normal in ["mods/new.jar", "mods/./new.jar", "mods/../mods/new.jar", r"mods\new.jar"] {
+            assert_eq!(safe_join(base, normal).unwrap(), base.canonicalize().unwrap().join("mods/new.jar"));
+        }
+        assert!(safe_join(base, "missing/nested/file").is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_link_is_not_a_missing_directory() {
+        let dir = TempDir::new().unwrap();
+        std::os::unix::fs::symlink("missing", dir.path().join("link")).unwrap();
+        for rel in ["link", "link/new", "link/../new"] {
+            assert!(safe_join(dir.path(), rel).is_err());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_windows_junction_before_parent() {
+        let dir = TempDir::new().unwrap();
+        let outside = TempDir::new().unwrap();
+        let link = dir.path().join("link");
+        let result = std::process::Command::new("cmd.exe").current_dir(dir.path())
+            .args(["/d", "/c", "mklink", "/J", "link"]).arg(outside.path()).output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        for rel in ["link", "link/new", "link/../etc/passwd"] {
+            assert!(safe_join(dir.path(), rel).is_err(), "{rel}");
+        }
+        std::fs::remove_dir(link).unwrap();
     }
 
     #[test]

@@ -1,4 +1,14 @@
 .overlay-window,.overlay-window body,.overlay-window #root{background:transparent!important}
+@media(prefers-reduced-motion:no-preference){
+  .go-layer{animation:go-shade-in .26s ease-out both}
+  .go-layer>.go-shell{animation:go-panel-in .34s cubic-bezier(.22,1,.36,1) both}
+  .go-leaving .go-layer,.go-layer.go-exit{animation:go-shade-out .19s ease-in both;pointer-events:none}
+  .go-leaving .go-shell,.go-exit>.go-shell{animation:go-panel-out .19s ease-in both}
+}
+@keyframes go-shade-in{from{opacity:0}to{opacity:1}}
+@keyframes go-panel-in{from{opacity:0;transform:translateY(12px) scale(.978)}to{opacity:1;transform:none}}
+@keyframes go-shade-out{from{opacity:1}to{opacity:0}}
+@keyframes go-panel-out{to{opacity:0;transform:translateY(6px) scale(.987)}}
 .go-layer{position:fixed;inset:0;z-index:5000;display:grid;place-items:center;padding:clamp(8px,3vw,40px);background:#020a1194 center/cover;color:#effaf8;--go:#68efc1;--line:#c0ffe817;--sub:#9db6b6;font-size:14px;overflow:auto;isolation:isolate}
 .go-shell{width:min(920px,100%);height:min(594px,100%);min-height:320px;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:16px;padding:22px;border-radius:26px;background:radial-gradient(ellipse at 2% 0%,#17463f80,transparent 52%),#0a141bf7;border:1px solid #c0ffe82b;box-shadow:0 24px 80px #0008;min-width:0}
 .go-shell :where(header,nav,footer,button,.go-brand,.go-live,.go-stats>div,.go-me,.go-search,.go-friends>div){display:flex;align-items:center;gap:10px}

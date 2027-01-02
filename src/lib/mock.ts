@@ -241,7 +241,9 @@ const local: LocalContent[] = [
   { filename: 'journeymap.jar.disabled', title: 'journeymap', enabled: false, size: 4_100_000, kind: 'mod', projectId: null, iconUrl: null },
 ]
 
+const cancelledLaunches = new Set<string>()
 async function fakeLaunch(id: string) {
+  cancelledLaunches.delete(id)
   const javaMajor = 21
   const stages: [LaunchStage, string, number][] = [
     ['version', 'Получение версии', 1],
@@ -257,6 +259,7 @@ async function fakeLaunch(id: string) {
     const steps = total > 1 ? 14 : 1
     for (let i = 1; i <= steps; i++) {
       await sleep(stage === 'java' || stage === 'assets' ? 110 : 160)
+      if(cancelledLaunches.delete(id))throw new Error('LAUNCH_CANCELLED')
       const done = Math.round((total * i) / steps)
       emit('launch-progress', {
         instanceId: id,
@@ -269,6 +272,7 @@ async function fakeLaunch(id: string) {
   }
   instances = instances.map((i) => (i.id === id ? { ...i, running: true, lastPlayed: new Date().toISOString() } : i))
   emit('launch-progress', { instanceId: id, stage: 'running', label: 'Игра запущена', done: 1, total: 1 })
+  setTimeout(()=>emit('game-window-ready',id),650)
   const lines = [
     '[Render thread/INFO]: Setting user: Hytpotchi',
     '[Render thread/INFO]: Backend library: LWJGL version 3.3.3',
@@ -757,6 +761,8 @@ export async function mockCall<T>(cmd: string, args: Record<string, unknown> = {
       if (item && cmd === 'trash_restore') instances = [...instances, item.inst]
       return r(item?.inst)
     }
+    case 'launch_bytes': return r(null)
+    case 'launch_cancel': cancelledLaunches.add(String(args.id));return r(true)
     case 'instance_launch':
       await fakeLaunch(String(args.id))
       return r(4242)

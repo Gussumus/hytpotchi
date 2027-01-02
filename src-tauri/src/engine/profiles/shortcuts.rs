@@ -35,6 +35,7 @@ fn file_name(name: &str) -> String {
 }
 
 /// Куда писать: ярлык этой же сборки заменяем, чужой файл с тем же именем не трогаем
+#[cfg(windows)]
 fn target(dir: &Path, inst: &Instance) -> PathBuf {
     let needle: Vec<u8> = inst.id.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let base = file_name(&inst.name);
@@ -47,6 +48,7 @@ fn target(dir: &Path, inst: &Instance) -> PathBuf {
         .expect("свободное имя найдётся")
 }
 
+#[cfg(windows)]
 pub fn create(inst: &Instance) -> Result<PathBuf> {
     // Папка может лежать в OneDrive — спрашиваем у системы
     let dirs = directories::UserDirs::new().context("Не удалось определить папку пользователя")?;
@@ -91,9 +93,45 @@ fn write_link(path: &Path, exe: &Path, args: &str, about: &str) -> Result<()> {
     .map_err(|_| anyhow::anyhow!("Не удалось создать ярлык"))?
 }
 
-#[cfg(not(windows))]
-fn write_link(_: &Path, _: &Path, _: &str, _: &str) -> Result<()> {
-    anyhow::bail!("Ярлыки работают только в Windows")
+#[cfg(unix)]
+pub fn create(inst: &Instance) -> Result<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let id = uuid::Uuid::parse_str(&inst.id)?;
+    let dirs = directories::UserDirs::new().context("Не найдена домашняя папка")?;
+    let desktop = dirs.desktop_dir().context("Не найдена папка рабочего стола")?;
+    let name = file_name(&inst.name);
+    let exe = std::env::current_exe()?;
+    #[cfg(target_os = "linux")]
+    let exe = std::env::var_os("APPIMAGE").map(PathBuf::from).unwrap_or(exe);
+    let exe = exe.to_str().context("Некорректный путь к лаунчеру")?;
+    anyhow::ensure!(!exe.chars().any(char::is_control), "Недопустимый путь к лаунчеру");
+    #[cfg(target_os = "linux")]
+    let (ext, body) = {
+        let mut quoted = exe.replace('\\', "\\\\\\\\").replace('%', "%%");
+        for ch in ['"', '$', '`'] {
+            quoted = quoted.replace(ch, &format!("\\\\{ch}"));
+        }
+        ("desktop", format!("[Desktop Entry]\nType=Application\nName={name}\nIcon=hytpotchi\nExec=\"{quoted}\" {ARG} {id}\nTerminal=false\n"))
+    };
+    #[cfg(target_os = "macos")]
+    let (ext, body) = ("command", format!("#!/bin/sh\nexec '{}' {ARG} {id}\n", exe.replace('\'', "'\\''")));
+    let mut tmp = tempfile::NamedTempFile::new_in(desktop)?;
+    tmp.write_all(body.as_bytes())?;
+    tmp.as_file().set_permissions(std::fs::Permissions::from_mode(0o700))?;
+    for i in 1..=999 {
+        let suffix = if i == 1 { String::new() } else { format!(" ({i})") };
+        let path = desktop.join(format!("{name}{suffix}.{ext}"));
+        if path.try_exists()? {
+            if std::fs::read(&path).is_ok_and(|bytes| bytes == body.as_bytes()) {
+                return Ok(path);
+            }
+            continue;
+        }
+        tmp.persist_noclobber(&path)?;
+        return Ok(path);
+    }
+    anyhow::bail!("Не найдено свободное имя ярлыка")
 }
 
 #[cfg(test)]

@@ -576,6 +576,24 @@ p {
 .play-label b {
   font-variant-numeric: tabular-nums;
 }
+.mod-warnings {
+  padding: 12px 16px;
+  margin-bottom: 12px;
+  border: 1px solid #efb85655;
+  border-radius: 14px;
+  background: #efb8560d;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.mod-warnings summary { color: #efb856; cursor: pointer; font-weight: 700 }
+.mod-warnings ul { margin: 10px 0 0; padding-left: 18px; line-height: 1.65 }
+@media (prefers-reduced-motion: no-preference) {
+  .play-label span:not(.spinner), .mod-warnings { animation: hyt-stage-in .24s ease-out }
+}
+@keyframes hyt-stage-in {
+  from { opacity: 0; transform: translateY(5px) }
+  to { opacity: 1; transform: translateY(0) }
+}
 
 /* ============ Герой ============ */
 .hero {

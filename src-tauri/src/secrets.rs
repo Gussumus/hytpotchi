@@ -291,19 +291,22 @@ fn load_or_create_master_key(key_path: &Path) -> Result<[u8; 32]> {
 
 #[cfg(not(target_os = "windows"))]
 fn load_or_create_master_key(key_path: &Path) -> Result<[u8; 32]> {
-    use std::os::unix::fs::PermissionsExt;
-
-    if let Ok(bytes) = std::fs::read(key_path) {
-        if bytes.len() == 32 {
-            let mut key = [0u8; 32];
-            key.copy_from_slice(&bytes);
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    match std::fs::read(key_path) {
+        Ok(bytes) => {
+            let key = bytes.try_into().map_err(|_| anyhow::anyhow!("Повреждён ключ хранилища"))?;
+            std::fs::set_permissions(key_path, std::fs::Permissions::from_mode(0o600))?;
             return Ok(key);
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
     }
     let mut key = [0u8; 32];
     getrandom::getrandom(&mut key)?;
-    std::fs::write(key_path, key)?;
-    std::fs::set_permissions(key_path, std::fs::Permissions::from_mode(0o600))?;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(key_path)?;
+    file.write_all(&key)?;
+    file.sync_all()?;
     Ok(key)
 }
 

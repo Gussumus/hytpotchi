@@ -63,17 +63,20 @@ fn loader_title(loader: Option<&str>) -> &'static str {
     }
 }
 
-pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<&str>, world: Option<&str>) -> Result<u32> {
+pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<&str>, world: Option<&str>,
+    job: std::sync::Arc<crate::engine::core::http::LaunchTransfer>,
+    mut presentation: crate::engine::game::splash::Presentation) -> Result<u32> {
     let watcher = app.state::<GameWatcher>().inner().clone();
     let _guard = watcher
         .begin_prepare(instance_id)
         .context("Сборка уже запускается или запущена")?;
 
-    let http = app.state::<HttpClient>().inner().clone();
+    let mut http = app.state::<HttpClient>().inner().clone();
+    http.launch = Some(job.clone());
     let vault = app.state::<TokenVault>().inner().clone();
 
     let emit = |stage: &str, done: u64, total: u64| {
-        let label = if stage == "java" {
+        let label = if stage == "java" && total > 0 {
             format!("{} · {:.0} / {:.0} МБ", stage_label(stage), done as f64 / 1e6, total as f64 / 1e6)
         } else {
             stage_label(stage).to_string()
@@ -143,6 +146,7 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
                     let java =
                         ensure_java(&http, normalize_major(vanilla.required_java()), &java_progress).await?;
                     ensure_version_files(&http, &vanilla, &file_progress).await?;
+                    http.check_launch()?;
                     emit("loader", 0, 1);
                     loaders::install(
                         &http,
@@ -167,6 +171,7 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
     };
 
     // 2. Манифест
+    http.check_launch()?;
     emit("version", 0, 1);
     let manifest = resolve_version(&http, &version_id).await?;
 
@@ -180,11 +185,13 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
     ensure_version_files(&http, &manifest, &file_progress).await?;
 
     // 5. Нативы
+    http.check_launch()?;
     emit("natives", 0, 1);
     let natives_dir = instance_natives_dir(instance_id)?;
     extract_natives(&manifest, &natives_dir).await?;
 
     // 6. Аккаунт
+    http.check_launch()?;
     emit("account", 0, 1);
     let accounts = app.state::<AccountStore>();
     let account = require(accounts.active())?;
@@ -335,6 +342,7 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
     }
 
     // Миры друзей — сразу в списке серверов игры
+    http.check_launch()?;
     crate::engine::friends::before_launch(&app, &instance).await;
 
     // Автокопии миров: после всех загрузок, чтобы неудачная подготовка не копила копии
@@ -362,11 +370,15 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
     if let Some(m) = &own_splash {
         console(format!("В сборке своя заставка ({m}) — заставку Hytpotchi не ставим"));
     }
-    let client_jar = if forge_like || own_splash.is_some() {
+    if own_splash.is_some() {presentation.intro=false;}
+    let faces=presentation.decode_faces();
+    let legacy_forge = instance.loader.as_deref() == Some("forge")
+        && manifest.main_class.as_deref() == Some("net.minecraft.launchwrapper.Launch");
+    let client_jar = if (forge_like && !legacy_forge) || own_splash.is_some() {
         None
     } else {
         match crate::engine::game::install::client_jar_path(&manifest)
-            .and_then(|p| crate::engine::game::splash::patched_jar(&p))
+            .and_then(|p| crate::engine::game::splash::themed_client(&p,instance_id,&faces))
         {
             Ok(p) => p,
             Err(e) => {
@@ -382,7 +394,8 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
     }
     let mut extra_jvm = auth_jvm;
     extra_jvm.extend(instance.jvm_args.split_whitespace().map(String::from));
-    if own_splash.is_some() {
+    // Do not register a second dynamic texture on top of the patched client.
+    if own_splash.is_some() || client_jar.is_some() {
         extra_jvm.push("-Dhytpotchi.splash=false".into());
     }
     let mut plan = plan_launch(LaunchContext {
@@ -397,6 +410,22 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
         server,
         client_jar,
     })?;
+    let forge_resources = if forge_like && !legacy_forge && own_splash.is_none() {
+        match crate::engine::core::paths::libraries_dir()
+            .and_then(|root| crate::engine::game::splash::themed_forge(&mut plan.args, &root,&faces)) {
+            Ok(dir) => {
+                if dir.is_some() {
+                    plan.args.insert(0, "-Dhytpotchi.splash=false".into());
+                    console("Заставка Hytpotchi подключена к ресурсам Forge".into());
+                }
+                dir
+            }
+            Err(e) => {
+                console(format!("Заставка Forge не подключена: {e:#}"));
+                None
+            }
+        }
+    } else { None };
     if let Some(folder) = world {
         anyhow::ensure!(server.is_none(), "Выберите сервер или мир");
         anyhow::ensure!(super::plan::supports_quick_play(&manifest, "quickPlaySingleplayer"),
@@ -407,6 +436,7 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
         anyhow::ensure!(dir.symlink_metadata().is_ok_and(|m| m.is_dir()) && dir.join("level.dat").is_file(), "Мир не найден");
         plan.args.extend(["--quickPlaySingleplayer".into(), folder.into()]);
     }
+    anyhow::ensure!(job.commit(), "Запуск отменён");
     let child = start_game(&plan)?;
 
     // Пока шла подготовка, игрок мог закрепить или переименовать сборку — берём свежую запись
@@ -429,7 +459,8 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
 
     let id_for_exit = instance_id.to_string();
     let started_at = chrono::Utc::now().to_rfc3339();
-    let pid = watcher.attach(app.clone(), instance_id.to_string(), child, move |info| {
+    let pid = watcher.attach(app.clone(), instance_id.to_string(), child, presentation, move |info| {
+        drop(forge_resources);
         discord::clear();
         if let Ok(mut inst) = store::get(&id_for_exit) {
             inst.playtime_secs += info.played_secs;
@@ -450,5 +481,45 @@ pub async fn launch_instance(app: &AppHandle, instance_id: &str, server: Option<
         bail!("Процесс игры завершился сразу после старта");
     }
     emit("running", 1, 1);
+    #[cfg(windows)]
+    {
+        let app = app.clone();
+        let id = instance_id.to_owned();
+        tauri::async_runtime::spawn(async move {
+            for _ in 0..180 {
+                if !watcher.is_running(&id) { break; }
+                if visible_game_window(pid) {
+                    let _ = app.emit("game-window-ready", &id);
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+        });
+    }
     Ok(pid)
+}
+
+#[cfg(windows)]
+fn visible_game_window(pid: u32) -> bool {
+    use windows_sys::Win32::{Foundation::{BOOL, HWND, LPARAM}, UI::WindowsAndMessaging::*};
+    unsafe extern "system" fn inspect(hwnd: HWND, data: LPARAM) -> BOOL {
+        let state = unsafe { &mut *(data as *mut (u32, bool)) };
+        let mut owner = 0;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut owner);
+            if owner == state.0 && IsWindowVisible(hwnd) != 0 {
+                let mut buf = [0u16; 128];
+                let n = GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+                let class = String::from_utf16_lossy(&buf[..n as usize]);
+                if class.starts_with("GLFW") || class.starts_with("LWJGL") {
+                    state.1 = true;
+                    return 0;
+                }
+            }
+        }
+        1
+    }
+    let mut state = (pid, false);
+    unsafe { EnumWindows(Some(inspect), (&mut state as *mut (u32, bool)) as LPARAM); }
+    state.1
 }

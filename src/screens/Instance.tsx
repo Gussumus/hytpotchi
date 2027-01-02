@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { selectedInstance, useStore } from '../store'
 import { api, fileSrc, isTauri } from '../lib/ipc'
 import { formatMemory, formatPlaytime, formatSize, guessJava, loaderName, timeAgo } from '../lib/format'
-import type { Instance as InstanceT, LocalContent, Screenshot, WorldInfo } from '../lib/types'
+import type { Instance as InstanceT, Screenshot, WorldInfo } from '../lib/types'
 import { InstanceArt } from '../components/InstanceArt'
 import { PlayButton } from '../components/PlayButton'
 import { ShadersModal } from '../components/Shaders'
@@ -122,20 +122,30 @@ function Hero({ inst }: { inst: InstanceT }) {
   )
 }
 
-import { useDownloads } from '../components/Downloads'
+import { useLocalContent } from '../lib/useLocalContent'
+
+function ModWarnings({id}:{id:string}) {
+  const [issues,setIssues]=useState<string[]|null>([])
+  const [retry,setRetry]=useState(0)
+  useEffect(()=>{
+    let active=true
+    const timer=setTimeout(()=>{
+      api.modConflicts(id).then(list=>{if(active)setIssues(list)})
+        .catch(()=>{if(active)setIssues(null)})
+    },350)
+    return ()=>{active=false;clearTimeout(timer)}
+  },[id,retry])
+  if(issues===null)return <button className="btn ghost sm" onClick={()=>{setIssues([]);setRetry(v=>v+1)}}>Повторить проверку модов</button>
+  if(!issues.length)return null
+  return <details className="mod-warnings">
+    <summary>Возможные конфликты модов · {issues.length}</summary>
+    <ul>{issues.map((message,i)=><li key={i}>{message}</li>)}</ul>
+  </details>
+}
 
 function ModsTab({ inst }: { inst: InstanceT }) {
-  const [items, setItems] = useState<LocalContent[] | null>(null)
   const setScreen = useStore((s) => s.setScreen)
-  // Растёт, когда в окно бросили мод — перечитываем список
-  const dropTick = useStore((s) => s.dropTick)
-  const queueRevision = useDownloads(s=>s.revision)
-  const reload = useCallback(() => {
-    void dropTick
-    void queueRevision
-    api.localContent(inst.id).then(setItems).catch(() => setItems([]))
-  }, [inst.id, dropTick, queueRevision])
-  useEffect(() => reload(), [reload])
+  const {items,reload,key}=useLocalContent(inst.id)
 
   return (
     <>
@@ -152,8 +162,9 @@ function ModsTab({ inst }: { inst: InstanceT }) {
           </button>
         </div>
       </div>
-      <UpdatesPanel inst={inst} onUpdated={reload} />
-      {items && <InstalledList inst={inst} items={items} reload={reload} />}
+      {items?.some(item=>item.enabled)&&<ModWarnings key={'warnings-'+key} id={inst.id}/>}
+      <UpdatesPanel key={key} inst={inst} onUpdated={reload} />
+      {items && <InstalledList key={inst.id} inst={inst} items={items} reload={reload} />}
     </>
   )
 }

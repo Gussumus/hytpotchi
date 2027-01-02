@@ -137,6 +137,8 @@ pub fn run() {
             commands::share_update::share_push,
             commands::game::instance_open_folder,
             commands::game::instance_launch,
+            commands::game::launch_bytes,
+            commands::game::launch_cancel,
             commands::share::instance_shortcut,
             commands::share::launch_request,
             // Сборка по коду и сборки в аккаунте (ROADMAP 14, 17)
@@ -214,6 +216,7 @@ pub fn run() {
             commands::extras::mrpack_import,
             commands::extras::import_instance,
             commands::extras::export_instance,
+            commands::extras::export_cancel,
             commands::extras::instance_set_cover,
             commands::extras::instance_clear_cover,
             // Внешний вид
@@ -351,6 +354,13 @@ pub fn run() {
                 log::warn!("Не удалось открыть доступ к кэшу косметики: {e}");
             }
 
+            // Some Linux desktops have no notification area. The window must
+            // remain usable even when the tray backend is unavailable.
+            #[cfg(target_os = "linux")]
+            if let Err(error) = build_tray(app) {
+                log::warn!("Системный трей недоступен: {error}");
+            }
+            #[cfg(not(target_os = "linux"))]
             build_tray(app)?;
             log::info!("Hytpotchi запущен, данные: {}", root.display());
             Ok(())
@@ -360,6 +370,10 @@ pub fn run() {
             // Закрытие окна сворачивает лаунчер в трей (выход — через меню трея)
             match event {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
+                    #[cfg(target_os = "linux")]
+                    if window.app_handle().tray_by_id("main").is_none() {
+                        return;
+                    }
                     let _ = window.hide();
                     api.prevent_close();
                 }

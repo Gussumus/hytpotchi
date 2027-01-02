@@ -175,9 +175,17 @@ fn to_recycle_bin(path: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 fn to_recycle_bin(path: &Path) -> Result<()> {
-    std::fs::remove_file(path).context("Не удалось удалить скриншот")
+    #[cfg(target_os = "linux")]
+    let status = std::process::Command::new("gio").args(["trash", "--"]).arg(path).status();
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", "on run argv", "-e", "tell application \"Finder\" to delete (POSIX file (item 1 of argv) as alias)", "-e", "end run"])
+        .arg(path).status();
+    anyhow::ensure!(status.context("Системная корзина недоступна")?.success(),
+        "Не удалось переместить скриншот в корзину");
+    Ok(())
 }
 
 #[cfg(test)]

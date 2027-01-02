@@ -782,7 +782,8 @@ async fn add_preset(http: &HttpClient, watcher: &GameWatcher, instance_id: &str,
     }
     crate::engine::core::diskgate::check(wanted.iter().map(|w| w.2).sum())?;
     let mut report = PresetReport::default();
-    for (title, name, size, sha1, url) in wanted {
+    // The server lists the root first. Install it last so a failed dependency can be retried.
+    for (title, name, size, sha1, url) in wanted.into_iter().rev() {
         let bytes = http.client.get(crate::engine::core::mirror::curseforge_url(&url)).send().await
             .with_context(|| format!("Не скачался {title}: нет связи с CurseForge"))?
             .error_for_status()?
@@ -790,9 +791,9 @@ async fn add_preset(http: &HttpClient, watcher: &GameWatcher, instance_id: &str,
         anyhow::ensure!(bytes.len() as u64 == size, "{title}: размер не совпал с CurseForge");
         anyhow::ensure!(format!("{:x}", Sha1::digest(&bytes)) == sha1, "{title}: файл повреждён при скачивании");
         let target = mods.join(&name);
-        let part = mods.join(format!("{name}.part"));
-        std::fs::write(&part, &bytes)?;
-        std::fs::rename(&part, &target)?;
+        let mut part = tempfile::NamedTempFile::new_in(&mods)?;
+        std::io::Write::write_all(&mut part, &bytes)?;
+        part.persist_noclobber(&target).with_context(|| format!("Не удалось добавить {name} без замены существующего файла"))?;
         report.added.push(title);
     }
     Ok(report)

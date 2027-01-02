@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
+import { GameIntro } from './GameIntro'
 import { useStore } from '../store'
 import { useLocalArt } from '../lib/localArt'
 import { automaticScene, instanceScenes } from '../lib/instanceScenes'
@@ -25,6 +27,7 @@ export function EditInstance({ id }: { id: string }) {
   const [busy, setBusy] = useState(false)
   const [group, setGroup] = useState(inst?.group ?? '')
   const [cover, setCover] = useLocalArt('cover', id)
+  const [previewIntro,showIntro]=useState(false)
   /** "" — рекомендуемая */
   const initialLoaderVersion = inst?.loaderPinned ? inst.loaderVersion ?? '' : ''
   const [loaderVersion, setLoaderVersion] = useState(initialLoaderVersion)
@@ -63,7 +66,9 @@ export function EditInstance({ id }: { id: string }) {
   async function exportPack() {
     try {
       if (!(await confirmConflicts(id, 'Всё равно сохранить файл?'))) return
-      const path = await api.exportInstance(id)
+      const job = 'export-' + crypto.randomUUID()
+      setPack({job,label:'Выберите файл',done:0,total:1})
+      const path = await api.exportInstance(id,job)
       setPack(null)
       if (path) toast('success', `Модпак сохранён: ${path}`)
     } catch (e) {
@@ -178,6 +183,10 @@ export function EditInstance({ id }: { id: string }) {
       </label>
       <div className="field">
         <span>Обложка · {cover?'выбрана вручную':inst.coverPath?'свой файл':'авто · '+automaticScene(id).name}</span>
+        <button type="button" className="btn ghost sm" onClick={()=>showIntro(true)}>Посмотреть заставку Minecraft</button>
+        {previewIntro&&createPortal(<GameIntro params={new URLSearchParams({
+          gameIntro:name,version:inst.gameVersion,scene:cover||automaticScene(id).id,cover:cover?'':inst.coverPath??'',
+        })} close={()=>showIntro(false)}/>,document.body)}
         <div className="scene-choices">
           {instanceScenes.map(scene => (
             <button key={scene.id} type="button" aria-pressed={cover === scene.id}

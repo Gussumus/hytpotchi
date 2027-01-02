@@ -1,4 +1,4 @@
-//! Observe the single Shift+Tab chord while a tracked game or its overlay has focus.
+//! Observe the selected Shift chord while a tracked game or its overlay has focus.
 //! Never consume keyboard input or forward text; the hook exists only for a running game.
 use std::{
     cell::RefCell,
@@ -15,7 +15,7 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
-        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT, VK_TAB},
+        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT, VK_TAB, VK_F8, VK_F9, VK_MENU},
         WindowsAndMessaging::{
             CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, HC_ACTION,
             KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
@@ -26,6 +26,20 @@ use windows_sys::Win32::{
 };
 
 use super::ENABLED;
+
+static SELECTED: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(VK_TAB);
+
+pub(super) fn configure(key: Option<&str>) {
+    SELECTED.store(match key {
+        Some("F8") => VK_F8,
+        Some("F9") => VK_F9,
+        _ => VK_TAB,
+    }, Ordering::Relaxed);
+}
+
+pub(super) fn selected() -> u16 {
+    SELECTED.load(Ordering::Relaxed)
+}
 
 #[derive(Default)]
 struct TabEdge {
@@ -65,9 +79,9 @@ fn scoped_target(target: usize, foreground: usize, scoped: bool) -> bool {
 
 unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && lparam != 0 {
-        // Only Tab make/break is observed. No text, scan history, storage, or blocking.
+        // Only the configured key is observed.
         let key = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
-        if key.vkCode == u32::from(VK_TAB) {
+        if key.vkCode == u32::from(selected()) {
             let down = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             if down || matches!(wparam as u32, WM_KEYUP | WM_SYSKEYUP) {
                 CONTEXT.with(|value| {
@@ -85,8 +99,11 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
                                     });
                             // In a Tab callback, the previously pressed Shift modifier is
                             // already reflected by GetAsyncKeyState. Do not query Tab here.
-                            let shift =
-                                scoped && unsafe { GetAsyncKeyState(i32::from(VK_SHIFT)) < 0 };
+                            let shift = scoped && unsafe {
+                                GetAsyncKeyState(i32::from(VK_SHIFT)) < 0
+                                    && GetAsyncKeyState(i32::from(VK_MENU)) >= 0
+                                    && key.flags & 0x20 == 0 // LLKHF_ALTDOWN
+                            };
                             if ctx.edge.transition(down, scoped, shift) {
                                 ctx.scope
                                     .target
@@ -158,10 +175,14 @@ impl ScopedHotkey {
         })
     }
 
-    pub(super) fn take(&self, foreground: HWND, overlay: HWND, scoped: bool) -> bool {
+    pub(super) fn set_overlay(&self, overlay: HWND) {
         self.scope
             .overlay
             .store(overlay as usize, Ordering::Relaxed);
+    }
+
+    pub(super) fn take(&self, foreground: HWND, overlay: HWND, scoped: bool) -> bool {
+        self.set_overlay(overlay);
         let target = self.scope.target.swap(0, Ordering::SeqCst);
         // Reject queued input if focus moved to another HWND before the watcher woke.
         scoped_target(target, foreground as usize, scoped)

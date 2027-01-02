@@ -203,6 +203,10 @@ pub fn plan_launch(ctx: LaunchContext<'_>) -> Result<LaunchPlan> {
         }
     }
     args.extend(ctx.extra_jvm_args.iter().cloned());
+    // GLFW on macOS needs the main thread, including with legacy manifests.
+    if cfg!(target_os = "macos") && !args.iter().any(|a| a == "-XstartOnFirstThread") {
+        args.push("-XstartOnFirstThread".into());
+    }
 
     // --- Главный класс и аргументы игры ---
     args.push(m.main_class.clone().context("Нет mainClass")?);

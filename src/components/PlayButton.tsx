@@ -33,7 +33,7 @@ export function PlayButton({ inst, size = 'lg' }: { inst: Instance; size?: 'lg' 
     return (
       <div className={`${cls} loading`} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
         <div className="play-fill" style={{ width: `${pct}%` }} />
-        <div className="play-label">
+        <div className="play-label" key={progress.stage}>
           <span className="spinner xs" />
           <span>
             {progress.label}

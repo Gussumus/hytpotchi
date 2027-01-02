@@ -784,7 +784,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         return error('Неверный запрос', 400)
       }
       const cache = typeof caches === 'undefined' ? null : (caches as unknown as { default: Cache }).default
-      const cacheKey = new Request(`https://cache.hytpotchi/studio-cf/${preset}/${game}/${loader}`)
+      const cacheKey = new Request(`https://cache.hytpotchi/studio-cf/v2/${preset}/${game}/${loader}`)
       const hit = await cache?.match(cacheKey)
       if (hit) return hit
       try {

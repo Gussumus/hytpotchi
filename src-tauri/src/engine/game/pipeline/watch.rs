@@ -108,6 +108,12 @@ impl GameWatcher {
         self.state.lock().running.keys().cloned().collect()
     }
 
+    #[cfg(windows)]
+    pub(crate) fn recent_lines(&self, id: &str) -> Vec<String> {
+        self.state.lock().logs.get(id)
+            .map(|lines|lines.iter().rev().take(120).cloned().collect()).unwrap_or_default()
+    }
+
     pub fn logs(&self, instance_id: &str) -> Vec<String> {
         self.state
             .lock()
@@ -186,7 +192,8 @@ impl GameWatcher {
     }
 
     /// Взять процесс под наблюдение. Возвращает PID.
-    pub fn attach<F>(&self, app: AppHandle, instance_id: String, mut child: Child, on_exit: F) -> u32
+    pub fn attach<F>(&self, app: AppHandle, instance_id: String, mut child: Child,
+        _presentation: crate::engine::game::splash::Presentation, on_exit: F) -> u32
     where
         F: FnOnce(&GameExitInfo) + Send + 'static,
     {
@@ -210,7 +217,7 @@ impl GameWatcher {
         tokio::spawn(async move {
             let started = std::time::Instant::now();
             #[cfg(windows)]
-            let overlay_guard = crate::overlay::watch(app.clone(), instance_id.clone(), pid);
+            let overlay_guard = crate::overlay::watch(app.clone(), instance_id.clone(), pid,_presentation);
             let mut killed = false;
             let status = tokio::select! {
                 status = child.wait() => status,

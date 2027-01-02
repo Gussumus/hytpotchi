@@ -79,6 +79,7 @@ const setCreated = (nick, created) => {
 const boss = await register('Boss')
 const ann = await register('Ann')
 const ben = await register('Ben')
+setCreated('Boss', FOUNDER_UNTIL - DAY)
 setCreated('Ann', FOUNDER_UNTIL - DAY)
 setCreated('Ben', FOUNDER_UNTIL + DAY)
 

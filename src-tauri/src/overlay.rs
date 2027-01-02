@@ -4,6 +4,9 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 #[path = "overlay_hotkey.rs"]
 mod hotkey;
+#[cfg(windows)]
+#[path = "game_window.rs"]
+mod game_window;
 
 // The generated handler otherwise accepts every local application command. Plugin
 // commands are gated separately by capabilities/overlay.json.
@@ -11,6 +14,7 @@ fn allowed(label: &str, cmd: &str, action: Option<&str>) -> bool {
     if !label.starts_with("game-overlay-") {
         return true;
     }
+    if label.starts_with("game-overlay-loading-") { return cmd=="overlay_close"; }
     if overlay_pid(label).is_none() {
         return false;
     }
@@ -50,6 +54,9 @@ pub fn scoped_handler<R: tauri::Runtime>(
 
 #[tauri::command]
 pub fn overlay_close(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label().starts_with("game-overlay-loading-") {
+        return window.destroy().map_err(|e|e.to_string());
+    }
     if overlay_pid(window.label()).is_none() {
         return Err("Not a game overlay".into());
     }
@@ -61,6 +68,8 @@ mod tests {
     use super::*;
     #[test]
     fn overlay_scope_preserves_main_and_restricts_game_windows() {
+        assert!(allowed("game-overlay-loading-42","overlay_close",None));
+        assert!(!allowed("game-overlay-loading-42","account_list",None));
         assert!(allowed("main", "instance_remove", None));
         assert!(allowed("game-overlay-42", "overlay_close", None));
         assert!(allowed("game-overlay-42", "friends_chat", Some("list")));
@@ -97,7 +106,11 @@ mod tests {
 }
 
 #[tauri::command]
-pub fn overlay_enabled(enabled: bool) {
+pub fn overlay_enabled(enabled: bool, key: Option<String>) {
+    #[cfg(windows)]
+    hotkey::configure(key.as_deref());
+    #[cfg(not(windows))]
+    let _ = key;
     ENABLED.store(enabled, Ordering::Relaxed);
 }
 
@@ -230,9 +243,9 @@ mod desktop {
     }
     use windows_sys::Win32::{
         Foundation::{HWND, POINT, RECT},
-        Graphics::Gdi::ClientToScreen,
+        Graphics::Gdi::{ClientToScreen,GetMonitorInfoW,MonitorFromWindow,MONITORINFO,MONITOR_DEFAULTTONEAREST},
         UI::{
-            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT, VK_TAB},
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT, VK_MENU},
             WindowsAndMessaging::{
                 GetClientRect, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
             },
@@ -261,12 +274,40 @@ mod desktop {
         }
     }
 
+    fn fills_screen(x: i32, y: i32, width: i32, height: i32, screen: RECT) -> bool {
+        x == screen.left && y == screen.top &&
+            width == screen.right-screen.left && height == screen.bottom-screen.top
+    }
+
+    #[test]
+    fn fullscreen_on_left_monitor_and_windowed_client() {
+        let screen = RECT {left:-1920,top:0,right:0,bottom:1080};
+        assert!(fills_screen(-1920,0,1920,1080,screen));
+        assert!(!fills_screen(-1920,0,1920,1040,screen));
+        assert!(!fills_screen(0,0,1920,1080,screen));
+    }
+
+    fn covers_monitor(game: HWND) -> bool {
+        let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        let mut rect: RECT = unsafe { std::mem::zeroed() };
+        let mut origin = POINT { x: 0, y: 0 };
+        unsafe {
+            let monitor = MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST);
+            if GetMonitorInfoW(monitor, &mut info) == 0 || GetClientRect(game,&mut rect) == 0
+                || ClientToScreen(game,&mut origin) == 0 {return false;}
+        }
+        fills_screen(origin.x,origin.y,rect.right,rect.bottom,info.rcMonitor)
+    }
+
     fn open(
         app: &tauri::AppHandle,
         label: &str,
         game: HWND,
         id: &str,
         chat: Option<&str>,
+        hotkey: Option<&hotkey::ScopedHotkey>,
+        passive: bool,
     ) -> tauri::Result<()> {
         let mut rect = RECT {
             left: 0,
@@ -284,12 +325,15 @@ mod desktop {
             return Ok(());
         }
         let mut url = format!("index.html?gameOverlay={}", urlencoding::encode(id));
+        if passive {url.push_str("&passive=1");}
         if let Some(friend) = chat {
             url.push_str(&format!("&dialog={}", urlencoding::encode(friend)));
         }
         let win = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
             .title("Hytpotchi · В игре")
             .visible(false)
+            .focused(false)
+            .focusable(!passive)
             .decorations(false)
             .transparent(true)
             .shadow(false)
@@ -315,6 +359,15 @@ mod desktop {
             if unsafe { GetForegroundWindow() } != game {
                 return win.destroy();
             }
+            // Register before show: WebView2 can take focus before the next watcher tick.
+            if let Some(keys) = hotkey {
+                keys.set_overlay(overlay_handle as HWND);
+            }
+            if passive {
+                use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+                unsafe { ShowWindow(overlay_handle as HWND, SW_SHOWNOACTIVATE); }
+                return Ok(());
+            }
             win.show()?;
             win.set_focus()
         })();
@@ -324,20 +377,39 @@ mod desktop {
         result
     }
 
+    fn awaiting_focus(opened: Option<Instant>, same_game: bool, focused: bool, toggle: bool) -> bool {
+        same_game && !focused && !toggle
+            && opened.is_some_and(|t| t.elapsed() < Duration::from_millis(450))
+    }
+
+    #[test]
+    fn focus_handoff_only_waits_for_the_original_game() {
+        let now = Some(Instant::now());
+        assert!(awaiting_focus(now, true, false, false));
+        assert!(!awaiting_focus(now, false, false, false));
+        assert!(!awaiting_focus(now, true, true, false));
+        assert!(!awaiting_focus(now, true, false, true));
+        assert!(!awaiting_focus(None, true, false, false));
+        assert!(!awaiting_focus(Some(Instant::now()-Duration::from_secs(1)), true, false, false));
+    }
+
     // One observer per attached JVM. Dropping the sender stops it even if the
     // launch task was cancelled. No system-wide shortcut registration.
-    pub fn watch(app: tauri::AppHandle, id: String, pid: u32) -> mpsc::Sender<()> {
+    pub fn watch(app: tauri::AppHandle, id: String, pid: u32, presentation:crate::engine::game::splash::Presentation) -> mpsc::Sender<()> {
         let (tx, rx) = mpsc::channel();
         if pid == 0 {
             return tx;
         }
         let _=std::thread::Builder::new().name("game-overlay".into()).spawn(move||{
             let label=format!("game-overlay-{pid}");
+            let mut display=game_window::Display::new(&app,&id,pid,presentation);
             let popup=format!("game-overlay-notice-{pid}");
             let mut active_notice:Option<Notice>=None;
             let started=Instant::now();
             let mut last=None;
             let mut key=false;
+            let mut opening=None;
+            let mut passive=false;
             let hotkey=hotkey::ScopedHotkey::start(pid);
             if hotkey.is_none(){log::warn!("Game overlay: falling back to keyboard polling");}
             let mut game=std::ptr::null_mut();
@@ -347,6 +419,7 @@ mod desktop {
             while matches!(rx.recv_timeout(Duration::from_millis(delay)),Err(mpsc::RecvTimeoutError::Timeout)){
                 let enabled=ENABLED.load(Ordering::Relaxed);
                 let foreground=unsafe{GetForegroundWindow()};
+                if let Some(view)=display.as_mut() {view.tick(foreground,owner(foreground)==pid);}
                 let playing=enabled && owner(foreground)==pid;
                 let window=app.get_webview_window(&label);
                 let overlay_window=window.as_ref().and_then(|w|w.hwnd().ok()).map_or(std::ptr::null_mut(),|h|h.0 as HWND);
@@ -357,12 +430,13 @@ mod desktop {
                     hotkey.take(foreground,overlay_window,scoped)
                 }else{
                     let pressed=scoped && unsafe{
-                        GetAsyncKeyState(VK_SHIFT.into())<0 && GetAsyncKeyState(VK_TAB.into())<0
+                        GetAsyncKeyState(VK_MENU.into())>=0 && GetAsyncKeyState(VK_SHIFT.into())<0 && GetAsyncKeyState(hotkey::selected().into())<0
                     };
                     let toggle=pressed&&!key;
                     key=pressed;
                     toggle
                 };
+                if toggle {if let Some(view)=display.as_mut(){view.finish();}}
                 if playing {ACTIVE.store(pid,Ordering::Relaxed);}
                 else {let _=ACTIVE.compare_exchange(pid,0,Ordering::Relaxed,Ordering::Relaxed);}
                 let pending=if playing && !toggle {
@@ -380,7 +454,16 @@ mod desktop {
                     else {active_notice=Some(n);}
                 }
                 if let Some(win)=window {
-                    if !focused || !enabled || toggle {
+                    if awaiting_focus(opening, playing && foreground == game, focused, toggle) {
+                        continue;
+                    }
+                    opening=None;
+                    let active = focused || (passive && playing && foreground == game);
+                    if !active || !enabled || toggle {
+                        if active && toggle && enabled {
+                            let _=win.eval("document.documentElement.classList.add('go-leaving')");
+                            std::thread::sleep(Duration::from_millis(210));
+                        }
                         if focused { restore_game_focus(foreground, game, pid); }
                         let _=win.destroy();
                         last=None;
@@ -397,7 +480,11 @@ mod desktop {
                     }
                 } else if toggle && playing {
                     game=foreground;
-                    if let Err(e)=open(&app,&label,game,&id,dialog.as_deref()){log::warn!("Оверлей: {e}");}
+                    passive=covers_monitor(game);
+                    match open(&app,&label,game,&id,dialog.as_deref(),hotkey.as_ref(),passive) {
+                        Ok(()) => opening=Some(Instant::now()),
+                        Err(e) => log::warn!("Оверлей: {e}"),
+                    }
                 }
             }
             if let Some(win)=app.get_webview_window(&label){let _=win.destroy();}

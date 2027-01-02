@@ -166,7 +166,7 @@ fn find_java_root(dir: &Path) -> Option<PathBuf> {
         return Some(mac);
     }
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        if entry.path().is_dir() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             if let Some(found) = find_java_root(&entry.path()) {
                 return Some(found);
             }

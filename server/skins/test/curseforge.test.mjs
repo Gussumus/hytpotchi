@@ -92,17 +92,16 @@ assert.deepEqual((await call(off, '/api/friends/cf/fingerprints', { fingerprints
   })
   const calls = []
   const api = {
-    '/mods/search': [{ id: 7, slug: 'ftb-quests-forge-addon' }, { id: 1, slug: 'ftb-quests-forge' }],
-    '/mods/1/files': [
-      file(11, 1, 'ftb-quests-beta.jar', { releaseType: 2, dependencies: [] }),
-      file(10, 1, 'ftb-quests.jar', { dependencies: [{ modId: 2, relationType: 3 }, { modId: 9, relationType: 2 }] }),
+    '/mods/289412/files': [
+      file(11, 289412, 'ftb-quests-beta.jar', { releaseType: 2, dependencies: [] }),
+      file(10, 289412, 'ftb-quests.jar', { dependencies: [{ modId: 2, relationType: 3 }, { modId: 9, relationType: 2 }] }),
     ],
     '/mods/2/files': [
       file(21, 2, 'no-distribution.jar', { downloadUrl: null }),
-      file(20, 2, 'ftb-library.jar', { dependencies: [{ modId: 3, relationType: 3 }, { modId: 1, relationType: 3 }] }),
+      file(20, 2, 'ftb-library.jar', { dependencies: [{ modId: 3, relationType: 3 }, { modId: 289412, relationType: 3 }] }),
     ],
     '/mods/3/files': [file(30, 3, 'architectury.jar')],
-    '/mods': [{ id: 1, name: 'FTB Quests' }, { id: 2, name: 'FTB Library' }, { id: 3, name: 'Architectury API' }],
+    '/mods': [{ id: 438496, name: 'Fabric' }, { id: 289412, name: 'FTB Quests' }, { id: 2, name: 'FTB Library' }, { id: 3, name: 'Architectury API' }],
   }
   const fake = async (url, init) => {
     calls.push(url)
@@ -113,11 +112,29 @@ assert.deepEqual((await call(off, '/api/friends/cf/fingerprints', { fingerprints
   const files = await presetFiles('key', 'ftb-quests', '1.20.1', 'forge', fake)
   assert.deepEqual(files.map((f) => [f.title, f.fileId]), [['FTB Quests', 10], ['FTB Library', 20], ['Architectury API', 30]])
   assert.equal(files[0].sha1, 'a'.repeat(40))
-  assert.ok(calls.some((u) => u.includes('/mods/1/files?gameVersion=1.20.1&modLoaderType=1')))
+  assert.ok(calls.some((u) => u.includes('/mods/289412/files?gameVersion=1.20.1&modLoaderType=1')))
   assert.ok(!calls.some((u) => u.includes('/mods/9/')), 'необязательные зависимости не ставим')
   await assert.rejects(presetFiles('key', 'ftb-quests', '1.20.1', 'vanilla', fake), PresetError)
   await assert.rejects(presetFiles('key', 'create', '1.20.1', 'forge', fake), PresetError)
   await assert.rejects(presetFiles(null, 'ftb-quests', '1.20.1', 'forge', fake), PresetError)
+  for (const [loader, project, type] of [['fabric',438496,4],['quilt',438496,5],['neoforge',289412,6]]) {
+    calls.length = 0
+    api['/mods/'+project+'/files'] = [
+      file(41,project,'wrong.jar',{ gameVersions:['1.20.1','Forge'] }),
+      file(42,project,'wrong-version.jar',{ gameVersions:['1.20.2',loader] }),
+      file(43,project,'quests.jar',{ gameVersions:['1.20.1',loader], dependencies:[{modId:2,relationType:3}] }),
+    ]
+    api['/mods/2/files'][1].dependencies[1].modId = project
+    const list=await presetFiles('key','ftb-quests','1.20.1',loader,fake)
+    assert.deepEqual(list.map(f=>f.fileId),[43,20,30])
+    assert.ok(calls[0].includes('/mods/'+project+'/files?'))
+    assert.ok(calls.slice(0,-1).every(u=>u.includes('modLoaderType='+type+'&')))
+  }
+  await assert.rejects(presetFiles('key','ftb-quests','1.20.1','fabric',fake),/Нет версии/)
+  api['/mods/438496/files']=[file(44,438496,'quests.jar',{dependencies:[{modId:3,relationType:3}]})]
+  api['/mods'][3].allowModDistribution=false
+  await assert.rejects(presetFiles('key','ftb-quests','1.20.1','fabric',fake),/Распространение/)
+  api['/mods'][3].allowModDistribution=true
   api['/mods/3/files'] = []
   await assert.rejects(presetFiles('key', 'ftb-quests', '1.20.1', 'fabric', fake), /зависимость/)
 }

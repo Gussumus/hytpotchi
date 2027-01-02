@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from '../store'
-import { api, openExternal } from '../lib/ipc'
+import { api, openExternal, supportsGameOverlay } from '../lib/ipc'
 import { createPortal } from 'react-dom'
 import { GameOverlay } from '../components/GameOverlay'
+import { overlayKey, overlayKeys } from '../lib/overlayKey'
+import { presentationPrefs } from '../lib/gamePresentation'
 import type { JavaList, SharedOptionsView } from '../lib/types'
 import { formatMemory } from '../lib/format'
 import { IconBell, IconCoffee, IconDownload, IconFolder, IconGlobe, IconPlay, IconRefresh, IconSettings, IconShield } from '../components/Icons'
@@ -102,6 +104,12 @@ export function Settings() {
   const [discordReady, setDiscordReady] = useState(false)
   const [overlay,setOverlay]=useState(()=>localStorage.getItem('hyt.overlay')!=='off')
   const [previewOverlay,showOverlay]=useState(false)
+  const [shortcut,setShortcut]=useState(overlayKey)
+  const [gameStyle,setGameStyle]=useState(presentationPrefs)
+  function changeStyle(key:keyof typeof gameStyle,value:boolean){
+    localStorage.setItem('hyt.game.'+key,value?'on':'off')
+    setGameStyle(previous=>({...previous,[key]:value}))
+  }
   const [checking, setChecking] = useState(false)
   const [shared, setShared] = useState<SharedOptionsView | null>(null)
   const [sharedBusy, setSharedBusy] = useState(false)
@@ -259,7 +267,14 @@ export function Settings() {
             ))}
           </div>
         </div>
-        <Toggle title="Игровой оверлей · Shift + Tab"
+        <Toggle title="Панорама главного меню Minecraft" hint="При следующем запуске обложка сборки станет фоном меню. Ресурспаки и моды могут заменить её."
+          checked={gameStyle.panorama} onChange={v=>changeStyle('panorama',v)}/>
+        {supportsGameOverlay && <>
+        <Toggle title="Анимация Hytpotchi в игре" hint="Заставка с обложкой сборки и этапами загрузки внутри окна Minecraft."
+          checked={gameStyle.intro} onChange={v=>changeStyle('intro',v)}/>
+        <Toggle title="На весь экран без рамок" hint="При запуске разворачивает оконный Minecraft на текущем мониторе. Для обычного окна отключите перед запуском."
+          checked={gameStyle.borderless} onChange={v=>changeStyle('borderless',v)}/>
+        <Toggle title={`Игровой оверлей · Shift + ${shortcut}`}
           hint="Друзья, чат, гардероб и нагрузка на ПК поверх Minecraft. Windows, оконный режим или без рамки. Если игра захватила мышь, сначала откройте меню Esc."
           checked={overlay} onChange={async enabled=>{
             try{
@@ -268,8 +283,21 @@ export function Settings() {
               setOverlay(enabled)
             }catch(e){useStore.getState().toast('error',String(e))}
           }}/>
-        <button className="btn ghost sm" onClick={()=>showOverlay(true)}>Предпросмотр оверлея</button>
+        <div className="row" style={{flexWrap:'wrap',gap:12}}>
+          <div className="segmented" role="group" aria-label="Горячая клавиша оверлея">
+            {overlayKeys.map(key=><button key={key} className={shortcut===key?'on':''} aria-pressed={shortcut===key}
+              onClick={async()=>{
+                try {
+                  await api.overlayEnabled(overlay,key)
+                  localStorage.setItem('hyt.overlay.key',key)
+                  setShortcut(key)
+                } catch(e){useStore.getState().toast('error',String(e))}
+              }}>Shift + {key}</button>)}
+          </div>
+          <button className="btn ghost sm" onClick={()=>showOverlay(true)}>Предпросмотр оверлея</button>
+        </div>
         {previewOverlay&&createPortal(<GameOverlay id="" close={()=>showOverlay(false)}/>,document.body)}
+        </>}
         <Toggle
           title="Тихий режим во время игры"
           hint="Приостанавливает видео и анимации фона. Обновления лаунчера, объявления и праздники проверим после выхода из игры."
@@ -315,7 +343,7 @@ export function Settings() {
         desc="Пока лаунчер открыт, события видны в колокольчике сверху."
       >
         <Toggle
-          title="Уведомления Windows"
+          title="Системные уведомления"
           hint="Когда лаунчер свёрнут или в трее, новые события приходят уведомлением в углу экрана."
           checked={prefs.notifyDesktop}
           onChange={(on) => setPrefs({ notifyDesktop: on })}

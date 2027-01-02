@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { assignInstanceScenes } from './lib/instanceScenes'
-import { api, events, showWindow, windowAction, marketDemo } from './lib/ipc'
+import { api, events, showWindow, windowAction, marketDemo, isTauri } from './lib/ipc'
+import { gamePresentation } from './lib/gamePresentation'
 import { migrateQuietPrefs, quietWanted, setQuiet, shouldRestoreWindow, whenAwake, windowActionOnLaunch, type QuietPrefs } from './lib/quietMode'
 import { onGameExited, onGameLaunched } from './lib/achievements'
 import type {
@@ -150,6 +151,8 @@ interface State {
   features: FeaturesStatus | null
   installUpdate: () => Promise<void>
   progress: Record<string, LaunchProgress | undefined>
+  startupRepair?: string
+  readyGame?: string
   errors: Record<string, string | undefined>
   hints: Record<string, CrashHint | undefined>
   logs: Record<string, LogLine[]>
@@ -525,7 +528,24 @@ export const useStore = create<State>((set, get) => ({
   init: async () => {
     paint(get())
     get().loadBackgrounds()
+    const revealGame=(id:string)=>{
+      const current=get().progress[id]
+      if(current?.stage!=='running'||get().readyGame===id)return
+      set({readyGame:id})
+      setTimeout(()=>{
+        if(get().progress[id]!==current)return
+        set(s=>({progress:{...s.progress,[id]:undefined},readyGame:s.readyGame===id?undefined:s.readyGame}))
+        const {prefs,instances}=get()
+        const action=prefs.quietMode && windowActionOnLaunch(prefs.quietMinimize)
+        if(action && instances.some(i=>i.id===id&&i.running)){
+          windowMoved=true
+          windowQueue=windowQueue.then(()=>action==='hide'?showWindow(false):windowAction('minimize')).catch(()=>{})
+        }
+      },400)
+    }
+    events.gameWindow(revealGame)
     events.progress((p) => {
+      if(!get().progress[p.instanceId])return
       set((s) => ({ progress: { ...s.progress, [p.instanceId]: p } }))
       if (p.stage === 'running') {
         const started = preparingSince.get(p.instanceId)
@@ -541,10 +561,11 @@ export const useStore = create<State>((set, get) => ({
         set((s) => ({
           instances: s.instances.map((i) => (i.id === p.instanceId ? { ...i, running: true } : i)),
         }))
-        setTimeout(() => set((s) => ({ progress: { ...s.progress, [p.instanceId]: undefined } })), 1500)
+        setTimeout(()=>{if(get().progress[p.instanceId]===p)revealGame(p.instanceId)},45000)
       }
     })
     events.log((l) => {
+      if(/OpenAL initialized|Sound engine started|Created: .*atlas|Reloading ResourceManager:/i.test(l.line))revealGame(l.instanceId)
       set((s) => {
         const prev = s.logs[l.instanceId] ?? []
         const next = prev.length >= LOG_LIMIT ? prev.slice(-LOG_LIMIT + 1) : prev.slice()
@@ -553,12 +574,15 @@ export const useStore = create<State>((set, get) => ({
       })
     })
     events.exit((e) => {
+      const duringStartup=!!get().progress[e.instanceId]
       onGameExited(e.playedSecs)
       set((s) => ({
         instances: s.instances.map((i) =>
           i.id === e.instanceId ? { ...i, running: false, playtimeSecs: i.playtimeSecs + e.playedSecs } : i,
         ),
         progress: { ...s.progress, [e.instanceId]: undefined },
+        readyGame:s.readyGame===e.instanceId?undefined:s.readyGame,
+        startupRepair:duringStartup&&e.crashed&&!e.killed?e.instanceId:s.startupRepair,
         hints: { ...s.hints, [e.instanceId]: e.hint ?? undefined },
         crashes: { ...s.crashes, [e.instanceId]: e.crashed ? { exitCode: e.exitCode } : undefined },
       }))
@@ -709,6 +733,7 @@ export const useStore = create<State>((set, get) => ({
   },
 
   launch: async (id, server, world) => {
+    if(get().progress[id]||get().instances.some(i=>i.id===id&&i.running))return
     if (!get().accounts.some((a) => a.active)) {
       get().toast('info', 'Сначала добавьте аккаунт')
       set({ screen: 'accounts' })
@@ -721,20 +746,16 @@ export const useStore = create<State>((set, get) => ({
       logs: { ...s.logs, [id]: [] },
       progress: {
         ...s.progress,
-        [id]: { instanceId: id, stage: 'version', label: 'Подготовка', done: 0, total: 0 },
+        [id]: { instanceId: id, stage: 'loader', label: 'Подготовка', done: 0, total: 0 },
       },
     }))
     try {
       preparingSince.set(id,performance.now())
-      await api.instanceLaunch(id, server, world).catch(e=>{preparingSince.delete(id);throw e})
+      const inst=get().instances.find(i=>i.id===id)
+      const presentation=inst&&isTauri?await gamePresentation(inst).catch(()=>undefined):undefined
+      await api.instanceLaunch(id, server, world, presentation).catch(e=>{preparingSince.delete(id);throw e})
       onGameLaunched()
       await get().refreshInstances()
-      const { prefs, instances } = get()
-      const action = prefs.quietMode && windowActionOnLaunch(prefs.quietMinimize)
-      if (action && instances.some(i => i.id === id && i.running)) {
-        windowMoved = true
-        windowQueue = windowQueue.then(() => action === 'hide' ? showWindow(false) : windowAction('minimize')).catch(() => {})
-      }
       // «Пригласи друга»: первый запуск игры — награда за приглашение
       void referralPlayed(get().accounts.find((a) => a.active)).then(
         (got) => got && get().toast('success', '🎁 Награда за приглашение — уже в «Косметике»', { label: 'Надеть', run: () => get().setScreen('cosmetics') }),
@@ -742,9 +763,11 @@ export const useStore = create<State>((set, get) => ({
     } catch (e) {
       const message = (e as Error).message
       set((s) => ({
-        errors: { ...s.errors, [id]: message },
+        errors: { ...s.errors, [id]: message==='LAUNCH_CANCELLED'?undefined:message },
+        startupRepair:message==='LAUNCH_CANCELLED'?s.startupRepair:id,
         progress: { ...s.progress, [id]: undefined },
       }))
+      if(message==='LAUNCH_CANCELLED'){get().toast('info','Запуск отменён');return}
       get().toast('error', message)
     }
   },

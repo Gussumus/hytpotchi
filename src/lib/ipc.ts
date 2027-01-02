@@ -57,20 +57,25 @@ import type {
   StudioProject,
 } from './types'
 import { mockCall, mockListen } from './mock'
+import { contentSettled } from './contentRevision'
+import { overlayKey } from './overlayKey'
 import type { CustomBackground } from './appearance'
 import type { DropResult, PlaySession, ProfileShot } from './types'
 import type { CosmeticDef, CosmeticMesh, CosmeticsState, FriendInvite, FriendsState, FriendStatus, GiftNotice, HytpotchiAuth, Notice, Purchase } from './types'
 
 /** Запущено внутри Tauri (а не в обычном браузере для предпросмотра) */
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+export const supportsGameOverlay = !isTauri || /Windows/i.test(navigator.userAgent)
 export const marketDemo = !isTauri && typeof window !== 'undefined' && location.hash==='#market-demo'
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  if (!isTauri) return mockCall<T>(cmd, args)
   try {
+    if (!isTauri) return await mockCall<T>(cmd, args)
     return await invoke<T>(cmd, args)
   } catch (e) {
     throw new Error(typeof e === 'string' ? e : e instanceof Error ? e.message : String(e))
+  } finally {
+    contentSettled(cmd,args)
   }
 }
 
@@ -90,6 +95,7 @@ export function on<T>(event: string, handler: (payload: T) => void): () => void 
 
 export const events = {
   progress: (h: (p: LaunchProgress) => void) => on<LaunchProgress>('launch-progress', h),
+  gameWindow: (h: (id:string)=>void) => on<string>('game-window-ready',h),
   log: (h: (p: GameLog) => void) => on<GameLog>('game-log', h),
   exit: (h: (p: GameExitWithHint) => void) => on<GameExitWithHint>('game-exit', h),
   notice: (h: (text: string) => void) => on<string>('launch-notice', h),
@@ -116,7 +122,7 @@ export type GalleryShot = { instanceId: string; instanceName: string; name: stri
 export const api = {
   overlayClose: () => call<void>('overlay_close'),
   overlayChat: (friend:string,nick:string,count:number) => isTauri ? call<boolean>('overlay_chat',{friend,nick,count}) : Promise.resolve(false),
-  overlayEnabled: (enabled:boolean) => isTauri ? call<void>('overlay_enabled',{enabled}) : Promise.resolve(),
+  overlayEnabled: (enabled:boolean, key=overlayKey()) => isTauri ? call<void>('overlay_enabled',{enabled,key}) : Promise.resolve(),
   // Игра
   versionList: () => call<VersionsList>('version_list'),
   systemInfo: () => call<SystemInfo>('system_info'),
@@ -200,8 +206,11 @@ export const api = {
   studioAddPreset: (instanceId: string, preset: 'ftb-quests') =>
     call<{ added: string[]; already: boolean }>('studio_add_preset', { instanceId, preset }),
   instanceOpenFolder: (id: string) => call<void>('instance_open_folder', { id }),
-  instanceLaunch: (id: string, server?: string, world?: string) => call<number>('instance_launch', { id, server: server ?? null, world: world ?? null }),
+  instanceLaunch: (id: string, server?: string, world?: string, presentation?:Awaited<ReturnType<typeof import('./gamePresentation').gamePresentation>>) =>
+    call<number>('instance_launch', { id, server: server ?? null, world: world ?? null, presentation }),
   instanceStop: (id: string) => call<boolean>('instance_stop', { id }),
+  launchBytes: (id:string) => call<number|null>('launch_bytes',{id}),
+  cancelLaunch: (id:string) => call<boolean>('launch_cancel',{id}),
   gameLogs: (id: string) => call<string[]>('game_logs', { id }),
   openDataFolder: () => call<void>('open_data_folder'),
   playLog: () => call<PlaySession[]>('play_log'),
@@ -330,7 +339,8 @@ export const api = {
   // Обновления, импорт/экспорт, обложки
   checkUpdates: (instanceId: string) => call<UpdateInfo[]>('content_check_updates', { instanceId }),
   importInstance: (accent: string, memoryMb: number) => call<Instance | null>('import_instance', { accent, memoryMb }),
-  exportInstance: (id: string) => call<string | null>('export_instance', { id }),
+  exportInstance: (id: string, job:string) => call<string | null>('export_instance', { id, job }),
+  cancelExport: (job:string) => call<void>('export_cancel',{job}),
   setCover: (id: string) => call<Instance | null>('instance_set_cover', { id }),
   clearCover: (id: string) => call<Instance>('instance_clear_cover', { id }),
 

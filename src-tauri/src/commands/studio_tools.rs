@@ -417,7 +417,7 @@ pub async fn creator_pack(
                 }));
                 let temp = tempfile::tempdir_in(&cache)?;
                 let file = temp.path().join("export.mrpack");
-                crate::engine::profiles::export::export_selected(&http, &inst, &file, &|stage,_,_| report(0,0,stage),Some(&token),excluded.into_iter().collect())
+                crate::engine::profiles::export::export_selected(&http, &inst, &file, &|stage,_,_| report(0,0,stage),Some(&token),excluded.into_iter().collect(),tokio::sync::watch::channel(false).0)
                     .await?;
                 let source=file.clone();
                 let review=tokio::task::spawn_blocking(move ||inspect_pack(&source)).await??;

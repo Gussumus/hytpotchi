@@ -479,7 +479,16 @@ pub async fn import_instance(
 
 /// Экспорт сборки в .mrpack (диалог сохранения)
 #[command]
-pub async fn export_instance(app: AppHandle, http: State<'_, HttpClient>, id: String) -> CmdResult<Option<String>> {
+pub fn export_cancel(job: String) {
+    if let Some(flag) = EXPORTS.lock().unwrap().get(&job) {
+        flag.send_replace(true);
+    }
+}
+
+static EXPORTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String,tokio::sync::watch::Sender<bool>>>> = std::sync::LazyLock::new(Default::default);
+
+#[command]
+pub async fn export_instance(app: AppHandle, http: State<'_, HttpClient>, id: String, job: String) -> CmdResult<Option<String>> {
     let inst = store::get(&id).map_err(err)?;
     let safe: String = inst
         .name
@@ -495,8 +504,15 @@ pub async fn export_instance(app: AppHandle, http: State<'_, HttpClient>, id: St
         .blocking_save_file();
     let Some(picked) = picked else { return Ok(None) };
     let dest = picked.into_path().map_err(|e| e.to_string())?;
-    let progress = |label: &str, done: u64, total: u64| emit_pack(&app, label, done, total);
-    export::export_mrpack(&http, &inst, &dest, &progress).await.map_err(err)?;
+    let flag = tokio::sync::watch::channel(false).0;
+    EXPORTS.lock().unwrap().insert(job.clone(),flag.clone());
+    let progress = |label: &str, done: u64, total: u64| {
+        let _ = app.emit("modpack-progress", serde_json::json!({ "job": job, "label": label, "done": done, "total": total }));
+    };
+    let result = export::export_selected(&http,&inst,&dest,&progress,None,Default::default(),flag.clone()).await;
+    EXPORTS.lock().unwrap().remove(&job);
+    if result.is_err() && *flag.borrow() { return Ok(None); }
+    result.map_err(|e|format!("Ошибка экспорта модпака. {e:#}"))?;
     Ok(Some(dest.to_string_lossy().into_owned()))
 }
 

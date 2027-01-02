@@ -28,7 +28,7 @@ function ChatPane({title,children,footer,onClose}:Parameters<typeof Modal>[0]){
   </section>
 }
 
-export function FriendChat({ friend, onClose,inline=false,onRead,drafts }: { friend: { id: string; nick: string; online?:boolean }; onClose: () => void; inline?:boolean;onRead?:(id:string)=>void;drafts?:Map<string,string> }) {
+export function FriendChat({ friend, onClose,inline=false,readOnly=false,onRead,drafts }: { friend: { id: string; nick: string; online?:boolean }; onClose: () => void; inline?:boolean;readOnly?:boolean;onRead?:(id:string)=>void;drafts?:Map<string,string> }) {
   const Frame=inline?ChatPane:Modal
   const toast = useStore((s) => s.toast)
   const [messages, setMessages] = useState<ChatMessage[] | null>(null)
@@ -153,7 +153,7 @@ export function FriendChat({ friend, onClose,inline=false,onRead,drafts }: { fri
               Снова принимать
             </button>
           </>
-        ) : (
+        ) : readOnly ? <small className="muted">Для ответа переключите Minecraft в оконный режим.</small> : (
           <form
             className="chat-form"
             onSubmit={(e) => {

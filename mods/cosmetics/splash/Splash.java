@@ -58,12 +58,16 @@ public class Splash {
         for (int d = 0; d <= 12; d += 2) g.drawString(text, tx + d, ty);
         g.dispose();
 
-        // Текстура 1024×1024: левая половина сверху, правая снизу
-        BufferedImage tex = new BufferedImage(1024, 1024, BufferedImage.TYPE_INT_ARGB);
+        // Размер атласа клиента. Обе половины масштабируем вместе до разрезания.
+        BufferedImage strip = new BufferedImage(1024, 256, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D scale = strip.createGraphics();
+        scale.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+        scale.drawImage(wide, 0, 0, 1024, 256, null);
+        scale.dispose();
+        BufferedImage tex = new BufferedImage(512, 512, BufferedImage.TYPE_INT_ARGB);
         Graphics2D t = tex.createGraphics();
-        t.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-        t.drawImage(wide, 0, 0, 1024, 512, 0, 0, W / 2, H, null);
-        t.drawImage(wide, 0, 512, 1024, 1024, W / 2, 0, W, H, null);
+        t.drawImage(strip.getSubimage(0, 0, 512, 256), 0, 0, null);
+        t.drawImage(strip.getSubimage(512, 0, 512, 256), 0, 256, null);
         t.dispose();
         ImageIO.write(tex, "png", new File(a[1]));
 
@@ -73,7 +77,8 @@ public class Splash {
         p.setColor(Color.BLACK);
         p.fillRect(0, 0, 1280, 720);
         p.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        p.drawImage(wide, 160, 240, 1120, 480, 0, 0, W, H, null);
+        p.drawImage(tex, 160, 240, 640, 480, 0, 0, 512, 256, null);
+        p.drawImage(tex, 640, 240, 1120, 480, 0, 256, 512, 512, null);
         p.setColor(Color.WHITE);
         p.drawRect(340, 540, 600, 10);
         p.fillRect(342, 542, 380, 7);

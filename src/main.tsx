@@ -1,4 +1,5 @@
 import { StrictMode } from 'react'
+import { GameIntro } from './components/GameIntro'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/manrope'
 import './styles.css'
@@ -36,11 +37,12 @@ if (!import.meta.env.DEV) {
 const params=new URLSearchParams(location.search)
 const gameOverlay=params.get('gameOverlay')
 const chatNotice=isTauri && getCurrentWindow().label.startsWith('game-overlay-notice-')
-const inGame=isTauri ? getCurrentWindow().label.startsWith('game-overlay-') : gameOverlay!==null
+const intro=params.has('gameIntro')&&(!isTauri||getCurrentWindow().label.startsWith('game-overlay-loading-'))
+const inGame=isTauri ? getCurrentWindow().label.startsWith('game-overlay-') : gameOverlay!==null||intro
 if(inGame)document.documentElement.classList.add('overlay-window')
 else void api.overlayEnabled(localStorage.getItem('hyt.overlay')!=='off').catch(console.error)
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {chatNotice?<ChatNotice nick={params.get('chatNotice')??''} count={Number(params.get('count'))}/>:inGame?<GameOverlay id={gameOverlay??''} close={()=>{if(isTauri)void api.overlayClose().catch(console.error);else location.search=''}}/>:<App />}
+    {intro?<GameIntro params={params}/>:chatNotice?<ChatNotice nick={params.get('chatNotice')??''} count={Number(params.get('count'))}/>:inGame?<GameOverlay id={gameOverlay??''} close={()=>{if(isTauri)void api.overlayClose().catch(console.error);else location.search=''}}/>:<App />}
   </StrictMode>,
 )

@@ -10,7 +10,11 @@ use anyhow::{Context, Result, bail};
 use parking_lot::Mutex;
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
-static CONN: Mutex<Option<std::fs::File>> = Mutex::new(None);
+#[cfg(windows)]
+type Connection = std::fs::File;
+#[cfg(unix)]
+type Connection = std::os::unix::net::UnixStream;
+static CONN: Mutex<Option<Connection>> = Mutex::new(None);
 
 pub fn set_enabled(enabled: bool) {
     ENABLED.store(enabled, Ordering::Relaxed);
@@ -40,7 +44,7 @@ fn frame(op: u32, payload: &serde_json::Value) -> Vec<u8> {
     out
 }
 
-fn read_frame(conn: &mut std::fs::File) -> Result<serde_json::Value> {
+fn read_frame(conn: &mut Connection) -> Result<serde_json::Value> {
     let mut header = [0u8; 8];
     conn.read_exact(&mut header)?;
     let len = u32::from_le_bytes(header[4..8].try_into().unwrap()) as usize;
@@ -63,12 +67,28 @@ fn open_pipe() -> Result<std::fs::File> {
     bail!("Discord не запущен")
 }
 
-#[cfg(not(target_os = "windows"))]
-fn open_pipe() -> Result<std::fs::File> {
-    bail!("Discord RPC поддерживается только на Windows")
+#[cfg(unix)]
+fn open_pipe() -> Result<Connection> {
+    use std::path::PathBuf;
+    let mut dirs = Vec::new();
+    if let Some(base) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
+        dirs.extend([base.clone(), base.join("app/com.discordapp.Discord"), base.join("snap.discord")]);
+    }
+    dirs.push(std::env::temp_dir());
+    for dir in dirs {
+        for i in 0..10 {
+            if let Ok(stream) = Connection::connect(dir.join(format!("discord-ipc-{i}"))) {
+                let timeout = Some(std::time::Duration::from_secs(2));
+                stream.set_read_timeout(timeout)?;
+                stream.set_write_timeout(timeout)?;
+                return Ok(stream);
+            }
+        }
+    }
+    bail!("Не найден локальный сокет Discord")
 }
 
-fn connect() -> Result<std::fs::File> {
+fn connect() -> Result<Connection> {
     let id = client_id().context("Не задан ID приложения Discord")?;
     let mut conn = open_pipe()?;
     conn.write_all(&frame(0, &serde_json::json!({ "v": 1, "client_id": id })))?;
